@@ -23,6 +23,9 @@ _ASKED = {"open": 500, "statements_apart": 3000}
 
 
 def questions(view: KnowledgeSnapshot, d: DocumentDefinition) -> list[dict[str, str]]:
+    if (two := d.example_apart) is not None:
+        # Before all else of it: nothing is read of it while its document says two things.
+        return [{"kind": "example_apart", "by_rule": two.by_rule, "written": two.written}]
     read = d.calculation
     if not read or read.pair:
         return []

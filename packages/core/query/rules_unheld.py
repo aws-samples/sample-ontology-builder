@@ -27,6 +27,10 @@ RULE_SHAPE = "a document's rule"
 # What the id of a rule that code holds begins with (repeated_rows.Upheld): its writer names one
 # the question asks nothing of among what it leaves out (QuerySpec.excluded_terms).
 KEPT_ID = "once_"
+# And of one that says which rows are in no figure (uncounted_rows.LeftOut): of the same letters,
+# so that what names one the question is of (QuerySpec.excluded_terms) is read as any other, and
+# told apart by the ones that follow (repeated_rows.Upheld's are eight, none of them "_").
+OUT_ID = KEPT_ID + "out_"
 
 
 class RuleUnheld(Exception):

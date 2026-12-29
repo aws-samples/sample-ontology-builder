@@ -862,6 +862,9 @@ SAID_NOTES = frozenset(
         "document.rows_once",
         "document.copies_out",
         "document.rows_every",
+        # That of the one whose rule leaves rows out of every figure, and what tells those rows.
+        "document.rows_left_out",
+        "document.rows_left_in",
         # The person's cut identifier, and the value of the rows it matched.
         "answer.prefix_read",
         "answer.prefix_read_one",
@@ -869,6 +872,7 @@ SAID_NOTES = frozenset(
         "figure.document_definition",
         "figure.document_definition_used",
         "figure.document_rules_unfound",  # what a document rules of the word, in its words
+        "figure.document_example_apart",  # the numbers a document works the word out in
         "figure.definition_value_unseen",
         # A document's average, by the labels of the rows that repeat its subject.
         "figure.repeated_once",

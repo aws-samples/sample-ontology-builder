@@ -40,12 +40,14 @@ from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.knowledge_store import load_snapshot, publish_version
 from application.projects.access import Role
 from application.projects.source_store import Source
+from core.analysis.athena import QueryResult
 from core.documents.model import (
     ClassProposal,
     DocumentEntity,
     DocumentFinding,
     DocumentOverview,
     DocumentSource,
+    ExampleApart,
     Outline,
     OutlineItem,
     Segment,
@@ -293,9 +295,9 @@ def _worded(known):
 
 
 class World:
-    def __init__(self, app, client, as_user, model, *, said=None):
+    def __init__(self, app, client, as_user, model, *, said=None, stated=None):
         self.app, self.client, self.as_user, self.model = app, client, as_user, model
-        self.said = said or _said
+        self.said, self.stated = said or _said, stated or (lambda statement: statement)
         self.project = client.post(
             "/projects", json={"name": "Vendors"}, headers=as_user("alice")
         ).json()["id"]
@@ -431,6 +433,7 @@ class World:
                 update={
                     "project_id": self.project,
                     "content_version": 1,
+                    "statements": [self.stated(s) for s in read.statements],
                     "summary": "zqx: what it is about",
                     "overview": DocumentOverview(
                         purpose="zqx: who approves what",
@@ -927,6 +930,56 @@ def test_no_model_is_sent_what_a_document_says_for_a_member_not_granted_it(world
     for text in RULED:
         _, sent = world.ask("ivan", text)
         assert ON_TRIAL in sent and SUSPENDED in sent, text
+
+
+# What the case that the policy works its order size out in comes to by its rule, and as it is
+# written there.
+CASE = ExampleApart(by_rule="8462.25", written="7391.75")
+
+
+def _worked_apart(statement):
+    """The statement of the order size, of a policy that says two things of it."""
+    return (
+        statement.model_copy(update={"example_apart": CASE})
+        if statement.term == SIZE
+        else statement
+    )
+
+
+def test_two_figures_of_a_word_are_told_to_the_readers_of_their_document_alone(
+    app, client, as_user, model, source_queries
+):
+    """An answer by the word tells both to who may read the document. Who may not is given the
+    same rows, and neither number by any route, nor that there are two."""
+    world = World(app, client, as_user, model, stated=_worked_apart)
+    written = 'SELECT avg("subtotal") AS "Order size" FROM "shop"."purchase"'
+    source_queries.result = QueryResult([SIZE], [["12.5"]], 0)
+    heard: dict[str, dict[str, str]] = {}
+    for who in ("alice", "ivan", "vera"):
+        model.spec = {"answerable": True, "sql": written}
+        asked, sent = world.ask(who, RULED[0])
+        served = world.read(who, asked["id"])
+        assert served["answer"]["rows"] == [["12.5"]], served
+        told = [
+            note["params"]
+            for note in served["answer"]["notes"]
+            if note["code"] == "figure.document_example_apart"
+        ]
+        assert told == ([{"word": SIZE, **CASE.model_dump()}] if who != "vera" else []), who
+        model.spec = SPENT
+        heard[who] = every_get(world, who) | every_tool(world, who) | every_resource(world, who)
+        heard[who] |= every_look_up(world, who) | {
+            "sent to a model": sent,
+            "served": json.dumps([asked, served]),
+        }
+
+    def places(who: str) -> set[str]:
+        numbers = (CASE.by_rule, CASE.written)
+        return {p for p, text in heard[who].items() if any(n in text for n in numbers)}
+
+    assert not places("vera"), {p: heard["vera"][p][:300] for p in places("vera")}
+    # An analysis made beside the data is for who reads all of the data (get_analysis).
+    assert places("ivan") == {"served"} < places("alice")
 
 
 def test_a_document_taken_back_is_gone_from_the_answers_made_with_it(world):

@@ -14,11 +14,13 @@ from core.query.plan.nodes import Filter, JoinPeriods, SemiJoin, walk
 from core.query.spec import (
     ColumnRef,
     Condition,
+    ConditionTree,
     Dimension,
     During,
     Measure,
     Period,
     QuerySpec,
+    RowsHaving,
     RowsIn,
 )
 
@@ -121,6 +123,57 @@ def test_rows_read_on_each_subject_s_own_days_are_never_said_read_whatever_the_p
         codes = [n.code for n in c.notes]
         assert "rows_in.ever" not in codes, rows_in
         assert "membership.has" in codes or "presence.has" in codes
+
+
+@pytest.mark.parametrize("kept", ["whole", "by the day", "by the day, none known yet"])
+def test_every_row_of_a_table_that_has_a_date_is_not_said_to_be_of_a_table_without(kept):
+    """Whoever ever had a visit, among those of July: every visit is read since it was asked for,
+    not since the visits have no date."""
+    visits = VISITS
+    if kept != "whole":
+        visits = VISITS.model_copy(
+            update={
+                "temporal_partition_keys": ["visited_on"],
+                "latest_partition": {"visited_on": "2026-07-31"} if kept == "by the day" else {},
+            }
+        )
+    badges = table("x.badges", [c for c in VISITS.columns if c.name != "visited_on"])
+    to = ("subject_id", "subject_id")
+    known = snapshot(
+        [SUBJECTS, visits, badges], [join(t.id, SUBJECTS.id, to) for t in (visits, badges)]
+    )
+    july = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    for asked, said in (
+        (RowsIn(table="x.visits", within="ever"), "rows_in.ever"),
+        (RowsIn(table="x.visits"), "rows_in.within"),
+        (RowsIn(table="x.badges", within="ever"), "rows_in.undated"),
+        (RowsIn(table="x.badges"), "rows_in.undated"),
+    ):
+        spec = QuerySpec(answerable=True, measures=[SUBJECTS_COUNTED], rows_in=[asked], period=july)
+        notes = {n.code for n in compile_plan(known, spec, today_is=T).notes}
+        assert notes & {"rows_in.ever", "rows_in.within", "rows_in.undated"} == {said}, asked
+
+
+@pytest.mark.parametrize("place", ["question", "figure", "breakdown", "condition"])
+def test_days_of_their_own_are_said_wherever_the_rows_are_asked_of(place):
+    """Who joined in July, and had a visit in the first half of August: a condition of a row said
+    neither those days nor that the data does not reach the end of them yet."""
+    asked = RowsIn(table="x.visits", period=Period(start=date(2026, 8, 1), end=date(2026, 8, 15)))
+    said: dict = {
+        "question": {"rows_in": [asked]},
+        "figure": {"measures": [SUBJECTS_COUNTED.model_copy(update={"rows_in": [asked]})]},
+        "breakdown": {"dimensions": [Dimension(table="x.subjects", label="has", rows_in=asked)]},
+        "condition": {"filters": [ConditionTree(thing_rows=asked)]},
+    }[place]
+    july = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    spec = QuerySpec(answerable=True, **{"measures": [SUBJECTS_COUNTED], "period": july} | said)
+    to = [join("x.visits", "x.subjects", ("subject_id", "subject_id"))]
+    for newest, partly in (("2026-08-05", True), ("2026-08-15", False)):
+        known = snapshot([SUBJECTS, VISITS.model_copy(update={"newest_date": newest})], to)
+        notes = {n.code: n.params for n in compile_plan(known, spec, today_is=T).notes}
+        assert notes["rows_in.own_period"]["start"] == "2026-08-01"
+        assert notes["rows_in.own_period"]["end"] == "2026-08-15"
+        assert ("rows_in.period_partial" in notes) is partly
 
 
 def test_a_measure_and_a_breakdown_read_the_range_alike():
@@ -457,3 +510,146 @@ def test_figures_each_on_a_partition_key_read_only_their_partitions_by_a_breakdo
     got = sorted(tuple(_plain(v) for v in r) for r in _ran(loaded(knowing, MONTHLY), c.sql))
     assert got == [("aos", 300.0, 2), ("ios", 0.0, 1)]
     assert "measure.partition_range" not in [n.code for n in c.notes]
+
+
+def kept_by_day(*dates: str, role: str = "event"):
+    """The visits, a partition for each day they arrived, and each of these dates of their own; and
+    the rows: on the newest day s2 came twice, once of kind a, and s1's of kind a is a day old."""
+    visits = table(
+        "x.visits",
+        [
+            column("dt", "string", "time", partition_key=True),
+            column("subject_id", "string", "identifier"),
+            column("kind", "string", "code"),
+            *(column(name, "date", "time") for name in dates),
+        ],
+        role=role,
+        temporal_partition_keys=["dt"],
+        latest_partition={"dt": "2026-07-31"},
+        earliest_partition={"dt": "2026-07-30"},
+    )
+    known = snapshot(
+        [SUBJECTS, visits], [join("x.visits", "x.subjects", ("subject_id", "subject_id"))]
+    )
+    came = [
+        ("2026-07-30", "s1", "a"),
+        ("2026-07-30", "s3", "b"),
+        ("2026-07-31", "s1", "b"),
+        ("2026-07-31", "s2", "a"),
+        ("2026-07-31", "s2", "b"),
+        ("2026-07-31", "s3", "b"),
+    ]
+    held = {**ROWS, "x.visits": [(*r, *(date.fromisoformat(r[0]) for _ in dates)) for r in came]}
+    return known, held
+
+
+VISITS_COUNTED = Measure(table="x.visits", aggregation="count", label="visits")
+OF_KIND_A = [Condition(table="x.visits", column="kind", op="=", value="a")]
+ASKED_OF_WHOSE = {
+    "of kind a": (dict(filters=OF_KIND_A), 2),
+    "of kind a on any day": (dict(filters=OF_KIND_A, within="ever"), 3),
+    "never of kind a": (dict(filters=OF_KIND_A, present=False), 2),
+    "twice": (dict(having=RowsHaving(aggregation="count", op=">=", value=2)), 2),
+}
+
+
+def asked_at(place: str, **said) -> QuerySpec:
+    """The visits of the subjects whose own visits are so: asked of the question, of a figure, as a
+    condition of a row, or as what the visits are broken down by."""
+    there = RowsIn(table="x.visits", subject="x.subjects", **said)
+    if place == "figure":
+        of_it = VISITS_COUNTED.model_copy(update={"rows_in": [there]})
+        return QuerySpec(answerable=True, measures=[of_it])
+    if place == "condition":
+        whose = ConditionTree(thing_rows=there)
+        return QuerySpec(answerable=True, measures=[VISITS_COUNTED], filters=[whose])
+    if place == "breakdown":
+        has = Dimension(table="x.visits", label="has", rows_in=there)
+        return QuerySpec(answerable=True, measures=[VISITS_COUNTED], dimensions=[has])
+    return QuerySpec(answerable=True, measures=[VISITS_COUNTED], rows_in=[there])
+
+
+def read_from(known, rows, spec):
+    c = compile_plan(known, spec, today_is=T)
+    return sorted(tuple(_plain(v) for v in r) for r in _ran(loaded(known, rows), c.sql)), c
+
+
+@pytest.mark.parametrize(
+    ("place", "asks"),
+    [
+        (place, asks)
+        for place in ("question", "figure", "condition", "breakdown")
+        for asks, (said, _) in ASKED_OF_WHOSE.items()
+        if place != "breakdown" or "present" not in said  # a breakdown shows both
+    ],
+)
+def test_which_of_two_dates_is_not_asked_where_the_question_says_no_period(place, asks):
+    """No period: the visits are those of the newest partition, and so are the others of whoever
+    each is of. No date of theirs is read, so a second one leaves nothing to be told apart; such a
+    question was refused (time.ambiguous)."""
+    said, expected = ASKED_OF_WHOSE[asks]
+    one, two = (
+        read_from(*kept_by_day(*dates), asked_at(place, **said))
+        for dates in (("visited_on",), ("visited_on", "booked_on"))
+    )
+    if place == "breakdown":
+        assert dict(two[0])["있음"] == expected and sum(n for _, n in two[0]) == 4
+    else:
+        assert two[0] == [(expected,)]
+    assert two[0] == one[0]
+    assert [n.code for n in two[1].notes] == [n.code for n in one[1].notes]
+
+
+def test_of_two_dates_a_question_that_reads_one_still_asks_which():
+    """A period on neither, or the visits beside another table's figure along its date."""
+    known, _ = kept_by_day("visited_on", "booked_on")
+    july = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    asked = asked_at("question", filters=OF_KIND_A)
+    along = Dimension(table="x.subjects", column="joined_on", time_grain="month", label="month")
+    beside = asked.model_copy(
+        update={"measures": [VISITS_COUNTED, SUBJECTS_COUNTED], "dimensions": [along]}
+    )
+    for spec in (asked.model_copy(update={"period": july}), beside):
+        with pytest.raises(PlanRefusal) as refused:
+            compile_plan(known, spec, today_is=T)
+        assert refused.value.code == "time.ambiguous"
+
+
+@pytest.mark.parametrize("grain", ["day", "month"])
+@pytest.mark.parametrize("on", ["visited_on", "booked_on", "dt"])
+def test_along_a_date_of_theirs_every_day_is_read_of_both(on, grain):
+    """Day by day or by the month: the subjects' own visits of every partition, as those counted."""
+    known, rows = kept_by_day("visited_on", "booked_on")
+    by = Dimension(table="x.visits", column=on, time_grain=grain, label="when")
+    asked = asked_at("question", filters=OF_KIND_A).model_copy(update={"dimensions": [by]})
+    found, _ = read_from(known, rows, asked)
+    # s1's two visits and s2's two: s1 had one of kind a the day before.
+    days = [(date(2026, 7, 30), 1), (date(2026, 7, 31), 3)]
+    assert found == (days if grain == "day" else [(date(2026, 7, 1), 4)])
+
+
+@pytest.mark.parametrize(("counted", "expected"), [(SUBJECTS_COUNTED, 1), (VISITS_COUNTED, 2)])
+def test_along_a_date_that_is_not_theirs_the_visits_are_of_the_newest_partition(counted, expected):
+    """The subjects by the month they joined, those with a visit of kind a; and the visits by that
+    month: neither is a series of the visits. s1's of kind a is not on the newest day."""
+    known, rows = kept_by_day("visited_on", "booked_on")
+    by = Dimension(table="x.subjects", column="joined_on", time_grain="month", label="joined")
+    asked = asked_at("question", filters=OF_KIND_A)
+    spec = asked.model_copy(update={"measures": [counted], "dimensions": [by]})
+    found, _ = read_from(known, rows, spec)
+    assert found == [(date(2026, 7, 1), expected)]
+
+
+@pytest.mark.parametrize("dates", [("visited_on",), ("visited_on", "booked_on")])
+def test_a_state_taken_each_day_is_read_on_its_newest_whichever_dates_it_holds(dates):
+    known, rows = kept_by_day(*dates, role="snapshot")
+    found, _ = read_from(known, rows, asked_at("question", filters=OF_KIND_A))
+    assert found == [(2,)]
+    # By another of its dates it is still its newest day, by its day each day's own.
+    by = Dimension(table="x.visits", column="visited_on", time_grain="day", label="when")
+    asked = asked_at("question", filters=OF_KIND_A)
+    found, _ = read_from(known, rows, asked.model_copy(update={"dimensions": [by]}))
+    assert found == [(date(2026, 7, 31), 2)]
+    by = by.model_copy(update={"column": "dt"})
+    found, _ = read_from(known, rows, asked.model_copy(update={"dimensions": [by]}))
+    assert [r[:2] for r in found] == [(date(2026, 7, 30), 1), (date(2026, 7, 31), 3)]

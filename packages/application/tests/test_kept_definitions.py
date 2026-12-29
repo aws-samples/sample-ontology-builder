@@ -23,7 +23,13 @@ from application.knowledge.expansion_store import InMemoryExpansionRepository
 from application.knowledge.identifier_store import InMemoryIdentifierRepository
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
 from core.analysis.interpret import Filter
-from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
+from core.documents.model import (
+    Document,
+    DocumentAnalysis,
+    DocumentStatement,
+    Evidence,
+    ExampleApart,
+)
 from core.knowledge.definition_structure import CodeLabel, DefinedCondition, StructuredDefinition
 from core.knowledge.document_definitions import (
     DocumentDefinition,
@@ -37,6 +43,7 @@ from core.knowledge.model import (
     TableKnowledge,
     ValueLabel,
 )
+from core.query import document_calculation as dc
 from core.query.document_calculation import CHECKS
 from core.query.document_held import document_id
 
@@ -58,6 +65,8 @@ def rows(*conditions, table=LOANS, **more) -> StructuredDefinition:
 
 OVERDUE = rows(("days", ">", "21"))
 UNREAD = StructuredDefinition(mapped=False, unmapped=["kept"])
+# What the case that a document works out comes to by its rule, and what it writes.
+TWO_FIGURES = ExampleApart(by_rule="12", written="10")
 
 
 def catalog(**columns) -> KnowledgeSnapshot:
@@ -115,14 +124,26 @@ class Library:
         )
 
     def analysed(
-        self, *said, text=None, anew=True, calculations=None, **document
+        self,
+        *said,
+        text=None,
+        anew=True,
+        calculations=None,
+        by_now=None,
+        apart=(),
+        reworded=(),
+        **document,
     ) -> list[DocumentDefinition]:
-        """`said`: each statement's word, its words, and the structure they are read as.
+        """`said`: each statement's word, its words, the structure they are read as, and the
+        sentence of the page they are of where that is another.
         What a question is read with after it. Not `anew`: the same analysis registered again.
-        `calculations`: what is read of them with the rules, where those are known already."""
+        `calculations`: what is read of them with the rules, where those are known already.
+        `by_now`: what the checks of now say of those read before.
+        `apart`: the words the handbook works out in numbers otherwise than it rules.
+        `reworded`: those whose sentence was put for what was read, by what it works out."""
         if anew:
             self.version, self.read_on = self.version + 1, self.snapshot.version
-        read = {words: structure for _, words, structure in said}
+        read = {words: structure for _, words, structure, *_ in said}
         page = text if text is not None else "\n".join(w for forms in WORDS.values() for w in forms)
         analysis = DocumentAnalysis(
             project_id=PROJECT,
@@ -138,9 +159,12 @@ class Library:
                     kind="definition",
                     term=term,
                     text=words,
-                    evidence=Evidence(segment=0, quote=words, start=0, end=len(words)),
+                    evidence=Evidence(segment=0, quote=quote, start=0, end=len(quote)),
+                    example_apart=TWO_FIGURES if term in apart else None,
+                    reworded=term in reworded,
                 )
-                for i, (term, words, _) in enumerate(said)
+                for i, (term, words, _, *of) in enumerate(said)
+                for quote in [*of, words][:1]
             ],
         )
         self.document = of = Document(
@@ -158,6 +182,7 @@ class Library:
             structure=lambda _snapshot, _tables, _word, words: read.get(words),
             text=lambda n: page if n == 0 else None,
             calculations=calculations,
+            by_now=by_now,
         )
         self.intake.document(of, analysis, comparer=comparer)
         return self.asked()
@@ -438,6 +463,27 @@ def test_what_other_checks_held_a_calculation_by_is_not_kept(monkeypatch, lang, 
 
 
 @pytest.mark.parametrize("lang", WORDS)
+@pytest.mark.parametrize("hold", [True, False])
+def test_what_the_checks_of_now_hold_of_what_its_readings_wrote_is_kept(monkeypatch, lang, hold):
+    """What was written of it is held to another release's checks (application/documents/
+    kept_answers.py): one those hold is held by them, and every other is let go."""
+    word, words, _ = WORDS[lang]
+    library, now = Library(), CHECKS + 1
+    library.analysed((word, words, OVERDUE))
+    [before] = library.ruled(word, ("days", ">", "21"), ("state", "!=", "lost"))
+    monkeypatch.setattr(kept_definitions, "CHECKS", now)
+
+    def by_now(_snapshot, definitions, _records):
+        [d] = definitions
+        held = d.calculation.model_copy(update={"checks": now})
+        return [d.model_copy(update={"calculation": held})] if hold else [d]
+
+    [after] = library.analysed((word, words, UNREAD), by_now=by_now)
+    of_now = before.calculation.model_copy(update={"checks": now})
+    assert after.calculation == (of_now if hold else None)
+
+
+@pytest.mark.parametrize("lang", WORDS)
 def test_one_whose_reading_beside_it_was_not_held_is_kept_by_its_sentence(lang):
     """No rule bears on it: its sentence is all of it, and what checks held it is no question."""
     word, words, _ = WORDS[lang]
@@ -562,6 +608,170 @@ def test_a_sentence_read_under_another_word_is_not_kept_under_the_first():
     library.analysed((word, words, OVERDUE))
     after = library.analysed(("Loan kept too long", words, UNREAD))
     assert limits(after) == [("Loan kept too long", []), (word, ["days > 21"])]
+
+
+@pytest.mark.parametrize("lang", WORDS)
+@pytest.mark.parametrize("again", [OVERDUE, UNREAD], ids=["read", "unread"])
+@pytest.mark.parametrize("under", ["its word", "another"])
+def test_nothing_stands_of_a_word_its_document_is_found_to_say_two_things_of(lang, again, under):
+    """What was read of it before that was asked is one of the two: which is meant is open."""
+    word, words, otherwise = WORDS[lang]
+    library = Library()
+    library.analysed((word, words, OVERDUE))
+    now = word if under == "its word" else otherwise
+    [after] = library.analysed((now, words, again), apart=[now])
+    assert limits([after]) == [(now, [])]
+    assert (after.example_apart, after.meaning) == (TWO_FIGURES, words)
+    # That was no reading of it to be kept: the next analysis is read as the first one was.
+    [after] = library.analysed((now, words, OVERDUE))
+    assert limits([after]) == [(now, ["days > 21"])] and after.example_apart is None
+    # Another word of the page is kept as ever.
+    library.analysed((now, words, UNREAD), ("Shelf", otherwise, UNREAD), apart=["Shelf"])
+    assert (now, ["days > 21"]) in limits(library.asked())
+
+
+@pytest.mark.parametrize("lang", WORDS)
+@pytest.mark.parametrize("again", [OVERDUE, UNREAD], ids=["read", "unread"])
+@pytest.mark.parametrize("under", ["its word", "another"])
+def test_words_the_page_s_example_put_others_for_are_not_kept_over_those(lang, again, under):
+    """The analysis before was held to no example: what a model wrote then may be what the page
+    does not compute, and so may be what was read of it."""
+    word, words, page = WORDS[lang]
+    library, longer = Library(), rows(("days", ">", "28"))
+    library.analysed((word, words, longer, page))
+    now = word if under == "its word" else "Shelf"
+    [after] = library.analysed((now, page, again), reworded=[now])
+    assert limits([after]) == [(now, ["days > 21"] if again is OVERDUE else [])]
+    assert after.meaning == page and not after.read_anew
+    # What was read of those very words stands, whatever the next analysis reads of them.
+    library.analysed((now, page, OVERDUE))
+    [after] = library.analysed((now, page, UNREAD), reworded=[now])
+    assert limits([after]) == [(now, ["days > 21"])]
+    # And so does that of a word of the page beside one whose words were put right.
+    library.analysed((now, page, UNREAD), ("Crate", words, UNREAD), reworded=["Crate"])
+    assert (now, ["days > 21"]) in limits(library.asked())
+
+
+# A word, what it says, the longer word its sentence is given to later, and a word told by it.
+LONG = {
+    "en": ("Long", "A loan kept more than 21 days is long", "Long loan", "Bookmark"),
+    "ko": ("긴", "21일을 넘긴 대출은 긴 대출이다", "긴 대출", "책갈피"),
+    "ja": ("長い", "21日を超えた貸出は長い貸出である", "長い貸出", "栞"),
+}
+SENT = {
+    "en": "A bookmark goes with each long loan of the north branch",
+    "ko": "북관의 긴 대출마다 책갈피를 준다",
+    "ja": "北館の長い貸出ごとに栞を渡す",
+}
+
+
+@pytest.mark.parametrize("lang", LONG)
+@pytest.mark.parametrize("named", ["stands", "under another word"])
+@pytest.mark.parametrize("again", ["held", "open"])
+@pytest.mark.parametrize("alone", ["nothing", "a column"])
+def test_what_is_read_with_a_word_stands_while_that_word_does(lang, named, again, alone):
+    """2026-12-29: a definition stood as it was read with a word whose sentence the new analysis
+    gives to a longer one. A question is given nothing of what names a word that is not there,
+    and the new reading, made with the word of now, had been let go. `alone`: what its sentence
+    is read to by itself: a column of it is a form too, and less than what was read."""
+    short, says, longer, sent = LONG[lang]
+    branch = StructuredDefinition(mapped=True, table=LOANS, column="branch")
+    sentence = UNREAD if alone == "nothing" else branch
+    page = f"{says}. {SENT[lang]}."
+    library = Library()
+
+    def read(*conditions):
+        """The word that names another, read with what is said of that one now."""
+
+        def calculated(_known, found, _records):
+            stated = {d.word: dc.says(d) for d in found if d.word != sent}
+            [told] = library.reads(sent, *conditions)(
+                None, [d for d in found if d.word == sent], None
+            )
+            told = told.calculation.model_copy(update={"written_with": stated})
+            return [
+                d.model_copy(update={"calculation": told}) if d.word == sent else d for d in found
+            ]
+
+        return calculated
+
+    first = [(short, says, OVERDUE), (sent, SENT[lang], sentence)]
+    held = read(("days", ">", "21"), ("branch", "=", "north"))
+    library.analysed(*first, text=page, calculations=held)
+    [before] = [d for d in library.stored() if d.word == sent]
+    word = short if named == "stands" else longer
+    second = [(word, says, OVERDUE), (sent, SENT[lang], sentence)]
+    more = held if again == "held" else read()
+    found = library.analysed(*second, text=page, calculations=more)
+    assert {d.word for d in found} == {word, sent}
+    [after], others = [d for d in found if d.word == sent], [d for d in found if d.word != sent]
+    # A question is given what was read before while its word is there, and else what is read now.
+    given = dc.as_read(library.snapshot, after, others)
+    assert (given is not None) is (named == "stands" or again == "held")
+    # Where nothing at all is read of it now, what was read before is not lost.
+    stands = named == "stands" or (again == "open" and alone == "nothing")
+    assert (after.calculation == before.calculation) is stands
+
+
+def test_what_a_person_adopted_stands_though_a_word_it_was_read_with_is_not_there():
+    """What was decided of it is not asked again: a question is given what it was adopted as."""
+    short, says, longer, sent = LONG["en"]
+    library = Library()
+    read = library.reads(sent, ("days", ">", "21"))
+
+    def calculated(_known, found, _records):
+        [other], [d] = ([d for d in found if (d.word == sent) is its] for its in (False, True))
+        [d] = read(None, [d], None)
+        with_other = d.calculation.model_copy(update={"written_with": {other.word: dc.says(other)}})
+        return [other, d.model_copy(update={"calculation": with_other})]
+
+    def analysed(word):
+        said = (word, says, OVERDUE), (sent, SENT["en"], UNREAD)
+        library.analysed(*said, text=f"{says}. {SENT['en']}.", calculations=calculated)
+        [d] = [d for d in library.stored() if d.word == sent]
+        return d
+
+    before = analysed(short)
+    library.decide(before.candidate_id, "adopted")
+    after = analysed(longer)
+    assert before.calculation.held and before.calculation.written_with.keys() == {short}
+    assert (after.candidate_id, after.calculation) == (before.candidate_id, before.calculation)
+
+
+def test_what_gives_way_takes_with_it_what_was_read_with_it():
+    """One word told by another, itself told by a third whose sentence is another's now: neither
+    of the two is read as it was, and each is as the new analysis reads it."""
+    long, says, longer, _ = LONG["en"]
+    told = {
+        "Bookmark": ("A bookmark goes with each long loan", long),
+        "Ribbon": ("A ribbon is tied to every second bookmark", "Bookmark"),
+    }
+    page = ". ".join([says, *(words for words, _ in told.values())])
+    library = Library()
+
+    def calculated(_known, found, _records):
+        stated = {d.word: dc.says(d) for d in found}
+        stated[long] = stated[longer] = stated.get(long, stated.get(longer))
+        read = []
+        for d in found:
+            if d.word in told:
+                [d] = library.reads(d.word, ("days", ">", "21"))(None, [d], None)
+                names = {w: said for w, said in stated.items() if w == told[d.word][1]}
+                calculation = d.calculation.model_copy(update={"written_with": names})
+                d = d.model_copy(update={"calculation": calculation})
+            read.append(d)
+        return read
+
+    first = [(long, says, OVERDUE), *((w, words, UNREAD) for w, (words, _) in told.items())]
+    library.analysed(*first, text=page, calculations=calculated)
+    told["Bookmark"] = (told["Bookmark"][0], longer)
+    second = [(longer, says, OVERDUE), *((w, words, UNREAD) for w, (words, _) in told.items())]
+    second[1] = ("Bookmark", "a bookmark goes with each long loan", UNREAD)
+    found = library.analysed(*second, text=page, calculations=calculated)
+    held = {
+        d.word: dc.as_read(library.snapshot, d, [o for o in found if o is not d]) for d in found
+    }
+    assert held.keys() == {longer, *told} and all(held[w] for w in told)
 
 
 def test_it_is_compared_with_the_metrics_of_now():

@@ -22776,6 +22776,21 @@
       "type": "string",
       "title": "Formula",
       "default": ""
+     },
+     "reworded": {
+      "type": "boolean",
+      "title": "Reworded",
+      "default": false
+     },
+     "example_apart": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ExampleApart"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -24622,6 +24637,25 @@
      "reason"
     ],
     "title": "Example"
+   },
+   "ExampleApart": {
+    "properties": {
+     "by_rule": {
+      "type": "string",
+      "title": "By Rule"
+     },
+     "written": {
+      "type": "string",
+      "title": "Written"
+     }
+    },
+    "type": "object",
+    "required": [
+     "by_rule",
+     "written"
+    ],
+    "title": "ExampleApart",
+    "description": "What the case a document works out in numbers comes to by the document's own rule, where\nthat is another number than the one it writes (core.documents.example_checks)."
    },
    "ExclusionReject": {
     "properties": {

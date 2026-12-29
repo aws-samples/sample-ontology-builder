@@ -141,9 +141,12 @@ def reader() -> CalculationReader:
     return found
 
 
-def of(reader: CalculationReader, model: Model, d: DocumentDefinition, *more: Any) -> Any:
+def of(
+    reader: CalculationReader, model: Model, d: DocumentDefinition, *more: Any, before: Any = ()
+) -> Any:
+    """What it comes to, read with `more` of its document; `before`: of others, registered."""
     reader.client = lambda: model
-    return reader(KNOWN, [d, *more], registered([d, *more]))[0].calculation
+    return reader(KNOWN, [d, *more], registered([d, *more, *before]))[0].calculation
 
 
 @pytest.mark.parametrize("lang", WORDS)
@@ -351,6 +354,43 @@ def test_a_definition_that_answers_is_given_as_that_one_and_taken_as_it_is_held(
     assert MEANS not in [r.says for r in again["rules"]]
 
 
+# A class that is all the rest of another, what its reading asks, and what says that other.
+REST = {
+    "en": ("Sound belt", "A belt that is not worn.", "Which belts are a Worn belt?",
+           "Worn belt", "A belt of which 40 percent is gone."),
+    "ko": ("성한 벨트", "닳지 않은 벨트.", "마모 벨트는 어떤 벨트입니까?",
+           "마모 벨트", "두께의 40퍼센트가 없어진 벨트."),
+    "ja": ("健全ベルト", "摩耗していないベルト。", "摩耗ベルトとはどのベルトですか。",
+           "摩耗ベルト", "厚さの40パーセントが無くなったベルト。"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("lang", REST)
+@pytest.mark.parametrize(
+    ("last", "is_held"),
+    [
+        ({"none_of": [BETWEEN]}, True),
+        # Less than another part of it gone: another worn belt than the one that is held.
+        ({"compared": BETWEEN["compared"] | {"op": "<", "value": 0.3}}, False),
+    ],
+)
+def test_all_the_rest_of_what_a_definition_keeps_takes_it_as_it_is_held(
+    reader, monkeypatch, lang, last, is_held
+):
+    word, says, asks, other, means = REST[lang]
+    d, answers = worn(word, says), worn(other, means)
+    ruled(reader, "guide", {"Belts are looked at in May.": other}, means)
+    model = Model(monkeypatch, picks=[[means]])
+    reads = {
+        other: [held(answers, kind="condition", condition=BETWEEN)],
+        word: [asking(asks), held(d, kind="condition", condition=last)],
+    }
+    monkeypatch.setattr(module.dc, "read", lambda _c, _m, _s, d, *_, **__: reads[d.word].pop(0))
+    found = of(reader, model, d, answers)
+    assert (found.held is not None) is is_held and reads == {other: [], word: []}
+    assert found.why == ("" if is_held else "open")
+
+
 @pytest.mark.parametrize(
     ("own", "last", "times"),
     [
@@ -366,6 +406,114 @@ def test_a_definition_answers_only_as_what_it_was_read_to(reader, monkeypatch, o
     found, model = defined(reader, monkeypatch, own, last)
     assert found == unruled(asking(f"What is the {GONE}?"))
     assert len([g for g in model.given if g["word"] == WORD]) == times
+
+
+# A figure of a day, what its reading asks and the name it gives that, the word it is named by,
+# and what the documents say of the word: how it is written down.
+NAMED = {
+    "en": ("Load", "What was carried in a day.", "Trial run rows", "Are they counted?",
+           "Trial run", "A trial run is written down as T."),
+    "ko": ("적재량", "하루에 나른 양.", "시험 운전 기록의 처리", "셉니까?",
+           "시험 운전", "시험 운전은 T라고 적는다."),
+    "ja": ("積載量", "一日に運んだ量。", "試運転の行の扱い", "数えますか。",
+           "試運転", "試運転はTと書く。"),
+}  # fmt: skip
+
+
+def written_as(*kind: str, op: str = "in") -> dict[str, Any]:
+    return {"table": "dw.belts", "column": "kd_cd", "op": op, "value": [*kind]}
+
+
+def named_by_a_word(
+    reader: CalculationReader, monkeypatch, lang: str, *, where: str = "guide", why: str = ""
+) -> Any:
+    """A figure whose question is named by a word that `where` defines, no statement answering
+    it: what it comes to, what each reading of it was given, and what was asked."""
+    word, says, name, asks, other, means = NAMED[lang]
+    left_out = written_as("X") if why == "computed otherwise" else written_as("T", "X", op="not in")
+    if why == "asked of alone":
+        name, asks = "share", f"{name}: {asks}"
+    for at, when in (("guide", "Belts are looked at in May."), ("manual", "And in June.")):
+        ruled(reader, at, {when: other if at == where else "Another"}, means)
+    if why in ("read with it", "a fact of it"):  # what defines it bears on the figure itself
+        analysis = load_analysis(reader.files, "p", "guide", 1)
+        [defines, rule] = analysis.statements
+        its = defines.model_copy(update={"id": "its", "term": word, "text": says})
+        every = [defines, rule, its]
+        if why == "a fact of it":  # which bears on nothing, and was not read with it
+            night = "It is run at night."
+            told = {"id": "told", "kind": "fact", "term": other, "text": night}
+            told["evidence"] = defines.evidence.model_copy(update={"quote": night})
+            every.append(defines.model_copy(update=told))
+        save_analysis(reader.files, analysis.model_copy(update={"statements": every}))
+        key, bears = bearings_key("p", "guide", 1), {"statement": defines.id, "on": ["its"]}
+        found = json.loads(reader.files.get_json(key))
+        found["bearings"].append({**found["bearings"][0], **bears})
+        reader.files.put_json(key, json.dumps(found))
+    kind = "definition" if why == "words alone" else "metric"
+    d, those = worn(word, says), worn(other, means, document_id=where, kind=kind)
+    those.candidate_id = "f-other"
+    trial = held(those, kind="condition", condition=written_as("T"))
+    asked = ReadCalculation(why="open", lacks=[CalculationLack(name=name, why="other", asks=asks)])
+    own = asking("Of which belt?") if why == "open itself" else trial
+    if where != "guide":
+        those.calculation = own
+    last = held(d, kind="condition", condition=left_out).model_copy(update={"carried": []})
+    reads = {other: [own], word: [asked, last]}
+    model = Model(monkeypatch, picks=[[means]] if why == "told otherwise" else [[]])
+    model.more = {"agree": False} if why == "told otherwise" else {}
+
+    def read(_client, _model, _snapshot, d, others, _shown, rules, **more):
+        given = {"word": d.word, "others": [o.word for o in others], "rules": [*rules], **more}
+        model.given.append(given)
+        return reads[d.word].pop(0)
+
+    monkeypatch.setattr(module.dc, "read", read)
+    every, before = ([d, those], []) if where == "guide" else ([d], [those])
+    found = of(reader, model, *every, before=before)
+    given = [g for g in model.given if g["word"] == word]
+    # The next registration asks no model.
+    called = len(model.given), len(model.asked)
+    assert of(reader, model, *every, before=before) == found
+    assert (len(model.given), len(model.asked)) == called
+    return found, given, asked
+
+
+@pytest.mark.parametrize("lang", NAMED)
+@pytest.mark.parametrize("where", ["guide", "manual"])
+def test_a_question_named_by_a_word_is_given_what_defines_it(reader, monkeypatch, lang, where):
+    """A reading that finds the rows of trial runs unsettled names its question so, and no
+    sentence says what those are but the one that defines them. It was not read with that: no word
+    of its own says it."""
+    _, _, name, asks, other, means = NAMED[lang]
+    found, [first, again], _ = named_by_a_word(reader, monkeypatch, lang, where=where)
+    assert first["others"] == [] and "answers" not in first
+    assert again["others"] == [other] and again["answers"] == {other: f"{name}: {asks}"}
+    assert means not in [r.says for r in again["rules"]]
+    assert found.held is not None and found.why == ""
+    of_it = "" if where == "guide" else " (Guide.pdf)"
+    assert found.grounds == [f"{name}: {means}{of_it}"]
+    # Whoever may not read that document is given the figure's words alone.
+    others = [] if where == "guide" else [where]
+    assert found.taken_from == found.words_from == others
+
+
+@pytest.mark.parametrize("lang", NAMED)
+@pytest.mark.parametrize(
+    ("why", "times"),
+    [
+        ("computed otherwise", 2),  # which of the two is meant is open
+        ("open itself", 1),
+        ("words alone", 1),  # nothing is counted of it, and what it says was there to be picked
+        ("asked of alone", 1),  # words said in passing: its name alone is what is not settled
+        ("told otherwise", 1),  # two that part on it are the owner's to choose between
+        ("read with it", 1),
+        ("a fact of it", 1),
+    ],
+)
+def test_what_a_question_is_named_by_does_not_settle_it(reader, monkeypatch, lang, why, times):
+    found, given, asked = named_by_a_word(reader, monkeypatch, lang, why=why)
+    assert found.why == "open" and found.lacks == asked.lacks and len(given) == times
 
 
 def test_what_defines_a_word_not_asked_of_answers_as_the_sentence_it_is(reader, monkeypatch):

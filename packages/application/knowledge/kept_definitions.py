@@ -11,8 +11,9 @@ the catalog, held to its words by every check, stands while what it was read fro
   values it keeps rows by still among those they list (`ReadFrom`). What a model wrote of a
   column (its label, its description) changes with every analysis and tells nothing;
 - the checks of now, which may be stricter than those it was read by: a structure is held to them
-  again, and a calculation is one they held (`_whole`; document_calculation.CHECKS), and still
-  stands on what is known now (document_calculation.as_read).
+  again, and a calculation is one they held (`_whole`; document_calculation.CHECKS) or hold by
+  what its readings wrote (application/documents/kept_answers), and still stands on what is known
+  now (document_calculation.as_read).
 
 Then, by the new analysis's own reading of the word (one whose rules are not read yet is read
 by its sentence, and says what that said before): where it holds nothing, the earlier one
@@ -22,13 +23,22 @@ earlier one stands too, its candidate and whatever was decided of it with it. Wh
 more, it is read. Where it means another thing, the earlier one stands and what the new one
 says is kept with it (DocumentDefinition.read_anew) for a person to choose: neither is likelier
 to be right (three once wrong were read right the second time, four once right wrong), and what
-was answered with is not changed in silence.
+was answered with is not changed in silence. What was read with a word that is not there in the
+end as it was then gives way to the new reading (`_beside_each_other`), unless a person adopted
+it: what was decided of it stands.
+
+The new analysis is held to what the document works out in numbers (core.documents.
+example_checks), and one before may not have been. Where that put other words for what a model
+wrote (DocumentStatement.reworded), an earlier reading of words that are none of these is not kept
+over them. Nor is any where the document works the word out otherwise than it rules
+(DocumentDefinition.example_apart): which is meant is open, and what was read before is one of
+the two.
 
 Nothing is raised by it: a definition kept is the document's, not approved, as it was.
 """
 
 from collections import defaultdict
-from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Container, Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
 from core.documents.model import Document, DocumentAnalysis
@@ -37,8 +47,8 @@ from core.knowledge.definition_structure import RecordedDefinition, settled
 from core.knowledge.document_definitions import DocumentDefinition, ReadFrom, one_passage
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
-from core.knowledge.proposal_identity import fingerprint, word
-from core.query.definition_meaning import by_structure, compared, forms_of
+from core.knowledge.proposal_identity import fingerprint, prose, word
+from core.query.definition_meaning import Form, by_structure, compared, forms_of
 from core.query.document_calculation import CHECKS, unsaid_values
 
 type Column = tuple[str, str]
@@ -72,10 +82,11 @@ def kept(
     before: Sequence[DocumentDefinition],
     others: Sequence[DocumentDefinition],
     text: Callable[[int], str | None],
+    adopted: Container[str] = frozenset(),
 ) -> tuple[list[DocumentDefinition], list[DocumentDefinition]]:
     """What stands of `before`, the document's definitions as its analysis before registered
     them, and those of `found` of every other word. `others`: what the other documents define.
-    `text`: the words of a segment of `analysis`."""
+    `text`: the words of a segment of `analysis`. `adopted`: the candidates a person adopted."""
     file, columns, view = file_of(document), _columns(snapshot), with_field_columns(snapshot)
     moved = {
         key: [_moved(d, analysis, text) for d in stated]
@@ -86,17 +97,23 @@ def kept(
     # Each is computed as it was: with what its document said of the other words then.
     then = [*(d for stated in standing.values() for d in stated), *others]
     now = _by_word(found)
+    put_right = {prose(s.text) for s in analysis.statements if s.reworded}
     stand: list[DocumentDefinition] = []
-    gone: set[str] = set()
+    # Of the words the new analysis reads to something too, by what each that stands is computed.
+    twice: dict[str, list[Form]] = {}
     for key, stated in standing.items():
         ours = [d for d in then if d not in stated]
         if not (forms := forms_of(snapshot, stated, ours)):
             continue
         again = now.get(key, [])
+        # Its passage under another word now.
+        elsewhere = [] if again else _of_its_passage(stated, now)
+        if any(_shown_otherwise(those, stated, put_right) for those in (again, *elsewhere)):
+            continue
         read = forms_of(snapshot, again, [*(d for d in found if d not in again), *others])
         if not again:
-            # Its passage under another word now, read onto the catalog: said by that one.
-            if any(forms_of(snapshot, x, [*others]) for x in _of_its_passage(stated, now)):
+            # Read onto the catalog there: said by that one.
+            if any(forms_of(snapshot, x, [*others]) for x in elsewhere):
                 continue
         elif not read:
             if any(_assumed(view, d) for d in stated):
@@ -110,9 +127,45 @@ def kept(
                 means = "same" if compared(view, read, sentence) == "same" else means
             anew = [_as_read(d) for d in again] if means in ("apart", "untold") else []
             stated = [stated[0].model_copy(update={"read_anew": anew}), *stated[1:]]
+            if not any(d.candidate_id in adopted for d in stated):
+                twice[key] = forms
         stand += stated
-        gone.add(key)
-    return stand, [d for d in found if word(d.word) not in gone]
+    return _beside_each_other(snapshot, stand, twice, found, others)
+
+
+def _beside_each_other(
+    snapshot: KnowledgeSnapshot,
+    stand: list[DocumentDefinition],
+    twice: Mapping[str, list[Form]],
+    found: Sequence[DocumentDefinition],
+    others: Sequence[DocumentDefinition],
+) -> tuple[list[DocumentDefinition], list[DocumentDefinition]]:
+    """What stands of `stand` beside all there is in the end, and those of `found` of every other
+    word. A calculation is read with what the words it names say: where one of those is another's
+    now, or says more, a question could not read what was made with the one of before
+    (document_calculation.as_read), and the new reading of its word is taken. `twice`: what each
+    word that may give way to one was computed by beside all that might have stood."""
+    while True:
+        by = _by_word(stand)
+        rest = [d for d in found if word(d.word) not in by]
+        every = [*stand, *rest, *others]
+        fell = {
+            key
+            for key in twice.keys() & by.keys()
+            if forms_of(snapshot, by[key], [d for d in every if d not in by[key]]) != twice[key]
+        }
+        if not fell:
+            return stand, rest
+        stand = [d for d in stand if word(d.word) not in fell]
+
+
+def _shown_otherwise(
+    now: Sequence[DocumentDefinition], before: Sequence[DocumentDefinition], put_right: set[str]
+) -> bool:
+    """Whether what the document works out in numbers leaves nothing of `before` to stand (module
+    doc). `put_right`: the words that were put for others in its new analysis."""
+    said = {prose(d.meaning) for d in before}
+    return any(d.example_apart or prose(d.meaning) in put_right - said for d in now)
 
 
 # What a reading of a word says, as it is kept with the one that stands.

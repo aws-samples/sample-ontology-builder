@@ -34,6 +34,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from fractions import Fraction
 from io import BytesIO
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
@@ -75,17 +76,22 @@ from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.documents import (
     about,
     bearings,
+    example_checks,
     extract,
     header_roles,
     links,
+    open_answers,
     overview,
     page_tools,
     pages,
     reading,
+    same_questions,
 )
 from core.documents.bundle_reading import read_bundle_document
 from core.documents.model import DocumentStatement, Evidence, Segment
+from core.documents.open_answers import Picked, Pool, Question, Said
 from core.documents.prepare import prepare
+from core.documents.same_questions import Answered, Asked
 from core.knowledge import definition_structure, hierarchy, reference_readings, translate
 from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import (
@@ -101,6 +107,7 @@ from core.query import (
     direct,
     document_calculation,
     document_repeats,
+    document_uncounted,
     intent,
     linking,
     measurement_source,
@@ -1496,6 +1503,148 @@ def repeats_said(value: Any) -> None:
         raise ValueError("the rule it was asked of is not answered")
 
 
+# What a figure of the handbook leaves open, which its rule answers.
+REJECTED = Question("rejected orders", "Are purchase orders that were rejected counted?")
+
+
+def answered_by_the_handbook(client: Recorder, model: str) -> Any:
+    figure, *_ = said = [Said("handbook", "handbook.md", s) for s in stated()]
+    shown = Pool(said, "handbook").shown(REJECTED.said())
+    definition = {"word": figure.statement.term, "definition": figure.statement.text}
+    asked = open_answers.request(definition, [REJECTED], {1}, shown, model)
+    return open_answers.read(client, asked, 1, {1}, shown)
+
+
+def answer_said(value: Any) -> None:
+    """An answer of the tool's form that names the rule as what answers."""
+    said = [Said("handbook", "handbook.md", s) for s in stated()]
+    answers = open_answers.Answers.model_validate(decoded(value)).answers
+    if not all(open_answers.held_to_statements(answers, 1, {1}, said)):
+        raise ValueError("the question is not answered by the rule that does")
+
+
+def asked_the_same(client: Recorder, model: str) -> Any:
+    """Two questions of another figure: one asks what the rule answered, and one does not."""
+    *_, rule = [Said("handbook", "handbook.md", s) for s in stated()]
+    answered = [Answered([Picked(rule, rule.statement.text)], [Asked("Orders placed", REJECTED)])]
+    opened = [
+        Asked("Order value", Question("status", "Is an order that was turned down left out?")),
+        Asked("Order value", Question("currency", "In which currency is the price of an order?")),
+    ]
+    asked = same_questions.request("handbook.md", opened, answered, model)
+    return same_questions.read(client, asked, 2, 1)
+
+
+def same_said(value: Any) -> None:
+    """An answer of the tool's form that pairs the question that asks the same."""
+    same = same_questions.SameQuestions.model_validate(decoded(value)).same
+    if (1, 1) not in {(s.open, s.answered) for s in same}:
+        raise ValueError("the question that asks the same is not named")
+
+
+# A figure that the handbook works out in numbers, as the first of these words say it is made and
+# not as the second do.
+REJECTIONS_WORKED = (
+    "Say 40 purchase orders were placed in May, and 6 of them were rejected: the rejection rate "
+    "of May is 15 percent."
+)
+REJECTIONS = (
+    "Rejection rate is the purchase orders that were rejected by those that were placed.",
+    "Rejection rate is the purchase orders that were not rejected by those that were placed.",
+)
+
+
+def rejection_rate(says: str) -> DocumentStatement:
+    at = Evidence(segment=0, start=0, end=len(REJECTIONS_WORKED), quote=REJECTIONS_WORKED)
+    return DocumentStatement(
+        id="rate", kind="metric", term="Rejection rate", text=says, evidence=at
+    )
+
+
+def rejections_worked() -> example_checks.Example:
+    """The case as it is read of the page, 40 and 6 by the letters a formula of it is made of."""
+    given = [
+        {"value": 40, "words": "40", "what": "purchase orders placed"},
+        {"value": 6, "words": "6", "what": "purchase orders rejected"},
+    ]
+    result = {"value": 15, "words": "15 percent"}
+    case = {"n": 1, "case": "a month", "told": [], "given": given, "result": result}
+    [worked] = example_checks.WorkedExamples.model_validate({"worked": [case]}).worked
+    example = example_checks.example_of(worked, REJECTIONS_WORKED)
+    assert example is not None
+    return example
+
+
+def find_rejections(client: Recorder, model: str) -> Any:
+    [stated] = example_checks.stated_in_numbers(
+        [rejection_rate(REJECTIONS[0])],
+        lambda _: Segment(index=0, kind="section", text=REJECTIONS_WORKED),
+    )
+    return example_checks.examples_in(client, "handbook.md", [stated], model)
+
+
+def example_said(value: Any) -> None:
+    """An answer of the tool's form that finds the case, by the numbers that the page writes."""
+    worked = example_checks.WorkedExamples.model_validate(decoded(value)).worked
+    found = [example_checks.example_of(one, REJECTIONS_WORKED) for one in worked if one.n == 1]
+    if not any(one and one.result == 15 and {*one.numbers.values()} == {40, 6} for one in found):
+        raise ValueError("the case that the page works out is not found")
+
+
+def rejections_by_words(client: Recorder, model: str) -> Any:
+    asked = [example_checks.Asked("Rejection rate", rejections_worked(), REJECTIONS[0])]
+    return example_checks.formulas_of(client, asked, [], model)
+
+
+def rejections_elsewhere(client: Recorder, model: str) -> Any:
+    """The same case by what else the handbook says, of which one says how the rate is made."""
+    _, another, _ = stated()
+    asked = [example_checks.Asked("Rejection rate", rejections_worked())]
+    says = [another, rejection_rate(REJECTIONS[0])]
+    return example_checks.formulas_of(client, asked, says, model)
+
+
+def formula_said(value: Any) -> None:
+    """An answer of the tool's form by which the case comes to what its page writes."""
+    of = rejections_worked()
+    said = example_checks.Formulas.model_validate(decoded(value)).formulas
+    came = [example_checks.value_of(one.formula, of.numbers) for one in said if one.n == 1]
+    if not any(example_checks.comes_to(x, of.result, of.unit) == "same" for x in came):
+        raise ValueError(f"the case does not come to its result by {said}")
+
+
+def rejections_again(client: Recorder, model: str) -> Any:
+    unsure = example_checks.Unsure(
+        "Rejection rate", rejections_worked(), REJECTIONS[1], [REJECTIONS_WORKED], Fraction(85)
+    )
+    return example_checks.written_again(client, [unsure], model)
+
+
+def text_said(value: Any) -> None:
+    """An answer of the tool's form that says how the page computes the figure."""
+    texts = example_checks.Texts.model_validate(decoded(value)).texts
+    if not any(one.n == 1 and one.says.strip() for one in texts):
+        raise ValueError("how the page computes the figure is not said")
+
+
+def in_no_figure() -> DocumentStatement:
+    words = "A rejected purchase order (status 3) is kept on file and is in none of our figures."
+    at = Evidence(segment=0, start=0, end=len(words), quote=words)
+    return DocumentStatement(id="rejected", kind="rule", text=words, evidence=at)
+
+
+def read_uncounted(client: Recorder, model: str) -> Any:
+    catalog = vendor_catalog()
+    ask = document_uncounted.asking(client, model, document_calculation.catalog_text(catalog))
+    return document_uncounted.read([in_no_figure()], {0: "Orders"}, [0], catalog, ask)
+
+
+def uncounted_said(value: Any) -> None:
+    """An answer of the tool's form that says which rows the handbook's rule leaves out."""
+    if 1 not in {rule.n for rule in document_uncounted.Answer.model_validate(decoded(value)).rules}:
+        raise ValueError("the rule it was asked of is not answered")
+
+
 def read_calculation(client: Recorder, model: str) -> Any:
     catalog = vendor_catalog()
     words = "Orders placed is the number of purchase orders whose status is not 3."
@@ -1996,11 +2145,52 @@ def paths(model: str) -> list[Path]:
             lambda c, m: bearings.read(stated(), {0: "Orders"}, c.converse, m),
             tool_input(bearings_said, name=bearings.TOOL),
         ),
+        # What a definition leaves open, found in what else its document says, and which of the
+        # questions that nothing was found for ask the same as one that is answered.
+        Path(
+            "open_answers.read",
+            answered_by_the_handbook,
+            tool_input(answer_said, name=open_answers.TOOL),
+        ),
+        Path(
+            "same_questions.read",
+            asked_the_same,
+            tool_input(same_said, name=same_questions.TOOL),
+        ),
+        # A figure that its document works out once in numbers: the case, what some words say to
+        # compute with it (the figure's own, or all else that the document says), and the words
+        # written once more where that is not what the page writes.
+        Path(
+            "example_checks.examples_in",
+            find_rejections,
+            tool_input(example_said, name=example_checks.FOUND),
+        ),
+        Path(
+            "example_checks.formulas_of",
+            rejections_by_words,
+            tool_input(formula_said, name=example_checks.APPLIED),
+        ),
+        Path(
+            "example_checks.formulas_of (elsewhere)",
+            rejections_elsewhere,
+            tool_input(formula_said, name=example_checks.APPLIED),
+        ),
+        Path(
+            "example_checks.written_again",
+            rejections_again,
+            tool_input(text_said, name=example_checks.WRITTEN),
+        ),
         # Which rows of a table a document says are one thing written again.
         Path(
             "document_repeats.read",
             read_repeats,
             tool_input(repeats_said, name=document_repeats.TOOL),
+        ),
+        # Which rows a document says are in no figure at all.
+        Path(
+            "document_uncounted.read",
+            read_uncounted,
+            tool_input(uncounted_said, name=document_uncounted.TOOL),
         ),
         Path(
             "page_tools.read_region",

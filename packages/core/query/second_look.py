@@ -60,8 +60,9 @@ log = logging.getLogger(__name__)
 
 
 class LookAgain(str):
-    """What a writer is told of a question back: the result of the call that made it, no
-    error of it (intent._sent_back)."""
+    """What a writer is told of a question back, or of a condition no row meets by the date it
+    names (other_date): the result of the call that made it, no error of it
+    (intent._sent_back)."""
 
 
 @dataclass(frozen=True)

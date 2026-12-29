@@ -17,6 +17,7 @@ from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
+from core.documents.model import ExampleApart
 from core.knowledge.model import (
     KnowledgeSnapshot,
     MetricKnowledge,
@@ -154,6 +155,14 @@ class CalculatedFrom(BaseModel):
     rules: list[str]
 
 
+class Wrote(NamedTuple):
+    """A record that a reading of a definition wrote, None where it wrote none, and all it had been
+    asked of the records before (document_calculation.Fault.asks)."""
+
+    record: dict[str, Any] | None
+    asked: frozenset[str] = frozenset()
+
+
 class ReadCalculation(BaseModel):
     """How a document's words compute a definition, read onto the catalog once and held to
     those words by code (core.query.document_calculation): what a question saying its word
@@ -251,6 +260,10 @@ class ReadCalculation(BaseModel):
     # Of one held: the checks it was held to its words by (document_calculation.CHECKS). One held
     # by others is not kept over what is read of the same words now. None: before that was kept.
     checks: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    # The number that what its readings wrote is kept by, with all they were read from
+    # (application/documents/kept_answers): a release with other checks holds that to them, and
+    # asks no model again. Additive: absent, it was not kept.
+    readings: str = Field(default="", exclude_if=lambda v: not v)
     # The other names its words give the word itself, held or not, each by how many of the
     # readings found it, 0 where one of them says it is another thing's (with_names_read).
     also_called: dict[str, int] = Field(default={}, exclude_if=lambda v: not v)
@@ -259,6 +272,8 @@ class ReadCalculation(BaseModel):
     # words: a rule it says is not in it, or a day from which on it says the many rows of each
     # thing are counted so. Never stored.
     _but_for: Literal["", "rule", "day"] = PrivateAttr(default="")
+    # What each of its readings wrote, one record after another. Never stored here (`readings`).
+    _wrote: list[list[Wrote]] = PrivateAttr(default_factory=list)
 
     @property
     def comes_from(self) -> list[str]:
@@ -477,6 +492,11 @@ class DocumentDefinition(BaseModel):
     # every rule the document states, as written (core.documents.rule_sets). Read for the
     # question that names it, never registered. Additive: absent, a word's definition.
     rules: int = Field(default=0, exclude_if=lambda value: not value)
+    # Where its document works the word out in numbers to another figure than its own rule gives:
+    # what either comes to (DocumentStatement.example_apart). No calculation is read of it, for
+    # which of the two is meant is its owner's to say. No part of what was observed. Additive:
+    # absent, its document says one thing of it.
+    example_apart: ExampleApart | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @property
     def parts(self) -> list[DocumentDefinition]:
@@ -563,6 +583,7 @@ def together(stated: Sequence[DocumentDefinition]) -> DocumentDefinition:
             "formula": next((d.formula for d in stated if d.formula), ""),
             "citations": list(dict.fromkeys(c for p in parts for c in p.citations)),
             "calculation": next((p.calculation for p in parts if p.calculation), None),
+            "example_apart": next((p.example_apart for p in parts if p.example_apart), None),
         }
     )
     whole._beside = next((p._beside for p in parts if any(p._beside)), first._beside)
@@ -987,7 +1008,8 @@ def still_held(
     since (metrics_told), and so is one a metric may count. One read as rows where its words
     name a figure another defines, whatever document says it, is no more than its words
     (figures_named.built_on); nor is one whose document rules more of its rows than its own
-    sentence says, but for what was read of both (definition_meaning.short_of_rules)."""
+    sentence says, but for what was read of both (definition_meaning.short_of_rules); nor one
+    whose document works it out in numbers otherwise than it rules (example_apart)."""
     from core.knowledge.definition_structure import StructuredDefinition, compare
     from core.knowledge.figures_named import built_on
     from core.knowledge.metric_names import MetricNames
@@ -997,6 +1019,7 @@ def still_held(
     if snapshot is None:
         return list(held)
     aside = built_on(snapshot, held).keys() | short_of_rules(snapshot, held)
+    aside |= {i for i, d in enumerate(held) if d.example_apart is not None}
     held = [_as_words(snapshot, d) if i in aside else d for i, d in enumerate(held)]
     names, kept = MetricNames(snapshot), []
     by_id = names.valid

@@ -1590,17 +1590,20 @@ def used_definition_notes(
     (referred: the answer it changes said it), and of each the person's reply said that the spec
     says it read (_said_used). One counted by a limit of the person's own (own_limits), or that
     the answer before was counted by ("and with 500 or more?"), is said to be that
-    (held.otherwise), not the document's. And where one asks for a value no row holds
-    (definition_notes.unseen_notes)."""
+    (held.otherwise), not the document's. Of a word whose document rules of it one way and works
+    it out in numbers another, what either comes to (definition_notes.apart_notes), whether or not
+    the question was given what it says: passages that are not one are given by none of them. And
+    where one asks for a value no row holds (definition_notes.unseen_notes)."""
+    asked_for = formula_question(snapshot, question, spec)
     said = [
         *_usable(snapshot, question),
         *_listings(snapshot, question),
-        *formulas_of(snapshot, formula_question(snapshot, question, spec)),
+        *formulas_of(snapshot, asked_for),
     ]
     for d in [*referred(snapshot, spec), *_said_used(snapshot, spec)]:
         if (d.document_id, d.word) not in {(o.document_id, o.word) for o in said}:
             said.append(d)
-    from core.query.definition_notes import unseen_notes
+    from core.query.definition_notes import apart_notes, unseen_notes
     from core.query.document_held import document_id
     from core.query.document_pairs import repeat_notes
     from core.query.own_limits import of_documents
@@ -1611,6 +1614,8 @@ def used_definition_notes(
     own = of_documents(snapshot, question, spec, [*said, *counted]) if spec is not None else {}
     held = {*own, *_left_unread(snapshot, question, spec)}
     documented = [d for d in said if document_id(d.document_id, d.word) not in held]
+    of_words = [d for _, stated in _held_by_word(snapshot, asked_for) for d in stated]
+    asked_of = {document_id(d.document_id, d.word) for d in [*said, *of_words]} - held
     return [
         *(note("held.otherwise", term=d.term) for d in own.values()),
         *(
@@ -1622,6 +1627,7 @@ def used_definition_notes(
             )
             for d in documented
         ),
+        *apart_notes(snapshot, asked_of),
         *repeat_notes(snapshot, spec),
         *unseen_notes(snapshot, spec),
     ]

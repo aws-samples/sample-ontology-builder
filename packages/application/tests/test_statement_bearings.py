@@ -444,6 +444,9 @@ class Registry:
         calculations.left = self.left.pop(0) if self.left else 0
         return 1
 
+    def definitions(self, *_: Any) -> list[Any]:
+        return []
+
 
 def test_a_published_document_is_registered_and_linked_before_its_rules_are_read():
     """And its calculations after them, with what they bear on."""

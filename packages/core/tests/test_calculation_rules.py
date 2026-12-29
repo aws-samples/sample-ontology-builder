@@ -17,6 +17,7 @@ from core.analysis.json_text import JsonField
 from core.documents.bearings import Bearing, DocumentBearings
 from core.documents.definition_rules import (
     Rule,
+    in_their_paragraphs,
     limits_said,
     of_its_rows,
     rules_limiting,
@@ -24,6 +25,7 @@ from core.documents.definition_rules import (
     rules_on,
     rules_saying,
     scales,
+    under_headings,
     words_changed,
 )
 from core.documents.given_rules import plain
@@ -581,6 +583,56 @@ def test_a_figure_and_what_is_made_of_it_are_not_two_figures_a_rule_is_of():
     assert found("s0", "s1") == []
     each.append(said(2, "definition", "Dear stay: -.", "Dear stay"))
     assert found("s0", "s1", "s2") == [Rule(TWICE["en"][1])]
+
+
+@pytest.mark.parametrize("lang", TWICE)
+def test_a_rule_stands_under_each_heading_its_document_says_it_under(lang):
+    """2026-12-29: "in no figure of section 5" is no rule of what stands in section 3, and a rule
+    said again under another heading is of what stands there too."""
+    words, rule = TWICE[lang]
+    each = [said(n, "rule", says) for n, says in enumerate((rule, words[0], rule, rule, "Twigs."))]
+    each = [
+        s.model_copy(update={"evidence": s.evidence.model_copy(update={"segment": n})})
+        for s, n in zip(each, (8, 2, 5, 9, 4), strict=True)
+    ]
+    headings = {8: "Moss", 2: " Huts ", 5: words[1], 9: "Moss", 4: "", 3: "Else"}
+    given = [Rule(rule), Rule(words[0], about="Hut"), Rule("Twigs."), Rule("Said by nobody.")]
+    now = under_headings(given, each, headings)
+    assert [r.at for r in now] == [f"Moss; {words[1]}", "Huts", "", ""]
+    assert [r._replace(at="") for r in now] == given
+    assert under_headings(given, each, {}) == given
+
+
+@pytest.mark.parametrize("lang", TWICE)
+def test_a_rule_is_led_by_what_stands_before_the_words_quoted_of_it(lang):
+    """An analysis tells one sentence in the same words of its own twice, or another so: what
+    stands before each is that of the one the rule was made of."""
+    (word, other, *_), rule = TWICE[lang]
+    each = [
+        said(0, "rule", rule, quote=word),
+        said(1, "rule", rule, quote=other),
+        said(2, "rule", rule, quote=f" {other} "),
+        said(3, "fact", other),
+        said(4, "definition", word, word),
+    ]
+    asked: list[list[str]] = []
+
+    def before(statements):
+        asked.append([s.id for s in statements])
+        return {s.id: f"{s.id}: " for s in statements if s.id != "s4"}
+
+    given = [
+        Rule(rule, other, of="x"),
+        Rule(other, about=word),
+        Rule(word),
+        Rule("Said by nobody."),
+    ]
+    now = in_their_paragraphs(given, each, before)
+    assert [r.before for r in now] == ["s1: ", "s3: ", "", ""]
+    assert [r._replace(before="") for r in now] == given
+    assert asked == [["s1", "s3", "s4"]]
+    assert [r.shown() for r in now] == [f"s1: {other}", f"s3: {other}", "", ""]
+    assert [r.words() for r in now] == [r.words() for r in given]
 
 
 def test_the_limits_of_a_calculation_are_those_a_rule_of_it_says_and_its_words_do_not():

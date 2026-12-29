@@ -658,6 +658,9 @@ class BoundRowsIn:
     # The conditions on them the code placed (spec RowsIn.kept), and where the spec writes each.
     kept: tuple[tuple[SpecPath, BoundCondition], ...] = ()
     time: BoundColumn | None = None
+    # Definition table rows_in.time: in a question of a period, they are read as in one of none,
+    # since their own conditions say days of another date than the period's.
+    days_said: bool = False
     later: BoundLater | None = None
     span: BoundSpan | None = None
     # With no period, the other table read as the question reads it: every partition when

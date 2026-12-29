@@ -45,7 +45,7 @@ from core.query.held import reference as held_reference
 from core.query.held import shown as shown_held
 from core.query.observation_order import writer_system
 from core.query.prompt_knowledge import description_shown, source_says
-from core.query.repeated_rows import carried_out, shown_rules, without_once
+from core.query.repeated_rows import carried_out, shown_rules
 from core.query.rules_unheld import as_listed
 from core.query.rules_unheld import asked_of as asks_rules_unheld
 from core.query.second_look import Given, LookAgain
@@ -53,6 +53,7 @@ from core.query.spec import AlsoAsked, QuerySpec
 from core.query.spec_edit import SpecEdit, edit_of
 from core.query.text_lists import read_as_lists
 from core.query.trim import Fitted, fit
+from core.query.uncounted_rows import as_written as rows_as_written
 from core.sources.catalog import labels_shown
 from core.untrusted import BLOCK
 from core.validation_errors import field_path
@@ -686,8 +687,8 @@ class InvalidSpec:
         return self.diagnostic
 
 
-# A spec sent back, and what its writer is told of it: why it did not hold, or, of its own
-# question back, to look at it once more (second_look.LookAgain).
+# A spec sent back, and what its writer is told of it: why it did not hold, or what to look at
+# in it once more (second_look.LookAgain).
 type SpecFailure = tuple[QuerySpec | None, str | InvalidSpec]
 
 
@@ -1044,7 +1045,7 @@ def written(
     if failed:
         spec, why = failed
         # As it wrote it: what the code placed by a document's rule is no fault of its own.
-        messages.extend(_sent_back(spec and without_once(snapshot, spec), why))
+        messages.extend(_sent_back(spec and rows_as_written(snapshot, spec), why))
     from core.query.prompt_aliases import aliases
 
     tool_given = with_edit_fields(

@@ -1395,7 +1395,8 @@ def _canonical_moment(m: Moment) -> Hashable:
     if m.column is not None:
         return ("column", m.column.table, m.column.column, tuple(m.column.via))
     if not m.among:
-        return ("day", None if m.today else str(m.day))
+        counted = (m.first_of_its, m.months) if m.first_of_its or m.months else None
+        return ("day", counted if m.today else str(m.day))
     each = [_canonical_moment(x) for x in m.among]
     if m.first_of:
         return ("first_of", tuple(each))

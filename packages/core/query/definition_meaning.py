@@ -145,9 +145,9 @@ def forms_of(
 ) -> list[Form]:
     """What the statements of one word of one document are computed by: the calculation read of
     them all or its formula, else the structures they were read as whole, none of them less than
-    what the document rules of it. None of a word that is its words alone. `others`: the
-    definitions they are held among."""
-    if not stated:
+    what the document rules of it. None of a word that is its words alone, nor of one that its
+    document works out otherwise than it rules. `others`: the definitions they are held among."""
+    if not stated or any(d.example_apart for d in stated):
         return []
     return _forms(snapshot, stated, _calculated(snapshot, together(stated), others))
 

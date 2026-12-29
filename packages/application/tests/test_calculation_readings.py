@@ -48,6 +48,7 @@ from core.documents.model import (
     DocumentSource,
     DocumentStatement,
     Evidence,
+    ExampleApart,
     Outline,
     OutlineItem,
     Segment,
@@ -56,6 +57,7 @@ from core.documents.model import (
 from core.knowledge.definition_structure import read_definition
 from core.knowledge.document_definitions import (
     OF_ANOTHER,
+    CalculationLack,
     DocumentDefinition,
     ReadCalculation,
     for_questions,
@@ -1145,6 +1147,71 @@ def test_a_definition_of_more_rules_than_are_answered_right_keeps_its_words(
     assert found.calculation.detail == ["1 rules" if limit == "MOST_RULES" else "1 documents"]
 
 
+# A rule of a word in its own document, one of a memo of another word that says it in passing (and
+# that word), and one of a third document of all that this one defines.
+PASSING = {
+    "en": ("A move called off gets nowhere.", "Pace", "The pace is taken of the reach of a day.",
+           "The reach is no more than 900."),
+    "ko": ("취소된 이동은 가지 않은 것이다.", "속도", "속도는 하루의 도달 거리로 낸다.",
+           "도달 거리는 900을 넘지 않는다."),
+    "ja": ("取り消した移動は進んでいない。", "速さ", "速さは一日の到達距離で出す。",
+           "到達距離は900を超えない。"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("lang", PASSING)
+@pytest.mark.parametrize("made", ["the word", "of a memo's word"])
+@pytest.mark.parametrize("used", ["own", "third", "both", "none"])
+def test_rules_of_another_word_are_left_aside_first_and_whose_words_it_takes_is_the_same(
+    reader, monkeypatch, lang, made, used
+):
+    """A definition of a few rules more than are read right kept its words for what other documents
+    rule of their own other words (2026-12-29). Whose words a calculation is made of, which is
+    who may be given it, is told of the rules it carries out, of whichever are given."""
+    own, other, passing, third = PASSING[lang]
+    (word, far), _, (twice, there_and_back), _ = TWO[lang]
+    d = definition(word, meaning=far)
+    records = [d]
+    if made == "of a memo's word":  # the word itself is said by the memo alone
+        records = [d := definition(twice, meaning=there_and_back)]
+        [reach] = writes(reader, "manual", (word, far))
+        reach.calculation = summed(reach)
+        records.append(reach)
+    for of in ("memo", "roster"):
+        reader.documents.put_new(published(of))
+    ruled(reader, "guide", {own: d.word}, d.meaning)
+    ruled(reader, "memo", {passing: other})
+    ruled(reader, "roster", {third: "Load"}, every=True)
+    says = {"own": [own], "third": [third], "both": [own, third], "none": []}[used]
+
+    def read(_client, _model, _snapshot, d, _others, _shown, rules, **_more):
+        given.append([r.says for r in rules])
+        return summed(d, carried=[n for n, r in enumerate(rules, 1) if r.says in says])
+
+    monkeypatch.setattr(module.dc, "read", read)
+    found = []
+    for most, whole in ((3, True), (2, False)):
+        given: list[list[str]] = []
+        monkeypatch.setattr(module, "MOST_RULES", most)
+        reader.files.items = {k: v for k, v in reader.files.items.items() if "/calc" not in k}
+        [read_to] = reader(KNOWN, [d], registered(records))
+        assert given == [[own, passing, third] if whole else [own, third]]
+        found.append(read_to.calculation)
+    every, fewer = found
+    assert every.held is not None and fewer.held is not None
+    of_memo = ["manual"] if made == "of a memo's word" else []
+    assert fewer.taken_from == [*(["roster"] if third in says else []), *of_memo]
+    assert fewer.words_from == of_memo
+    for told in ("taken_from", "words_from", "rules_of", "rules_in", "in_it", "not_in_it"):
+        assert getattr(every, told) == getattr(fewer, told), told
+    # Another reading of the memo is one that may change it, though none of its rules is given.
+    assert "memo" in fewer.rules_of
+    monkeypatch.setattr(module, "MOST_RULES", 1)
+    reader.files.items = {k: v for k, v in reader.files.items.items() if "/calc" not in k}
+    [read_to] = reader(KNOWN, [d], registered(records))
+    assert read_to.calculation == ReadCalculation(why="rules_many", detail=["2 rules"])
+
+
 def test_a_document_defining_more_than_its_rules_are_asked_of_gives_those_of_the_word(
     reader, monkeypatch
 ):
@@ -1563,6 +1630,8 @@ def places(
 
 FAR = "Reach is how far a move gets."
 OFF = "A move called off is no part of Reach."
+# What the case that a document works out comes to by its rule, and what it writes.
+TWO_FIGURES = ExampleApart(by_rule="12", written="10")
 
 
 def registered(definitions: list[DocumentDefinition], *decided: str) -> InMemoryExpansionRepository:
@@ -1599,10 +1668,202 @@ def test_a_word_said_in_several_places_is_read_once_and_every_place_keeps_it(rea
     asked = statements_given(monkeypatch)
     records = registered([off, far, pace])
     found = reader(KNOWN, [off, far, pace], records)
-    assert sorted(asked, key=str) == [("Pace", ["Pace."], [], None), ("Reach", [FAR, OFF], [], {})]
+    asked.sort(key=str)
+    assert asked == [("Pace", ["Pace."], [], None), ("Reach", [FAR, OFF], [], None)]
     of_reach = {d.calculation.held["id"] for d in found[:2]}
     assert of_reach == {module.dc.document_id("guide", "Reach")}
     assert [d.candidate_id for d in found] == ["c0", "c1", "c2"]
+
+
+def headed(reader: CalculationReader, document: str, titles: dict[int, str]) -> None:
+    """What the segments of a document stand under, as it was prepared."""
+    items = [OutlineItem(index=n, title=title, kind="section") for n, title in titles.items()]
+    outline = Outline(document_id=document, items=items)
+    page = load_analysis(reader.files, "p", document, 1)
+    assert page is not None
+    key = outline_key("p", document, page.content_version)
+    reader.files.put_json(key, outline.model_dump_json())
+
+
+def analysed_again(
+    reader: CalculationReader, given: list[DocumentDefinition], version: int
+) -> list[DocumentDefinition]:
+    """The definitions as another analysis of the same document finds them again."""
+    reader.documents.put(published("guide").model_copy(update={"analysis_version": version}))
+    analysis = load_analysis(reader.files, "p", "guide", 1)
+    assert analysis is not None
+    save_analysis(reader.files, analysis.model_copy(update={"version": version}))
+    on = DocumentBearings.model_validate_json(reader.files.get_json(bearings_key("p", "guide", 1)))
+    again = on.model_copy(update={"analysis_version": version})
+    reader.files.put_json(bearings_key("p", "guide", version), again.model_dump_json())
+    now = f"#analysis-{version}/"
+    cited = [[c.replace("#analysis-1/", now) for c in d.citations] for d in given]
+    return [d.model_copy(update={"citations": c}) for d, c in zip(given, cited, strict=True)]
+
+
+# A figure, how it is said twice, what is no part of some figures alone, and where each stands.
+SOME_ALONE = {
+    "en": (
+        ("Reach", FAR, "Reach is told in full."),
+        "A scribble is not counted in the figures of section 5.",
+        ("3. How far", "5. Lanterns", "8. Scribbles"),
+    ),
+    "ko": (
+        ("도달거리", "도달거리는 이동이 나아간 거리이다.", "도달거리는 모두 적는다."),
+        "낙서는 5절의 수에 넣지 않는다.",
+        ("3. 어디까지", "5. 등불", "8. 낙서"),
+    ),
+    "ja": (
+        ("到達距離", "到達距離は移動が進んだ距離である。", "到達距離はすべて書く。"),
+        "落書きは第5節の数に入れない。",
+        ("3. どこまで", "5. 灯り", "8. 落書き"),
+    ),
+}
+
+
+@pytest.mark.parametrize("lang", SOME_ALONE)
+def test_a_definition_and_the_rules_of_its_document_are_given_with_what_they_stand_under(
+    reader, monkeypatch, lang
+):
+    """2026-12-29: what a page leaves out of the figures of two of its sections was left out of a
+    word that stands in another: a reading was told of neither where it stands."""
+    (word, says, more), rule, (far, lanterns, scribbles) = SOME_ALONE[lang]
+    given: list[tuple[list[str], list[tuple[str, str]]]] = []
+
+    def read(_client, _model, _snapshot, d, _others, _shown, rules, headings=None):
+        at = module.dc.headings_of(d, headings or {})
+        given.append((at, [(r.at, r.of) for r in rules]))
+        return ReadCalculation(why="missing", detail=[d.word])
+
+    monkeypatch.setattr(module.dc, "read", read)
+
+    def stands(*segments: int) -> list[DocumentDefinition]:
+        """The document with the word said in each of them, and the rule, of all it says, in the
+        eighth."""
+        ruled(reader, "guide", {rule: word}, every=True)
+        said = zip(segments, (says, more), strict=False)
+        found = places(reader, *((n, word, x) for n, x in said))
+        page = load_analysis(reader.files, "p", "guide", 1)
+        assert page is not None
+        at = Evidence(segment=8, start=0, end=len(rule), quote=rule)
+        page.statements.append(
+            DocumentStatement(id="r0", kind="rule", term="", text=rule, evidence=at)
+        )
+        save_analysis(reader.files, page)
+        return found
+
+    def asked(definitions: list[DocumentDefinition]) -> list[tuple[list[str], list[Any]]]:
+        given.clear()
+        reader(KNOWN, definitions, registered(definitions))
+        return [*given]
+
+    titles = {3: far, 5: lanterns, 8: scribbles}
+    # Another document's section 8 is none of this one's.
+    reader.documents.put_new(published("memo"))
+    ruled(reader, "memo", {f"{word}: {rule}": "Scribble"})
+    headed(reader, "memo", {0: lanterns})
+    its = [(scribbles, ""), ("", "Guide.pdf")]
+    once = stands(3)
+    headed(reader, "guide", titles)
+    assert asked(once) == [([far], its)]
+    # Asked again of nothing, by the next analysis of the same page either; and where it, or the
+    # rule, stands elsewhere now, of all.
+    assert asked(once) == [] == asked(analysed_again(reader, once, 2))
+    reader.documents.put(published("guide"))
+    headed(reader, "guide", titles | {4: lanterns})
+    assert asked(once) == []
+    headed(reader, "guide", titles | {3: lanterns})
+    assert asked(once) == [([lanterns], its)]
+    headed(reader, "guide", titles | {8: far})
+    assert asked(once) == [([far], [(far, ""), its[1]])]
+    # Said in two places, it is of both.
+    headed(reader, "guide", titles)
+    twice = stands(3, 5)
+    assert asked(twice) == [([far, lanterns], its)]
+    assert asked(twice) == [] == asked(analysed_again(reader, twice, 3))
+
+
+# A figure, a paragraph that says first of which figures it is and then its rule, what an analysis
+# says of the second sentence alone, and what another document says before that rule.
+OF_SOME = {
+    "en": (
+        ("Reach", FAR),
+        ("What follows is for the figures of section 5 alone. ", "A scribble is not counted."),
+        "Scribbles are never counted.",
+        "The wardens alone are told this. ",
+    ),
+    "ko": (
+        ("도달거리", "도달거리는 이동이 나아간 거리이다."),
+        ("이 단락은 5절의 수에만 쓴다. ", "낙서는 수에 넣지 않는다."),
+        "낙서는 어느 수에도 넣지 않는다.",
+        "산장지기에게만 알린다. ",
+    ),
+    "ja": (
+        ("到達距離", "到達距離は移動が進んだ距離である。"),
+        ("この段落は第5節の数だけのものである。", "落書きは数に入れない。"),
+        "落書きはどの数にも入れない。",
+        "番人だけに知らせる。",
+    ),
+}
+
+
+@pytest.mark.parametrize("lang", OF_SOME)
+def test_a_rule_is_given_from_where_its_paragraph_begins_and_another_document_s_as_quoted(
+    reader, monkeypatch, lang
+):
+    """2026-12-29: which figures a rule is of stood in the sentence before the one an analysis
+    quoted, and what it said of that one was of all. What another document says around a rule of
+    it is given to nobody: who may see that document is not who may see this one."""
+    (word, says), (first, rule), told, apart = OF_SOME[lang]
+    given: list[dict[str, Any]] = []
+
+    def read(_client, _model, _snapshot, d, others, _shown, rules, headings=None):
+        given.append(module.dc._given(d, others, rules, headings or {}))
+        return summed(d, rules=[{"n": n, "use": "unchanged"} for n in range(1, len(rules) + 1)])
+
+    monkeypatch.setattr(module.dc, "read", read)
+
+    def paged(document: str, before: str, text: str, words: dict[str, str]) -> list[Any]:
+        """The document with a page of the rule after `before`, that its analysis tells as `text`
+        and of all the document says."""
+        found = written(reader, document, [says, f"{before}{rule}"], words)
+        page = load_analysis(reader.files, "p", document, 1)
+        assert page is not None
+        at = Evidence(segment=1, start=len(before), end=len(before) + len(rule), quote=rule)
+        page.statements.append(
+            DocumentStatement(id="r0", kind="rule", term="", text=text, evidence=at)
+        )
+        save_analysis(reader.files, page)
+        on = DocumentBearings(
+            project_id="p",
+            document_id=document,
+            analysis_version=1,
+            model="synthetic",
+            created_at=NOW,
+            bearings=[Bearing(statement="r0", on=[], every=True, role="counts")],
+        )
+        reader.files.put_json(bearings_key("p", document, 1), on.model_dump_json())
+        return found
+
+    reader.documents.put_new(published("memo"))
+    paged("memo", apart, f"{word}: {told}", {})
+    figure = paged("guide", first, told, {word: says})
+
+    def asked() -> list[dict[str, Any]]:
+        given.clear()
+        reader(KNOWN, figure, registered(figure))
+        return [rule for each in given for rule in each["rules"]]
+
+    theirs = {"n": 2, "says": f"{word}: {told}", "quote": rule, "document": "Guide.pdf"}
+    assert asked() == [{"n": 1, "says": told, "quote": first + rule}, theirs]
+    # Nothing that is kept of the reading says it either, nor what stands before this one's.
+    kept = [str(json.loads(v[-1])) for k, v in reader.files.items.items() if "/calcul" in k]
+    assert kept and all(x.strip() not in each for each in kept for x in (first, apart))
+    # What stands before the rule there makes no other reading, and what does here one.
+    paged("memo", f"{apart}{apart}", f"{word}: {told}", {})
+    assert asked() == []
+    paged("guide", f"{first}{first}", told, {word: says})
+    assert asked() == [{"n": 1, "says": told, "quote": first * 2 + rule}, theirs]
 
 
 def test_what_is_open_of_it_is_asked_once_and_the_next_registration_asks_no_model(
@@ -1657,6 +1918,49 @@ def test_a_word_against_itself_holds_nothing_of_what_is_built_on_it(reader, monk
     assert reach.calculation.why == module.APART
     assert (span.calculation.held, span.calculation.why) == (None, "ambiguous_dependency")
     assert span.calculation.detail == ["Reach"]
+
+
+@pytest.mark.parametrize("at", [0, 1])
+def test_a_word_its_document_works_out_otherwise_than_it_rules_is_asked_of_its_owner(
+    reader, monkeypatch, at
+):
+    """No model is asked what is computed of it, whichever of its statements says so."""
+    given = places(
+        reader,
+        (2, "Reach", FAR),
+        (9, "Reach", OFF),
+        (3, "Span", "Span is Reach, there and back."),
+        (4, "Pace", "Pace is how fast it goes."),
+    )
+    given[at] = given[at].model_copy(update={"example_apart": TWO_FIGURES})
+    asked = statements_given(monkeypatch)
+    first, second, span, pace = reader(KNOWN, given, registered(given))
+    assert sorted(word for word, *_ in asked) == ["Pace", "Span"]
+    lack = CalculationLack(name="Reach", why="other")
+    assert first.calculation == ReadCalculation(why=module.APART, lacks=[lack])
+    assert second.calculation.why == "read_together"
+    assert span.calculation == ReadCalculation(why="ambiguous_dependency", detail=["Reach"])
+    assert pace.calculation.held is not None
+    # Its document says one thing of it again: it is read.
+    given[at] = given[at].model_copy(update={"example_apart": None})
+    found = reader(KNOWN, given, registered(given))
+    assert "Reach" in {word for word, *_ in asked}
+    assert all(d.calculation.held for d in found)
+
+
+@pytest.mark.parametrize("apart", [False, True])
+def test_nothing_is_made_of_a_word_another_document_works_out_otherwise(reader, monkeypatch, apart):
+    [span] = places(reader, (3, "Span", "Span is Reach, there and back."))
+    [reach] = writes(reader, "manual", ("Reach", FAR))
+    if apart:
+        reach = reach.model_copy(update={"example_apart": TWO_FIGURES})
+    asked = statements_given(monkeypatch)
+    [found] = reader(KNOWN, [span], registered([span, reach]))
+    assert [(word, others) for word, _, others, _ in asked] == [("Span", ["Reach"])]
+    if apart:
+        assert found.calculation == ReadCalculation(why="ambiguous_dependency", detail=["Reach"])
+    else:
+        assert found.calculation.held is not None
 
 
 def test_a_word_two_documents_write_the_same_of_is_one_and_otherwise_none(reader, monkeypatch):
@@ -1740,10 +2044,11 @@ def read_as_sums(monkeypatch, column: str = "distance") -> list[tuple[str, str, 
     ("theirs", "is_one"),
     [
         (summed, True),
-        # It was found to differ from what this one was before: what it is now is read here.
+        # It was found to differ from what this one was before, and from what the roster was: what
+        # each is now is told of what each holds.
         (lambda d: summed(d, otherwise=["guide"]), True),
-        # From what the roster was too: that is told when it is read again, not here.
-        (lambda d: summed(d, otherwise=["guide", "roster"]), False),
+        (lambda d: summed(d, otherwise=["guide", "roster"]), True),
+        (lambda d: summed(d, "climb", otherwise=["guide", "roster"]), False),
         (lambda d: summed(d, "climb"), False),
         (lambda d: ReadCalculation(why="open"), False),
         (lambda d: None, False),
@@ -1770,6 +2075,34 @@ def test_what_is_made_of_a_word_several_documents_define_waits_for_what_each_is_
         assert asked == [first]
         assert span.calculation == ReadCalculation(why="ambiguous_dependency", detail=[word])
     assert reader.apart is not is_one
+
+
+@pytest.mark.parametrize("lang", TWO)
+@pytest.mark.parametrize("column", ["distance", "climb"])
+def test_two_documents_found_apart_are_one_once_the_other_is_read_to_the_same(
+    reader, monkeypatch, lang, column
+):
+    """A guide is read while a memo's figure of its word is another still, and keeps that it is.
+    The memo is read after it, by what both say: nothing read the guide again for that, and
+    neither was used, in a question by the word or in what is made of it (2026-12-29)."""
+    (word, far), near, (made, twice), _ = TWO[lang]
+    ours = writes(reader, "guide", (made, twice), (word, far))
+    [memo] = writes(reader, "memo", (word, near))
+    memo.calculation = summed(memo, "climb")
+    asked = read_as_sums(monkeypatch)
+    span, reach = reader(HILLS, ours, registered([*ours, memo]))
+    assert asked == [("guide", word, {})] and reach.calculation.otherwise == ["memo"]
+    memo.calculation = None
+    read_as_sums(monkeypatch, column)
+    [memo] = reader(HILLS, [memo], registered([span, reach, memo]))
+    is_one = column == "distance"
+    assert memo.calculation.otherwise == ([] if is_one else ["guide"])
+    each = [span, reach, memo]
+    assert [module.dc.as_read(HILLS, d, each) is not None for d in (reach, memo)] == [is_one] * 2
+    asked = read_as_sums(monkeypatch)
+    span, reach = reader(HILLS, [span, reach], registered(each))
+    assert asked == [("guide", made, {word: ["guide", "memo"]})] * is_one
+    assert (span.calculation.held is not None) is is_one and reader.apart is not is_one
 
 
 def test_each_is_read_once_what_it_is_made_of_is_known(reader, monkeypatch):
@@ -2638,7 +2971,7 @@ def test_a_class_is_read_with_the_word_of_the_scale_it_is_told_under(reader, mon
     (mood, says), *classes, (none, _) = MOODS[lang][1:]
     given: dict[str, tuple[list[str], list[str]]] = {}
 
-    def read(_client, _model, _snapshot, d, others, _shown, rules):
+    def read(_client, _model, _snapshot, d, others, _shown, rules, **_):
         given[d.word] = [o.word for o in others], [r.says for r in rules]
         return ReadCalculation(why="missing", detail=[d.word])
 
@@ -2646,13 +2979,7 @@ def test_a_class_is_read_with_the_word_of_the_scale_it_is_told_under(reader, mon
     ruled(reader, "guide", {})
     analysis = load_analysis(reader.files, "p", "guide", 1)
     save_analysis(reader.files, analysis.model_copy(update={"statements": page}))
-    outline = Outline(
-        document_id="guide",
-        items=[OutlineItem(index=n, title=title, kind="section") for n, title in under.items()],
-    )
-    reader.files.put_json(
-        outline_key("p", "guide", analysis.content_version), outline.model_dump_json()
-    )
+    headed(reader, "guide", under)
     each = [said(s.term, s.text, partial=left("condition"), candidate_id=s.id) for s in page]
     reader(KNOWN, each, registered(each))
     last = page[3].text

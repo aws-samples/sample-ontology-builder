@@ -531,13 +531,13 @@ NOTED = with_field_columns(
         ("figures", f"COUNT(DISTINCT DATE_TRUNC('quarter', {LIT}))"),
         ("figures", f"COUNT(DISTINCT CAST({LIT} AS TIME))"),
         # What is left of its month, otherwise than in days.
-        ("rows", f"DATE_DIFF('month', {LIT}, LAST_DAY_OF_MONTH({LIT})) = 0"),
+        ("rows", f"DATE_DIFF('week', {LIT}, LAST_DAY_OF_MONTH({LIT})) = 0"),
         # A moment moved, or one of two.
         ("rows", f"HOUR({LIT} + INTERVAL '9' HOUR) >= 22"),
         ("rows", f"HOUR(COALESCE({LIT}, {DUE})) >= 22"),
         ("rows", f"HOUR({LIT} AT TIME ZONE 'Asia/Seoul') >= 22"),
         ("rows", f"DATE_TRUNC('month', {LIT}) = DATE_TRUNC('month', {DUE}) + INTERVAL '1' MONTH"),
-        ("rows", f"DATE_TRUNC('month', {LIT}) = DATE_TRUNC('month', CURRENT_DATE)"),
+        ("rows", f"DATE_TRUNC('month', {LIT}) = CURRENT_DATE"),
         ("rows", f"DATE_TRUNC('month', {LIT}) = {DUE}"),
         (
             "rows",

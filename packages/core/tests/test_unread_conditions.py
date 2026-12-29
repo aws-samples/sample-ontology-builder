@@ -343,6 +343,43 @@ def test_rows_kept_by_the_key_of_the_table_a_condition_names_are_kept_by_it():
     assert lost("SELECT COUNT(*) FROM lib.loans WHERE days > 5", NORTH) == ["branches.name"]
 
 
+@pytest.mark.parametrize(
+    ("where", "found"),
+    [
+        ("l.branch_cd = 'n' AND l.shelf_no = 4", []),
+        ("s.branch_cd = 'n' AND l.shelf_no = 4", []),
+        # The fourth shelf of each branch, and each shelf of one, whose key alone is no shelf's.
+        ("l.shelf_no = 4", ["shelves.topic"]),
+        ("s.branch_cd = 'n'", ["shelves.topic"]),
+        ("l.branch_cd = 'n'", ["shelves.topic"]),
+    ],
+)
+def test_a_key_of_two_columns_keeps_the_rows_where_both_are_tested(where, found):
+    """The shelf of maps, by its number: each branch numbers its own shelves."""
+    shelves = table(
+        "lib.shelves",
+        [
+            column("branch_cd", "string", "identifier", label="Branch"),
+            column("no", "bigint", "identifier", label="Shelf"),
+            column("topic", "string", "attribute", label="Topic"),
+        ],
+        role="dimension", key_columns=["branch_cd", "no"], key_verified=True, label="Shelves",
+    )  # fmt: skip
+    of_shelf = column("shelf_no", "bigint", "identifier", label="Shelf")
+    loans = LOANS.model_copy(update={"columns": [*LOANS.columns, of_shelf]})
+    on = join(loans.id, shelves.id, ("branch_cd", "branch_cd"), ("shelf_no", "no"))
+    joined = (
+        "SELECT COUNT(*) FROM lib.loans l JOIN lib.shelves s ON l.branch_cd = s.branch_cd "
+        f"AND l.shelf_no = s.no WHERE {where}"
+    )
+    maps = of("topic", "=", "Maps", shelves.id)
+    assert lost(joined, maps, known=snapshot([loans, shelves, BRANCHES], [on, OF])) == found
+    # A relationship said to be by no column is no key.
+    keyless = on.model_copy(update={"pairs": []})
+    known = snapshot([loans, shelves], [keyless])
+    assert lost(joined, maps, known=known) == ["shelves.topic"]
+
+
 def test_a_condition_the_sparql_says_is_read_though_the_sql_no_longer_writes_it():
     kind = column_property(KNOWN, LOANS.id, "kind")
     days = column_property(KNOWN, LOANS.id, "days")

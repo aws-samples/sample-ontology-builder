@@ -65,6 +65,14 @@ export function DocumentConnections({
                   {questions.map((q, i) =>
                     q.kind === 'missing' ? (
                       <p key={i}>{q.ask}</p>
+                    ) : q.kind === 'example_apart' ? (
+                      <p key={i}>
+                        {t('connections.exampleApart', {
+                          word,
+                          by_rule: q.by_rule,
+                          written: q.written,
+                        })}
+                      </p>
                     ) : (
                       <WeightEditor
                         key={q.token ?? i}

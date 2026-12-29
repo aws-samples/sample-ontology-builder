@@ -225,6 +225,14 @@ A figure that counts a table's own rows has no date of its own when it is no met
 - The period may be of the rows each of them has in another table ("customers who ordered in August"). Written as a condition on the date of those rows (`rows_in.filters`), it is read as written, and nothing is asked about the date the customers joined. When the spec states one period for everything instead, the dates of the orders are sent back beside those of the customers, with where to write each
 - When the date is still missing, the next path is tried (`sense.no_time`). When neither the rows nor those they have in another table have a date, the question is refused with the same code
 
+### A Day of the Week, a Month or an Hour of the Wrong Date
+
+A table often has more than one date, and a document that says lessons are on Thursdays seldom says which of them it means. A spec that checks the day of the week of the wrong date keeps no row, and the answer would show that as 0 or leave the group out.
+
+- Before the query runs, the rows of that table are counted by the date that the condition names and by the table's other dates. The other conditions that stand beside it are kept, and so are the asker's rules and default filters. The question's period is not
+- When no row meets the condition by the date it names and some do by another, the spec is sent back to the model once, with both counts. When the model moves the condition to one of those dates, the answer is computed by that date, and everything else stays as the model first wrote it. When it keeps the date, the answer stands, because there may really be none
+- Only a part that comes round again is checked this way (a day of the week, a month or a quarter of any year, a day of the month, an hour), and only a condition the model wrote, not one that a definition places. A question without such a condition runs no more queries than before. A table whose size is unknown or larger than 1 GiB is not counted
+
 ### A Period of Each Figure's Own
 
 When one period covers the whole question, the spec holds it once and the compiler applies it to every figure. When the periods differ ("the sign-ups of March and of April"), each figure holds its own as conditions on a date column. Code then checks those conditions against the words of the question that state a period, which the model lists in the spec:
@@ -419,6 +427,22 @@ What is not certain is not counted this way. The next path is given the rule's o
 A calculation that a document defines, such as a response rate, is read as if no row were repeated and counts on the rule. Where the rule cannot be used, because its document was deleted or the person may not read it, the definition is given to the question in its words and is not computed by that calculation.
 
 The rows are measured once. Copies written later that differ from their first row are not noticed until the rule is read again, which happens when the document is registered again after the catalog or the document changed.
+
+### Rows Left Out of Every Figure
+
+A project document may say that some rows are in no figure at all, such as a survey sheet handed in blank or one filled in for a trial. Knoria reads such a rule once, after the document's calculations, as a condition on the rows of one table. It then compares that condition on the data with what the calculations count. The rule is carried out by code only where two or more calculations were read with it and none of them counts such a row. Code then leaves the rows out of every figure that counts the rows of that table, or the rows the calculations count without them, such as the replies on a blank sheet.
+
+The model that writes the query is given the rule's words with the rest of the document. When its query counts those rows and says nothing of them, it is asked once whether the question is about them. If it is not, code leaves them out, and the answer says which rows they are and names the document (`document.rows_left_out`).
+
+A question about those rows themselves, such as how many sheets came in blank, counts them, and so does a question that follows it. Where the query does not show this by itself and the model said so, the answer says it too (`document.rows_left_in`).
+
+Code leaves nothing out of:
+
+- A list of rows, which shows each row as it is
+- A question that names a row by its own key
+- A figure of other rows that belong to those, where no calculation was read to count them without
+
+Where the condition has no certain place in the query, such as in what a ratio is divided by alone, the next path is given the rule's own words and writes its own query. Code does not change an SQL or a SPARQL query that a model wrote. Where one counts those rows and reads no column that tells them, the model is told so once. It then leaves them out, or keeps the query as it is.
 
 ### What Was Read
 

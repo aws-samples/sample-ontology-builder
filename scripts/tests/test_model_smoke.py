@@ -10,6 +10,7 @@ import pytest
 from adapters.models.evaluation_sources import read_source
 from core.analysis.interpret import ColumnMeaning, TableInterpretation
 from core.bedrock import SHORT_ANSWER_TOKENS
+from core.documents.example_checks import Unanswered
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "scripts"))
 try:
@@ -84,6 +85,82 @@ def test_the_smoke_of_a_documents_rules_takes_only_an_answer_that_places_its_rul
     assert path.check(reply({"rules": [{"n": 3, "role": "no such role"}]}))
 
 
+def test_the_smoke_of_what_a_definition_leaves_open_takes_only_the_rule_that_answers_it():
+    path = next(p for p in paths("test-model") if p.name == "open_answers.read")
+    recorder = Recorder()
+    path.run(recorder, "test-model")
+    [document] = json.loads(recorder.calls[0][1]["system"][2]["text"])["documents"]
+    asked = json.loads(recorder.calls[0][1]["messages"][0]["content"][0]["text"])
+    assert asked["given"] == [1] and [s["n"] for s in document["statements"]] == [1, 2, 3]
+    rule = document["statements"][2]["says"]
+
+    def reply(*answers):
+        use = {"toolUse": {"name": "record_answers", "input": {"answers": [*answers]}}}
+        return {"output": {"message": {"content": [use]}}}
+
+    by = {"n": 3, "quote": rule[10:40]}
+    assert path.check(reply({"question": 1, "by": [by]})) == ""
+    assert "not answered" in path.check(reply({"question": 1, "by": []}))
+    assert "not answered" in path.check(reply({"question": 1, "by": [by | {"n": 2}]}))
+    assert path.check(reply({"question": "the first"}))
+
+
+def test_the_smoke_of_questions_that_ask_the_same_takes_only_the_one_that_does():
+    path = next(p for p in paths("test-model") if p.name == "same_questions.read")
+    recorder = Recorder()
+    path.run(recorder, "test-model")
+    asked = json.loads(recorder.calls[0][1]["messages"][0]["content"][0]["text"])
+    assert [q["n"] for q in asked["open"]] == [1, 2] and len(asked["answered"]) == 1
+
+    def reply(*same):
+        use = {"toolUse": {"name": "record_same_questions", "input": {"same": [*same]}}}
+        return {"output": {"message": {"content": [use]}}}
+
+    assert path.check(reply({"open": 1, "answered": 1})) == ""
+    assert "not named" in path.check(reply())
+    assert "not named" in path.check(reply({"open": 2, "answered": 1}))
+    assert path.check(reply({"open": 1}))
+
+
+def test_the_smoke_of_a_worked_example_takes_only_what_its_page_computes():
+    each = {p.name: p for p in paths("test-model") if p.name.startswith("example_checks.")}
+    find, own, elsewhere, again = each.values()
+
+    def asked_by(path):
+        recorder = Recorder()
+        with pytest.raises(Unanswered):  # it only records what is asked
+            path.run(recorder, "test-model")
+        [(_, request)] = recorder.calls
+        name = request["toolConfig"]["toolChoice"]["tool"]["name"]
+        return name, json.loads(request["messages"][0]["content"][0]["text"])
+
+    def reply(name, value):
+        use = {"toolUse": {"name": name, "input": value}}
+        return {"output": {"message": {"content": [use]}}}
+
+    name, asked = asked_by(find)
+    [page] = asked["passages"]
+    given = [{"value": n, "words": str(n), "what": "orders"} for n in (40, 6)]
+    case = {"n": 1, "told": [], "given": given, "result": {"value": 15, "words": "15 percent"}}
+    assert case["result"]["words"] in page["text"] and [w["n"] for w in page["words"]] == [1]
+    assert find.check(reply(name, {"worked": [case]})) == ""
+    assert "not found" in find.check(reply(name, {"worked": []}))
+    assert "not found" in find.check(reply(name, {"worked": [case | {"given": given[:1]}]}))
+    for path, by in ((own, "asked"), (elsewhere, "statements")):
+        name, asked = asked_by(path)
+        [one] = asked["asked"]
+        assert [*one["numbers"]] == ["a", "b"] and ("says" in one) is (by == "asked")
+        assert "15" not in json.dumps(asked) and all("says" in said for said in asked[by])
+        formula = {"n": 1, "takes": [], "formula": "b / a"}
+        assert path.check(reply(name, {"formulas": [formula]})) == ""
+        wrong = formula | {"formula": "(a - b) / a"}
+        assert "does not come to" in path.check(reply(name, {"formulas": [wrong]}))
+    name, asked = asked_by(again)
+    assert [(f["comes_to"], f["result"]) for f in asked["figures"]] == [("85", "15 percent")]
+    assert again.check(reply(name, {"texts": [{"n": 1, "says": "Rejected by placed."}]})) == ""
+    assert "not said" in again.check(reply(name, {"texts": [{"n": 1, "says": ""}]}))
+
+
 def test_the_smoke_of_rows_written_twice_takes_only_an_answer_that_reads_its_rule():
     path = next(p for p in paths("test-model") if p.name == "document_repeats.read")
     recorder = Recorder()
@@ -99,6 +176,23 @@ def test_the_smoke_of_rows_written_twice_takes_only_an_answer_that_reads_its_rul
     assert path.check(reply({"rules": [{"n": 2, "kind": "other"}]})) == ""
     assert "not answered" in path.check(reply({"rules": [{"n": 1, "kind": "other"}]}))
     assert path.check(reply({"rules": [{"n": 2, "kind": "no such kind"}]}))
+
+
+def test_the_smoke_of_rows_in_no_figure_takes_only_an_answer_that_reads_its_rule():
+    path = next(p for p in paths("test-model") if p.name == "document_uncounted.read")
+    recorder = Recorder()
+    path.run(recorder, "test-model")
+    asked = json.loads(recorder.calls[0][1]["messages"][0]["content"][0]["text"])
+    [section] = asked["sections"]
+    assert [s["n"] for s in section["statements"]] == [1]
+
+    def reply(value):
+        use = {"toolUse": {"name": "record_uncounted", "input": value}}
+        return {"output": {"message": {"content": [use]}}}
+
+    assert path.check(reply({"rules": [{"n": 1, "kind": "other"}]})) == ""
+    assert "not answered" in path.check(reply({"rules": []}))
+    assert path.check(reply({"rules": [{"n": 1, "kind": "no such kind"}]}))
 
 
 def test_smoke_exercises_the_real_grader_tool_choice_and_validates_its_reply():

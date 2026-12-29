@@ -626,12 +626,15 @@ def _unsaid(
     snapshot: KnowledgeSnapshot, was_given: Given, written: SparqlAnswer
 ) -> tuple[str, list[Note]]:
     """What the writer is told of the values its SPARQL keeps rows by that nothing given
-    says (untold_values) and of the question's restricting words it does not keep by
-    what was given (restricting_words), in one turn ('' when there are none), and the
-    answer's notes of them."""
+    says (untold_values), of the question's restricting words it does not keep by what was
+    given (restricting_words), and of the rows a document leaves out of every figure that it
+    says nothing of (uncounted_unread), in one turn ('' when there are none), and the
+    answer's notes of the first two."""
     from core.query.restricting_words import sent_back as restricting_back
     from core.query.restricting_words import sent_notes as restricting_notes
     from core.query.restricting_words import unkept as restricting_unkept
+    from core.query.uncounted_unread import in_sparql
+    from core.query.uncounted_unread import told as uncounted_told
     from core.query.untold_values import repair as untold_repair
     from core.query.untold_values import sent_notes as untold_notes
     from core.query.untold_values import sparql_conditions, untold_in
@@ -639,10 +642,12 @@ def _unsaid(
     conditions = sparql_conditions(snapshot, written.sparql)
     lost = untold_in(was_given, conditions)
     unread = restricting_unkept(snapshot, was_given, written.restricting, conditions)
+    uncounted = in_sparql(snapshot, written.sparql)
     said = "\n\n".join(
         [
             *([untold_repair(lost, ruled=bool(was_given.rules))] if lost else []),
             *([restricting_back(unread)] if unread else []),
+            *([uncounted_told(uncounted)] if uncounted else []),
         ]
     )
     return said, [*untold_notes(lost), *restricting_notes(unread)]

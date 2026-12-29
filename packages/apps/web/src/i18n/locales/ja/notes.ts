@@ -213,6 +213,10 @@ export default {
       '{{table}}: 文書「{{document}}」の規則どおり、ほかの行を繰り返した行は数えませんでした（資料基準、未承認）。',
     rows_every:
       '{{table}}: 繰り返された行そのものについての質問なので、すべての行を数えました。文書「{{document}}」の規則では1件だけ数えます。',
+    rows_left_out:
+      '{{table}}: 文書「{{document}}」の規則どおり、{{condition}} の行は数えませんでした（資料基準、未承認）。',
+    rows_left_in:
+      '{{table}}: {{condition}} の行そのものについての質問なので、すべての行を数えました。文書「{{document}}」の規則では、この行をどの集計にも入れません。',
   },
   join: {
     selected: '{{reference}}: {{relationship}} の関係で計算しました。',
@@ -531,6 +535,8 @@ export default {
       "'{{word}}' は文書 '{{document}}' の定義(資料基準、未承認)で数えました: {{definition}}",
     document_rules_unfound:
       "'{{word}}' について文書が定める次の規則が、この回答に適用されているか確認できませんでした: {{rules}}",
+    document_example_apart:
+      "文書の規則と計算例とで '{{word}}' の計算が異なります。例の数値で、規則では {{by_rule}}、例に書かれた結果は {{written}} です。どちらが正しいかはまだ決まっていません。",
     definition_value_unseen:
       "'{{word}}' の定義は {{column}} が {{values}} の行を見ます。分析したデータにそのような行がないため、この条件に合うものはありません。",
     values_unnumbered:

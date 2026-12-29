@@ -235,6 +235,54 @@ test('shows calculation questions without metric comparisons or other connection
   expect(review).toHaveTextContent('분모에 어느 기록을 포함하나요?');
 });
 
+test.each([
+  [
+    'ko',
+    '계산 기준 확인',
+    "'주차 요금'의 계산이 문서의 규칙과 계산 보기에서 서로 다릅니다. 보기의 수를 규칙대로 셈하면 12.50이고, 보기에 적힌 결과는 10.00입니다. 어느 쪽이 맞나요?",
+  ],
+  [
+    'en',
+    'Calculation questions',
+    "The document's rule and its worked example compute '주차 요금' differently. By the rule, the example's numbers give 12.50, while the example says 10.00. Which one is right?",
+  ],
+  [
+    'ja',
+    '計算基準の確認',
+    "'주차 요금' の計算が、文書の規則と計算例とで異なります。例の数値を規則どおりに計算すると 12.50 ですが、例に書かれた結果は 10.00 です。どちらが正しいですか？",
+  ],
+])(
+  'asks the owner which of its two figures the document means, in %s',
+  async (lang, title, asks) => {
+    const { default: i18n } = await import('../../i18n');
+    await i18n.changeLanguage(lang);
+    try {
+      vi.spyOn(projectGraphApi, 'documentConnections').mockResolvedValue({
+        ...read,
+        metrics: [],
+        documents: [],
+        data: [],
+        calculation_review: [
+          {
+            word: '주차 요금',
+            quote: '4시간에 40.00을 받는다.',
+            questions: [{ kind: 'example_apart', by_rule: '12.50', written: '10.00' }],
+          },
+        ],
+      });
+      show();
+      const review = await screen.findByRole('region', { name: title });
+      expect(within(review).getByText(asks)).toBeInTheDocument();
+      expect(review).toHaveTextContent('4시간에 40.00을 받는다.');
+      // The document is what settles it: nothing here is chosen for it.
+      expect(within(review).queryByRole('combobox')).not.toBeInTheDocument();
+      expect(within(review).queryByRole('button')).not.toBeInTheDocument();
+    } finally {
+      await i18n.changeLanguage('ko');
+    }
+  },
+);
+
 function reviewChoice(
   current: 'once' | 'each' | '',
   token: string,

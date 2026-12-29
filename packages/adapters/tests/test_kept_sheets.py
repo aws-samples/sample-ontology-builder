@@ -18,6 +18,7 @@ from application.documents.document_store import (
 from application.documents.entity_links import links_key
 from application.documents.statement_bearings import bearings_key
 from application.documents.statement_repeats import repeats_key
+from application.documents.statement_uncounted import uncounted_key
 from core.documents.bearings import Bearing, DocumentBearings
 from core.documents.evidence import of_tables
 from core.documents.evidence_index import graph_membership
@@ -33,9 +34,11 @@ from core.documents.rdf import document_graph
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.knowledge.rows_alike import RowsAlike
 from core.query.document_repeats import DocumentRepeats, Repeats
+from core.query.document_uncounted import Counted, DocumentUncounted, RowsOut, Uncounted
 from core.query.execution_trace import Trace, tracing
 from core.query.repeated_rows import Upheld
-from core.query.spec import Measure, OneRow, QuerySpec
+from core.query.spec import Condition, Measure, OneRow, QuerySpec
+from core.query.uncounted_rows import LeftOut
 
 NOW = datetime(2026, 12, 23, tzinfo=UTC)
 SNAPSHOT = KnowledgeSnapshot(
@@ -318,14 +321,14 @@ def test_a_sheet_is_read_once_a_window_and_again_for_a_new_analysis_or_new_links
     files.get_json = lambda key: opened.append(key) or keep(key)  # type: ignore[method-assign]
     now = [0.0]
     sheets = KeptSheets(files, clock=lambda: now[0])
-    assert sheets.sheet(document) is sheets.sheet(document) and len(opened) == 4
+    assert sheets.sheet(document) is sheets.sheet(document) and len(opened) == 5
     # Judged again: another receipt, whatever the window.
     linked_again = published(files, 0, ORDER)
     assert sheets.sheet(linked_again).said[0].text == ORDER[2]
     now[0] = KeptSheets.SECONDS
     opened.clear()
     sheets.sheet(document)
-    assert len(opened) == 4
+    assert len(opened) == 5
 
 
 def handbook(files: InMemoryDocumentFiles) -> Document:
@@ -507,3 +510,30 @@ def test_what_a_document_says_of_rows_written_twice_is_read_beside_its_rules():
         "about": "주문",
         "says": "번호가 같은 주문은 하나다",
     }
+
+
+def test_what_a_document_says_of_rows_in_no_figure_is_read_beside_its_rules():
+    """A cancelled order: which rows code leaves out goes with the rule it is said by, where the
+    calculations and the data bear it out."""
+    files = InMemoryDocumentFiles()
+    says = "취소한 주문은 어느 집계에도 넣지 않는다"
+    document = published(files, 0, VENDOR, ("dw.orders", "주문", says))
+    held = Uncounted(
+        statement="s1",
+        quote=says,
+        out=Condition(table="dw.orders", column="grade", op="=", value="9"),
+        by=["매출", "주문 수"],
+        tables=[Counted(table="dw.orders")],
+        data=RowsOut(rows=5, out=1),
+    )
+    # One that one calculation alone carries out, and one of a statement no longer in it.
+    unsure = held.model_copy(update={"statement": "s0", "by": ["매출"]})
+    gone = held.model_copy(update={"statement": "s7"})
+    given = {"project_id": "p", "document_id": "d0", "analysis_version": 1, "model": "m"}
+    kept_file = DocumentUncounted(**given, created_at=NOW, kept=[held, unsure, gone])
+    files.put_json(uncounted_key("p", "d0", 1), kept_file.model_dump_json())
+    rules = graph_rules("reader", listing(document), sheets=KeptSheets(files), call=refused)
+    [vendor, order] = rules("p", SNAPSHOT, ["dw.vendor", "dw.orders"])
+    assert vendor.uncounted == []
+    assert order.uncounted == [LeftOut(document_id="d0", document="규정 0.pdf", rule=held)]
+    assert order["says"] == says

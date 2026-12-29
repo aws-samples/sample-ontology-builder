@@ -922,6 +922,7 @@ def semi_join(
         later=r.later,
         span=r.span,
         period=r.period,
+        days_said=r.days_said,
         having=r.having,
         followed=r.followed,
         source=frozenset({r.source}),

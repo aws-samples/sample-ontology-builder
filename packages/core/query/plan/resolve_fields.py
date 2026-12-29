@@ -1054,9 +1054,14 @@ def _named_column(
         path = _parents(snapshot, spec, ref, counted)
     elif ref.via:
         raise Unsupported("plan.unplanned", field="period.column.via")
-    known = next((c for c in table.columns if c.name == ref.column), None)
+    return bound_column(table, _a_date(table, ref.column), path, via_selected=bool(ref.via))
+
+
+def _a_date(table: TableKnowledge, name: str) -> str:
+    """The column of `table` a period is named on: refused where it is none, or no date."""
+    known = next((c for c in table.columns if c.name == name), None)
     if known is None:
-        raise ResolveError("column.unknown", table=ref.table, column=ref.column)
+        raise ResolveError("column.unknown", table=table.id, column=name)
     if not (_is_time(known) or known.name in table.temporal_partition_keys):
         raise ResolveError(
             "period.column_not_time",
@@ -1064,7 +1069,7 @@ def _named_column(
             column_label=known.label or known.name,
             dates=", ".join(sorted(_time_columns(table))),
         )
-    return bound_column(table, ref.column, path, via_selected=bool(ref.via))
+    return known.name
 
 
 def _parents(
@@ -1818,16 +1823,27 @@ def _one_value(
     return named_apart(snapshot, (counted, mine[0]), (other, theirs[0])) is None
 
 
-def _rows_time(table: TableKnowledge) -> str | None:
-    """The date another table's rows are read in the question's period by: a snapshot's
-    day, else its one date (a dated partition only when it has no other)."""
-    if table.role == "snapshot" and table.temporal_partition_keys:
-        return table.temporal_partition_keys[0]
+def _rows_time(table: TableKnowledge, spec: QuerySpec, own: ColumnRef | None = None) -> str | None:
+    """The date another table's rows are read in a period by (definition table rows_in.time): the
+    one a period of their own names (`own`), else a snapshot's day, else the one the question
+    (`spec`) reads that table by, so that the same rows are asked of as are counted: its period is
+    named on it, its time bucket is of it, or it is the table's one date (a dated partition only
+    where it has no other)."""
+    day = table.temporal_partition_keys[0] if table.temporal_partition_keys else None
+    of_its_day = table.role == "snapshot" and day is not None
+    if own is not None:
+        if own.table != table.id:
+            raise ResolveError("rows_in.filter_table", table=own.table, other=table.id)
+        if of_its_day and _a_date(table, own.column) != day:
+            raise Unsupported("plan.unplanned", field="rows_in.period.column")
+        return _a_date(table, own.column)
+    if of_its_day:
+        return day
+    if (asked := time_of(spec, table, None)[0]) is not None:
+        return asked
     dates = _own_dates(table)
-    if len(dates) == 1:
-        return dates[0]
-    if not dates:
-        return table.temporal_partition_keys[0] if table.temporal_partition_keys else None
+    if len(dates) <= 1:
+        return dates[0] if dates else day
     raise ResolveError(
         "time.ambiguous",
         table=table.id,
@@ -1839,26 +1855,17 @@ def _rows_time(table: TableKnowledge) -> str | None:
 def _read_as_series(other: TableKnowledge, whole: QuerySpec, figure_tables: frozenset[str]) -> bool:
     """With no period, whether the question reads the other table's every partition
     (D4): an event table the question's figures are counted from, read along a time
-    bucket; or one whose dated partition a time bucket groups by."""
+    bucket; or one whose dated partition a time bucket groups by. Which of its dates its own
+    figures are of is not asked: along another table's bucket, only of a snapshot does it
+    matter, and it is of its day."""
     key = other.temporal_partition_keys[0] if other.temporal_partition_keys else None
     if key is None:
         return False
     buckets = [d for d in whole.dimensions if d.time_grain and d.column]
-    if not buckets:
-        return False  # along no date, which of several it has is not asked
-    if other.id in figure_tables:
-        if other.role != "snapshot" and any(d.table == other.id for d in buckets):
-            return True
-        time = _rows_time(other)
-        along = {
-            time if d.table != other.id else d.column
-            for d in buckets
-            if d.table == other.id or d.table in figure_tables
-        }
-        if along and other.role != "snapshot":
-            return True
-        return key in along
-    return key in {d.column for d in buckets if d.table == other.id}
+    if any(d.table == other.id and d.column == key for d in buckets):
+        return True
+    along = [d for d in buckets if d.table in figure_tables] if other.id in figure_tables else []
+    return any(other.role != "snapshot" or d.table != other.id for d in along)
 
 
 def rows_in(
@@ -1947,8 +1954,13 @@ def rows_in(
         else:
             later = BoundLater(date_column, of, r.grain, r.after)
     dated = later is not None or span is not None
-    own_period, having = _population(snapshot, other, r, dated, of_a_thing)
+    whole, figure_tables = reading or (spec, frozenset(_counted(snapshot, spec)))
+    own_period, having = _population(snapshot, other, r, dated, of_a_thing, whole)
     time = own_period.column if own_period is not None else None
+    whose = tie_of(other, theirs)
+    filters = tuple(_condition(snapshot, other.id, c) for c in r.filters)
+    kept = _kept_there(snapshot, other, r, source)
+    days_said = False
     if (
         own_period is None
         and spec.period is not None
@@ -1956,14 +1968,13 @@ def rows_in(
         and later is None
         and span is None
     ):
-        own_time = _rows_time(other)
+        own_time = _rows_time(other, whole)
         time = bound_column(other, own_time) if own_time else None
-    whole, figure_tables = reading or (spec, frozenset(_counted(snapshot, spec)))
+        if time is not None and _of_another_date(other, time, (*filters, *(c for _, c in kept))):
+            time, days_said = None, True
     series = (
         own_period is None and spec.period is None and _read_as_series(other, whole, figure_tables)
     )
-    whose = tie_of(other, theirs)
-    kept = _kept_there(snapshot, other, r, source)
     one_each = [x for _, c in kept for x in one_rows_in(c)]
     if isinstance(having, BoundComing):
         for m in having.figures:
@@ -1980,12 +1991,13 @@ def rows_in(
         subject=_as_named(_table(snapshot, subject_id), counted_table, among_its_own),
         mine=tie_of(counted_table, mine),
         theirs=whose,
-        filters=tuple(_condition(snapshot, other.id, c) for c in r.filters),
+        filters=filters,
         rules=table_rules(snapshot, other),
         present=r.present,
         within=r.within,
         kept=kept,
         time=time,
+        days_said=days_said,
         later=later,
         span=span,
         series=series,
@@ -1994,6 +2006,21 @@ def rows_in(
         followed=tuple(dict.fromkeys(followed)),
     )
     return things_counted_there(bound)
+
+
+def _of_another_date(
+    table: TableKnowledge, time: BoundColumn, conditions: Iterable[BoundCondition]
+) -> bool:
+    """Whether the conditions on another table's rows say days of another of its own dates than
+    `time`, the one they would be read in the question's period by, and none of that one: which
+    rows they are is said by those days, as in a question of no period (definition table
+    rows_in.time). A state taken each day is of its day."""
+    from core.query.plan.days_said import _date, _said  # it reads on which day a join meets here
+
+    if table.role == "snapshot" and table.temporal_partition_keys:
+        return False
+    said = {_date(x)[-1] for c in conditions for x in _said(c, time.table)}
+    return time.name not in said and not said.isdisjoint(_own_dates(table))
 
 
 def _as_named(subject: TableKnowledge, counted: TableKnowledge, own: Own | None) -> BoundTable:
@@ -2038,7 +2065,12 @@ _HAVING_NUMBERS = frozenset({"sum", "avg", "min", "max"})
 
 
 def _population(
-    snapshot: KnowledgeSnapshot, other: TableKnowledge, r: RowsIn, dated: bool, of_a_thing: bool
+    snapshot: KnowledgeSnapshot,
+    other: TableKnowledge,
+    r: RowsIn,
+    dated: bool,
+    of_a_thing: bool,
+    question: QuerySpec,
 ) -> tuple[BoundPeriod | None, BoundHaving | BoundComing | None]:
     """Definition table rows_in.period and rows_in.having: the other rows read in days of their own
     (on their own date, whatever the question's period), and what each subject's rows
@@ -2051,12 +2083,12 @@ def _population(
         raise ResolveError("rows_in.period_with", table=other.id, table_label=named)
     period = None
     if r.period is not None:
-        asked = r.period
-        if asked.column is not None and asked.column.via:
+        asked, named_on = r.period, r.period.column
+        if named_on is not None and (named_on.via or _of_their_parent(snapshot, other, named_on)):
             raise Unsupported("plan.unplanned", field="rows_in.period.column.via")
         if asked.start > asked.end:
             raise ResolveError("period.order", start=str(asked.start), end=str(asked.end))
-        own = _rows_time(other)
+        own = _rows_time(other, question, named_on)
         if own is None:
             raise ResolveError("rows_in.period_no_time", table=other.id, table_label=named)
         newest, first = newest_day(other), earliest_day(other)
@@ -2082,6 +2114,12 @@ def _population(
             covered_from=first,
         )
     return period, _comes_to(snapshot, other, r.having) if r.having is not None else None
+
+
+def _of_their_parent(snapshot: KnowledgeSnapshot, other: TableKnowledge, named: ColumnRef) -> bool:
+    """Whether a date is that of a row each of another table's rows is of (the lines of the orders
+    of June): the plan reads those rows by a date of their own alone."""
+    return named.table != other.id and bool(relationships(snapshot, other.id, named.table))
 
 
 def _comes_to(

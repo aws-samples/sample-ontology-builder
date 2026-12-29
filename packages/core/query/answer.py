@@ -9,7 +9,7 @@ import re
 import threading
 import time
 import traceback
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar, copy_context
@@ -35,12 +35,14 @@ from core.query import (
     empty_items,
     given_numbers,
     joined_text,
+    other_date,
     own_limits,
     period_coverage,
     repeated_rows,
     second_look,
     spec_edit,
     told_parts,
+    uncounted_rows,
     whole_list,
 )
 from core.query import plan as plan_compiler
@@ -67,6 +69,7 @@ from core.query.counted_days import asked_on
 from core.query.data_dates import held_to_days, measured_days
 from core.query.default_filter import (
     DEFAULT_UNAPPLIED,
+    counted_without,
     default_filter_notes,
     left_behind,
     placed_refs,
@@ -255,6 +258,7 @@ from core.query.unread_conditions import CONDITION_UNREAD, UNREAD_SAID, unread
 from core.query.untold_values import Given
 from core.query.value_gaps import unnumbered, with_said
 from core.query.value_probe import (
+    PROBE_BYTES,
     Probe,
     literals,
     options_holding,
@@ -942,6 +946,29 @@ def _by_spec(
         return result.model_copy(update={"message": said}), _fell("crash", said)
 
 
+def _missed_dates(
+    snapshot: KnowledgeSnapshot,
+    written: QuerySpec,
+    spec: QuerySpec,
+    question: str,
+    today: date,
+    run_sql: Callable[..., QueryResult],
+) -> list[other_date.Missed]:
+    """Compare the writer's date conditions after the answer compiles. Count by the defaults and
+    document exclusions settled for that answer, including any exception for this question."""
+    lifted = counted_without(snapshot, spec)
+    terms = [t for t in snapshot.terms if t.term not in lifted]
+    held = snapshot.model_copy(update={"terms": terms})
+    rows = _spec_rows(snapshot, question, today, (), run_sql, PROBE_BYTES)
+
+    def count(asked: QuerySpec) -> list[list[str | None]] | None:
+        probe = with_default_filters(held, asked, question)
+        kept = uncounted_rows.for_probe(snapshot, probe, spec)
+        return rows(kept) if kept is not None else None
+
+    return other_date.missed(snapshot, written, count)
+
+
 def _gives_none(found: Answer, fell: Fallthrough | None, before: Answer) -> bool:
     """Whether the reading after one that answered (`before`) gives no answer in its place: it
     refuses, fails, or shows no row or no figure where that one did. A question it asks is the
@@ -1256,7 +1283,7 @@ def _edit_unkept(
     if edit is None or edited is None or authored.replayed or not spec.answerable:
         return []
     behind = {term.term for term, _ in left_behind(snapshot, edited, spec, question)}
-    before = without_placed(snapshot, repeated_rows.without_once(snapshot, edited), behind)
+    before = without_placed(snapshot, uncounted_rows.as_written(snapshot, edited), behind)
     return spec_edit.unkept(before, spec, edit.changed, held_in(snapshot), said, snapshot)
 
 
@@ -1298,7 +1325,7 @@ def _as_shown(snapshot: KnowledgeSnapshot, authored: Authored) -> QuerySpec | No
     edited = _spec_edited(authored)
     if edited is None:
         return None
-    return without_placed(snapshot, repeated_rows.without_once(snapshot, edited))
+    return without_placed(snapshot, uncounted_rows.as_written(snapshot, edited))
 
 
 def _spec_edited(authored: Authored) -> QuerySpec | None:
@@ -1309,6 +1336,14 @@ def _spec_edited(authored: Authored) -> QuerySpec | None:
     if previous is None or authored.edit is None or not authored.edit.edits_previous:
         return None
     return previous.spec
+
+
+def _settled_of_rows(authored: Authored, said: Iterable[str] = ()) -> uncounted_rows.Behind:
+    """What was settled before a reading of the rows its documents leave out of every figure: by
+    the answer it edits, and by its writer when it was asked of them (`said`: the rules whose rows
+    it said this question is of)."""
+    changed = authored.edit.changed if authored.edit is not None else []
+    return uncounted_rows.behind(_spec_edited(authored), [c.previous for c in changed], said)
 
 
 def _redefined_notes(
@@ -1452,6 +1487,9 @@ def _spec_path(
     # Whether one was for days the question does not state (relative_days): once, whichever
     # reading it was.
     days_sent = False
+    # Whether the writer was told of a condition on a part of a date that no row meets by that
+    # date and some do by another (other_date): once, whichever reading it was.
+    dates_told = False
     # Whether a reading was sent back for a formula the question says that it does not
     # compute (the formula gate, _what_it_asks): once, in the readings' own turns. And the
     # definitions its writer was asked of, whether it counts one or the person's own limit in
@@ -1472,10 +1510,18 @@ def _spec_path(
     # reading was left to tell it so).
     unread_spent = 0
     # The reading its writer gave of its own question back, shown to it before the person is
-    # (second_look): read next in place of one written anew, once, whichever reading asked
-    # (`look_spent`). It takes no other check's turn, and is checked as the one before it was.
+    # (second_look), or by the date it moved a condition to (other_date): read next in place of
+    # one written anew, once each, whichever reading it was (`look_spent`). It takes no other
+    # check's turn, and is checked as the one before it was.
     looked_at: Authored | None = None
     look_spent = 0
+    # Whether its writer was asked of the rows a document leaves out of every figure and its spec
+    # counts (uncounted_rows.asked_back): once, whichever reading it was. The rules whose rows it
+    # said the question is of, for the readings after it too. And the reading it wrote when asked,
+    # where that is read in place of the first (`rows_spent`), as one looked at again is.
+    rows_asked = False
+    rows_of_them: set[str] = set()
+    rows_spent = 0
     # The words it read in its own way that it has shown to be settled by what it was given:
     # asked of no one after that, and said with the answer.
     settled: frozenset[str] = frozenset()
@@ -1490,7 +1536,7 @@ def _spec_path(
         # of (paths_apart), and those asked which of two numbers was meant: they take no other
         # check's turn, each still sends its reading back once.
         tries = attempt - unsaid_spent - partial_spent - missing_spent - which_spent
-        tries -= lacking_spent + unread_spent + look_spent
+        tries -= lacking_spent + unread_spent + look_spent + rows_spent
         second = looked_at is not None
         if not (second or state.can_read(attempt)):
             break
@@ -1682,7 +1728,7 @@ def _spec_path(
         # hand otherwise, or by an id held nowhere, sent back with the reading's other
         # repairs once (below), then applied over or refused, never silent.
         held_checked = (
-            attempt == partial_spent + unread_spent + look_spent
+            attempt == partial_spent + unread_spent + look_spent + rows_spent
             and not authored.replayed
             and state.via_repair is None
         )
@@ -1782,8 +1828,8 @@ def _spec_path(
         from core.query import condition_coverage, restricting_words, untold_values
         from core.query.restricting_words import ASK_CLARIFY
 
-        first = attempt == partial_spent + missing_spent + unread_spent + look_spent
-        checked = first and not authored.replayed
+        spent = partial_spent + missing_spent + unread_spent + look_spent + rows_spent
+        checked = attempt == spent and not authored.replayed
         # A value the person's answers in hand quote that the spec, writing labels, does not
         # write as told (told_parts.spec_quotes_unheld) is held to whichever reading answers,
         # not to the first written alone: one before it unreadable, or not compiled, never
@@ -2022,6 +2068,7 @@ def _spec_path(
             )
             return refused, _fell(MAPPING_UNSOURCED, said)
         if not authored.replayed:
+            spec = uncounted_rows.held_by_code(state.snapshot, spec)
             spec = repeated_rows.held_by_code(state.snapshot, spec)
         if not authored.replayed and spec.answerable and spec.rules_unheld:
             # What a document says of the figure asked that this spec, by its own word, does
@@ -2425,6 +2472,10 @@ def _spec_path(
         ]
         with span("spec.validate", correction=bool(state.failed)):
             made = _compiled(state.snapshot, spec, question, today, sense_read=reading.read)
+            # A smaller answer after a partial refusal cannot vouch for the whole reading.
+            may_tell_dates = made.ready is not None and not (
+                dates_told or authored.replayed or state.via_repair
+            )
             if state.via_repair is not None and made.ready is None:
                 # This episode repairs one reference only. A newly revealed refusal
                 # must not offer another role, drop a figure, or open a later engine.
@@ -2466,28 +2517,6 @@ def _spec_path(
                 # same things.
                 spec, made = as_before, beside
                 result.spec = spec
-            if made.ready is not None:
-                # The rows a document says are one thing written again, counted once where this
-                # spec counts them (query/repeated_rows.py). One not certain to be held is
-                # another figure: a later path is given the rule's words.
-                try:
-                    once = repeated_rows.with_once(state.snapshot, spec)
-                    if once.placed:
-                        beside = more(once.spec, added="repeated_rows")
-                        rule = once.placed[0]
-                        if beside is None or beside.ready is None:
-                            raise repeated_rows.Unheld(rule, "no plan holds it")
-                        differs = repeated_rows.differs_in(
-                            state.snapshot, once.placed, beside.ready.sql
-                        )
-                        if differs is not None:
-                            raise repeated_rows.Unheld(*differs)
-                        noted = repeated_rows.left_said(beside.ready.notes, made.ready.notes)
-                        spec = result.spec = once.spec
-                        made = replace(beside, ready=replace(beside.ready, notes=noted))
-                except repeated_rows.Unheld as unheld:
-                    return _rule_unheld(result, spec, unheld)
-                scoped += repeated_rows.aside_notes(state.snapshot, once.aside)
             unmet = made.refusal is not None and made.refusal.code in DATA_UNMET
             refused_by_default = False
             if made.ready is None and not made.ended and spec.defaulted and not unmet:
@@ -2495,6 +2524,57 @@ def _spec_path(
                     state.snapshot, undefaulted, question, today, sense_read=reading.read
                 )
                 refused_by_default = plain.ready is not None
+        if made.ready is not None:
+            # What the documents say of which rows are counted, held by code where this spec counts
+            # them: those in no figure left out (query/uncounted_rows.py), of those that are one
+            # thing written again one counted (query/repeated_rows.py). What is not certain to be
+            # held is another figure: a later path is given the rule's words.
+            before = _settled_of_rows(authored, rows_of_them)
+            may_ask = not (rows_asked or authored.replayed or state.via_repair)
+            if left_open := may_ask and uncounted_rows.asked_back(state.snapshot, spec, before):
+                # Its writer is asked once whether the question is of those rows themselves: what
+                # it says of that is taken, and what else it writes otherwise is not.
+                rows_asked, started = True, time.monotonic()
+                told_of_rows = second_look.LookAgain(uncounted_rows.asking(left_open))
+                heard = uncounted_rows.heard(
+                    state.snapshot,
+                    spec,
+                    partial(read, replace(state, failed=(authored.spec, told_of_rows))),
+                    left_open,
+                    before,
+                    keeps=state.same_roles,
+                )
+                result.tokens = _added(result.tokens, heard.tokens)
+                result.elapsed_ms["intent"] += int((time.monotonic() - started) * 1000)
+                if heard.instead is not None:
+                    looked_at, rows_spent = heard.instead, 1
+                    state = replace(state, readings=state.readings + 1)
+                    continue
+                rows_of_them = {*heard.spec.excluded_terms} - {*spec.excluded_terms}
+                before = _settled_of_rows(authored, rows_of_them)
+            try:
+                held_to, made, said_of_rows = _with_rows_held(
+                    state.snapshot, spec, made, before, more
+                )
+            except RuleUnheld as unheld:
+                return _rule_unheld(result, spec, unheld)
+            if held_to is not spec:
+                spec = result.spec = held_to
+            scoped += said_of_rows
+            if may_tell_dates and (
+                missed := _missed_dates(state.snapshot, undefaulted, spec, question, today, run_sql)
+            ):
+                # No row meets a condition on a day of the week, a month or an hour by the date it
+                # names, and some do by another date of that table: its writer is told, and the
+                # reading is read again by the date it moves it to (query/other_date.py).
+                dates_told, started = True, time.monotonic()
+                shown = replace(state, failed=(authored.spec, other_date.told(missed)))
+                again_by = other_date.asked(state.snapshot, missed, authored, partial(read, shown))
+                result.tokens = _added(result.tokens, again_by.tokens)
+                result.elapsed_ms["intent"] += int((time.monotonic() - started) * 1000)
+                if (looked_at := again_by.reading) is not None:
+                    look_spent, state = look_spent + 1, replace(state, readings=state.readings + 1)
+                    continue
         decision = after_compile(
             result,
             state,
@@ -2567,7 +2647,7 @@ def _spec_path(
         from core.query.join_choice import selected_notes
 
         relationships = selected_notes(
-            state.snapshot, repeated_rows.without_once(state.snapshot, spec)
+            state.snapshot, uncounted_rows.as_written(state.snapshot, spec)
         )
         plans(spec, [*result.notes, *relationships])
         on_step("query")
@@ -2891,11 +2971,14 @@ def _spec_rows(
     today: date,
     sense_read: tuple[int, ...],
     run_sql: Callable[..., QueryResult],
+    at_most: int | None = None,
 ) -> Callable[[QuerySpec], list[list[str | None]] | None]:
     """A spec compiled and run as the answer's is, the person's rules applied: its rows
-    as the answer shows them; None when it is not compiled or not run. A spec read once
-    is not read again (the probe before the compile and the check after it)."""
+    as the answer shows them; None when it is not compiled or not run, or where it is not
+    known to read `at_most` bytes. A spec read once is not read again (the probe before the
+    compile and the check after it)."""
     from core.query.row_policy import certified_sql
+    from core.query.scan_estimate import upper_bound
 
     read_before: dict[str, list[list[str | None]] | None] = {}
 
@@ -2911,6 +2994,10 @@ def _spec_rows(
             ready = _compiled(snapshot, spec, question, today, sense_read=read).ready
             if ready is None:
                 return None
+            if at_most is not None:
+                bound = upper_bound(snapshot, ready.sql)
+                if bound is None or bound > at_most:
+                    return None
             checked = [ready.checked_sql] if ready.checked_sql else []
             found = run_sql(
                 ready.base_table, certified_sql(snapshot, ready.sql, ready.base_table), *checked
@@ -3464,6 +3551,7 @@ def _shown(
         *(n for n in period_said if not (covers and n.code in _COVERS)),
         *reading.notes,
         *default_filter_notes(snapshot, spec),
+        *uncounted_rows.left_out_notes(snapshot, spec),
         *repeated_rows.once_notes(snapshot, spec),
         # A document's definition of a word the question says, compared with none yet.
         *document_definition_notes(snapshot, spec, result.question),
@@ -3546,6 +3634,40 @@ def _rule_unheld(result: Answer, spec: QuerySpec, unheld: RuleUnheld) -> tuple[A
     said = asked_sentence("rule_unheld", options="", word=unheld.said)
     refused = result.model_copy(update={"status": "not_answerable", "message": said, "spec": spec})
     return refused, _fell("shape", said, shape=RULE_SHAPE, code=RULE_UNHELD)
+
+
+def _with_rows_held(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    made: _Compile,
+    before: uncounted_rows.Behind,
+    more: Callable[..., _Compile | None],
+) -> tuple[QuerySpec, _Compile, list[Note]]:
+    """A spec that compiled (`made`) with what its documents say of the rows it counts held by
+    code, its plan, and what is said of the rules whose rows its question is of. As it was where
+    no rule touches it. Raises RuleUnheld where one does and is not certain to be held."""
+    left = uncounted_rows.with_left_out(snapshot, spec, before)
+    once = repeated_rows.with_once(snapshot, left.spec)
+    said = [
+        *uncounted_rows.aside_notes(snapshot, left.aside),
+        *repeated_rows.aside_notes(snapshot, once.aside),
+    ]
+    if not (left.placed or once.placed):
+        return left.spec, made, said
+    beside = more(once.spec, added="rows_held")
+    if beside is None or beside.ready is None:
+        rules = [*(x.repeats for x in once.placed), *(x.rule for x in left.placed)]
+        raise RuleUnheld("no plan holds it", rules[0].quote)
+    differs = repeated_rows.differs_in(snapshot, once.placed, beside.ready.sql)
+    if differs is not None:
+        raise repeated_rows.Unheld(*differs)
+    # What a plan says of the spec without the rules: one given again, or that a follow-up keeps,
+    # holds what the code put in the answer before.
+    written = uncounted_rows.as_written(snapshot, left.spec)
+    plain = made if written == spec else more(written, added="rows_held") or made
+    said_before = plain.ready.notes if plain.ready is not None else []
+    notes = repeated_rows.left_said(beside.ready.notes, said_before)
+    return once.spec, replace(beside, ready=replace(beside.ready, notes=notes)), said
 
 
 def _every_listed(

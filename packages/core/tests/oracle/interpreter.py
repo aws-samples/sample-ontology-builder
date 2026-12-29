@@ -214,6 +214,12 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # group (decided, §2.3, C8: no NULL group; the compiler says so). A rows_in with no
 # period reads the other table's newest partition, the question's own scope (C4).
 # within="ever" reads every row of every day, a snapshot's too (decided).
+# In a period the other rows are of the date a period of their own names (`rows_in.period.column`;
+# that of the row each of them is of is not covered), else of a snapshot's day, else of the one the
+# question reads that table by (§2.1), so that the rows asked of are those that are counted: the
+# one its period is named on, or its time bucket is of, or the table's one date (C3b). Where their
+# own conditions say days (D71) of another of the table's own dates and none of that one, which
+# rows they are is said by those days: they are read as in a question of no period.
 # The counted table may be the other one too: whose its own rows are is D66's.
 # D9 (decided, §2.3 coverage and buckets) The calendar of a time bucket dimension, with
 # fill or not: every bucket of the question's period; with no period, every bucket of
@@ -338,8 +344,12 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # one not a number, percents not in (0, 100] or twice, an outer breakdown bucketed, an
 # outer condition (it would be read after the ranking), a share or running total.
 # D18 = C7 (decided) The interpreter refuses strictly what phase 1 refuses of the fields
-# it reads: two measures equal but for their labels, a rows_in condition on another
-# table than its own.
+# it reads: two measures a query writes alike but for their labels, a rows_in condition on
+# another table than its own. Alike is of each query as it is written (the question, the one
+# inside it, the one of each thing a definition is made over), after what is read as a
+# definition's own said again is left out and before any is placed: a word beside the sum it
+# is, two words of one number and two numbers made of one figure are each asked for once, and
+# each is answered.
 # D33 (definition table measure.expression) A number computed on each counted row, then
 # aggregated (sum, avg, min, max) as a column's values are: a column (the row's own or one
 # it reaches N:1; an orphan's parent column is NULL) of a number type, a number exact as it
@@ -845,6 +855,13 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # snapshot names, else whom an identifier does that a figure counts, else one the answer is broken
 # down by. A relation of the table to itself alone says neither whether the rows meant are those
 # that refer to the counted one or those that refer to the same one as it does: refused as well.
+
+# D67 (definition table moment.counted) The day a question is asked of (D48's `today`) may be
+# counted from by the calendar: the first day of the week (a Monday), the month, the quarter or the
+# year it is in, and from there so many months on, or back where they are below zero: the same day
+# of that month, or its last where it has no such day. "In the last three full months" is from the
+# first of the month three before this one to before the first of this one. It is one day, the same
+# for every row, wherever a moment is one. Nothing else is counted from: refused as it is written.
 
 # D70 (definition table agg.median) A median is the middle of the values its rows hold, a row of
 # no value left out and equal values each counted: of an odd count the middle value, of an even
@@ -4054,8 +4071,8 @@ def _elapsed_checked(data: Data, table: str, e: contract.Expression) -> None:
             return ("column", m.column.table, m.column.column, tuple(m.column.via))
         if m.day is not None or m.today:
             if apart.unit not in _BY_DATE:
-                raise Undefined("elapsed.only_days", str(m.day or TODAY))
-            return ("day", m.day or TODAY)
+                raise Undefined("elapsed.only_days", str(_one_day(m)))
+            return ("day", _one_day(m))
         kind = "first" if m.first_of else "latest" if m.latest_of else "earliest"
         return (kind, *(said(x) for x in _chosen_among(m)))
 
@@ -4063,12 +4080,26 @@ def _elapsed_checked(data: Data, table: str, e: contract.Expression) -> None:
         raise Undefined("elapsed.same", apart.unit)
 
 
+def _one_day(m: contract.Moment) -> date:
+    """D48, D67: the day a moment is that is the same for every row."""
+    if m.day is not None:
+        return m.day
+    first = {
+        None: TODAY,
+        "week": TODAY - timedelta(days=TODAY.isoweekday() - 1),
+        "month": date(TODAY.year, TODAY.month, 1),
+        "quarter": date(TODAY.year, (TODAY.month - 1) // 3 * 3 + 1, 1),
+        "year": date(TODAY.year, 1, 1),
+    }
+    return _put_on(first[m.first_of_its], m.months)
+
+
 def _moment(data: Data, table: str, row: dict, m: contract.Moment, read: Callable) -> Any:
     """D48: the moment on the row, `read` as a day or as an instant."""
     if m.column is not None:
         return read(data.value(table, row, m.column.table, m.column.column, m.column.via))
     if m.day is not None or m.today:
-        return read(m.day or TODAY)
+        return read(_one_day(m))
     each = [_moment(data, table, row, x, read) for x in _chosen_among(m)]
     if m.first_of:
         return next((x for x in each if x is not None), None)
@@ -4950,7 +4981,32 @@ class Presence:
             return {self.own_on}
         if r.date or r.within == "ever" or ctx.period is None:
             return {r.date}
-        return {snapshot_day(t) or meant_date(t)[0]}
+        on = self._read_by(ctx.spec, t)
+        return {None if self._of_another_date(t, on) else on}
+
+    def _read_by(self, spec: QuerySpec, t: TableKnowledge) -> str | None:
+        """D8: the date the other rows are of in a period; None where of several none is said."""
+        own = self.rows_in.period.column if self.rows_in.period is not None else None
+        if own is not None:
+            if own.table != t.id:
+                if self.data.shortest(t.id, own.table):
+                    raise uncovered("rows_in.time", f"{own.table}: of the row each is of")
+                raise Undefined("rows_in.filter_table", f"{own.table}, not {t.id}")
+            if own.column not in {*dated_columns(t), *t.temporal_partition_keys}:
+                raise Undefined("period.column_not_time", own.column)
+            if snapshot_day(t) not in (None, own.column):
+                raise uncovered("rows_in.time", f"{t.id}: its rows are of its day")
+            return own.column
+        counted, _ = resolve_time(self.data, spec, t.id, metric_time=None)
+        return snapshot_day(t) or counted or meant_date(t)[0]
+
+    def _of_another_date(self, t: TableKnowledge, on: str | None) -> bool:
+        """D8: whether the other rows' own conditions say days of another of their table's own
+        dates than `on`, and none of that one's."""
+        asked = [*self.rows_in.filters, *self.rows_in.kept]
+        said = {name for _, name, _ in _dates_said(self.data, t.id, asked)}
+        its_own = said - {*t.temporal_partition_keys}
+        return snapshot_day(t) is None and on not in said and bool(its_own)
 
     def _own_period(self, ctx: Context, other: str) -> Range | None:
         """D29: the other rows' own days, when the rows_in has them."""
@@ -4963,7 +5019,7 @@ class Presence:
         if r.period.start > r.period.end:
             raise Undefined("period.order", f"{r.period.start}..{r.period.end}")
         t = self.data.table(other)
-        on = snapshot_day(t) or meant_date(t)[0]
+        on = self._read_by(ctx.spec, t)
         if on is None:
             raise Undefined("rows_in.period_no_time", other)
         newest, first = coverage_end(t), coverage_start(t)
@@ -5379,13 +5435,14 @@ class Presence:
                 raise uncovered("days.said_elsewhere", f"{self.counted}, {other}")
             return pinned_rows(data, other, None, by)
         t = data.table(other)
-        on = snapshot_day(t)
+        on = self._read_by(ctx.spec, t)
         if on is None:
-            on, times = meant_date(t)
-            if on is None:
-                raise uncovered("rows_in.time", f"{other}: {times}")
-        rows = [r for r in pinned_rows(data, other, on) if ctx.period.holds(day(r.get(on)))]
-        return rows
+            raise uncovered("rows_in.time", f"{other}: {time_columns(t)}")
+        if self._of_another_date(t, on):
+            self._refuse_past(other)
+            of_days = self._asks_days(t) or self._days_said(other)
+            return data.rows[other] if of_days else pinned_rows(data, other, None)
+        return [r for r in pinned_rows(data, other, on) if ctx.period.holds(day(r.get(on)))]
 
     def _beside_days(self, ctx: Context, t: TableKnowledge) -> bool:
         """D71: whether a condition of the counted rows says a day, and none of the rows elsewhere,
@@ -6646,6 +6703,7 @@ def _made_of_each(asked: dict[str, Any], held: Mapping[str, Any]) -> None:
     if len(counted) > 1 or "over" in asked or counted[0].keys() & {"when_missing", "period_shift"}:
         raise uncovered("held.things_place", "beside another number")
     d = held[counted[0]["definition"]]
+    _refuse_alike(d.over.measures)
     query = d.over.model_dump(mode="json", exclude_defaults=True)
     said = {k: counted[0].pop(k) for k in _OF_THE_ROWS if k in counted[0]}
     said["windows"] = [said.pop("window")] if "window" in said else []
@@ -6681,7 +6739,7 @@ def substituted(
     `held` writes them in a number. `told`: those the writer was told both readings of. An id
     held nowhere, a cycle, or a kind written where the other stands: Undefined (the spec asks
     what no definition says)."""
-    from oracle.said_rows import said_read, twice_asked
+    from oracle.said_rows import said_read
 
     def plain(model: BaseModel) -> dict[str, Any]:
         return model.model_dump(mode="json", exclude_defaults=True)
@@ -6750,13 +6808,12 @@ def substituted(
         spec = QuerySpec.model_validate(asked)
     layer = said_read(snapshot, spec.over or spec, dict(beside or held), told)
     spec = spec.model_copy(update={"over": layer}) if spec.over else layer
+    _refuse_twice_asked(spec)
     dumped = plain(spec)
     _made_of_each(dumped, held)
-    calculated = False
     for level in (dumped, dumped.get("over") or {}):
         if any("definition" in m for m in level.get("measures", [])):
             level["measures"] = _calculated(level["measures"], held)
-            calculated = True
     try:
         spec = QuerySpec.model_validate(written(dumped, frozenset()))
     except ValueError as error:
@@ -6766,9 +6823,6 @@ def substituted(
         found = plain(_with_days_said(snapshot, spec))
         if any(q.get("period") != p.get("period") for q, p in _each_level(found, of_days)):
             raise uncovered("days.said_elsewhere", "beside another definition")
-    if calculated and twice_asked((spec.over or spec).measures):
-        # A calculation narrowed by its own condition is the same number: refused or shown.
-        raise uncovered("measures.twice", "one figure by two references")
     return spec
 
 
@@ -6790,6 +6844,20 @@ def interpret(
     `beside` and `told`). `counted_only`: its rows are the subjects its figures count (D20)."""
     if held:
         spec = substituted(snapshot, spec, held, beside, told)
+    else:
+        _refuse_twice_asked(spec)
+    return _answer_placed(snapshot, spec, rows, readings, shown, counted_only)
+
+
+def _answer_placed(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    rows: dict[str, list[tuple]],
+    readings: frozenset[str],
+    shown: bool,
+    counted_only: bool,
+) -> Answer:
+    """`interpret` of a question every definition of which is placed."""
     snapshot, rows = _with_json_fields(snapshot, rows)
     snapshot, rows = _with_date_parts(snapshot, spec, rows)
     if any(
@@ -6812,7 +6880,7 @@ def interpret(
         # D60: rows alike in every order, each as right, one for the whole answer.
         ways = _ways_taken(snapshot, spec, rows, readings)
         found = [
-            interpret(snapshot, spec, rows, readings | {way}, shown, counted_only=counted_only)
+            _answer_placed(snapshot, spec, rows, readings | {way}, shown, counted_only)
             for way in ways or [f"{ONE_ROW_TAKEN}{{}}"]
         ]
         first, *others = [x for a in found for x in (a, *a.either)]
@@ -7015,7 +7083,6 @@ def _interpret(
         return funnel_answer(ctx)
     if not spec.measures:
         raise Undefined("measures.none")
-    _refuse_twice_asked(spec)
     return _unshown(aggregated_answer(ctx), asked)
 
 
@@ -7868,7 +7935,7 @@ def over_answer(ctx: Context) -> Answer:
     )
     if over.top is not None and not 0 <= over.top.measure < len(over.measures):
         raise Undefined("order.index", "an inner figure ranked that is not")
-    inner = interpret(
+    inner = _answer_placed(
         data.snapshot,
         inner_spec,
         _tuples(data),
@@ -8283,9 +8350,22 @@ def _refuse_overall(spec: QuerySpec) -> None:
 
 
 def _refuse_twice_asked(spec: QuerySpec) -> None:
-    """D18 (C7): two measures that differ only in their label are one figure asked twice;
-    phase 1 refuses them (a comparison of groups is a breakdown), and so does this."""
-    computed = [m.model_dump(exclude={"label"}) for m in spec.measures]
+    """D18 (C7): two measures written alike but for their labels are one figure asked twice;
+    phase 1 refuses them (a comparison of groups is a breakdown), and so does this: of a
+    question no definition of which is placed yet, and of the query inside it. Not of figures
+    over that query's rows, of another period or of a membership, nor beside a funnel: each of
+    those is read by a rule of its own."""
+    asked = spec.over or spec
+    if spec.funnel is not None or any(m.period_shift for m in asked.measures):
+        return
+    if any(d.membership is not None for q in (spec, asked) for d in q.dimensions):
+        return
+    _refuse_alike(asked.measures)
+
+
+def _refuse_alike(measures: Iterable[Measure]) -> None:
+    """D18, of the measures one query writes."""
+    computed = [m.model_dump(exclude={"label"}) for m in measures]
     if any(m in computed[:i] for i, m in enumerate(computed)):
         raise Undefined("measures.twice", "measures equal but for their labels")
 

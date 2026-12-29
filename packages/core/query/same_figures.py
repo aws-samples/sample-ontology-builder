@@ -120,8 +120,13 @@ _LONGEST = {**_SECONDS, "month": 31 * _DAY, "year": 366 * _DAY}
 # where months or years are counted, some of those too, or none is over in any row.
 _APART = 2 * _DAY
 _SOME = 5
-# The day a question is asked of, on the line of all days: past any a document names.
+# The day a question is asked of, on the line of all days: past any a document names. It is one
+# for every second set of rows and another for those between, or the first day of its quarter and
+# of its year, counted to by the calendar, would be one day in all of them.
 _TODAY = date(2222, 2, 2)
+_ASKED_ON = (_TODAY, date(2222, 6, 12))
+# Where each row has the one of its set, as the number of the day.
+_ASKED: Key = ("", "\x00asked")
 # The share of rows whose date is moved to where a part of it is what tells its readings apart,
 # and how far apart two dates of a row may be for a part of the one to be another of the other.
 _PART_TOLD = 0.7
@@ -245,6 +250,14 @@ def conditions_apart(
 ) -> bool:
     """Two conditions keep other rows, told on rows: not where these compute no part of one."""
     return _on_rows(a, b, _holds, days) is False
+
+
+def met_by_some(c: Condition | ConditionTree, days: Set[Key] = frozenset()) -> bool | None:
+    """Whether a row may meet a condition, told on rows: None where these compute no part of it."""
+    try:
+        return any(_holds(c, row) for rows in _sets([c], days) for row in rows.of(""))
+    except Uncomputed:
+        return None
 
 
 def measures_alike(
@@ -547,6 +560,7 @@ class _Rows:
 
     def __init__(self, read: Iterable[Any], seed: int, days: Set[Key], decided: bool):
         self.seed, self._days, self._with_decided = seed, days, decided
+        self._asked_on = _ASKED_ON[seed % len(_ASKED_ON)]
         self._parts = days.parts if isinstance(days, Dates) else {}
         self._columns: dict[Key, _Column] = {}
         # The days the times of a row are about, and the seconds two of them are held apart by.
@@ -649,7 +663,7 @@ class _Rows:
         if m.column is not None:
             self._at(m.column.table, m.column.column).time = True
         elif m.day is not None or m.today:
-            self._about.add(m.day or _TODAY)
+            self._about.add(m.day_on(self._asked_on) or self._asked_on)
         # The first that has a value is the second where the first has none.
         for x in m.first_of[:-1]:
             for table, column in x.columns():
@@ -886,6 +900,7 @@ class _Rows:
             day = at.choice(sorted(self._about) or [_TODAY])
             times.append(day.toordinal() * _DAY + at.randrange(_DAY))
         row: Row = {key: self._value(key, at, times) for key in order}
+        row[_ASKED] = float(self._asked_on.toordinal())
         if self._parts:
             row = _Dated(row, self._days, self._parts)
             for key in sorted(self._columns.keys() & self._parts.keys()):
@@ -1398,7 +1413,11 @@ def _moment(m: Moment, row: Row) -> int | None:
     if m.column is not None:
         return _at_time(row[m.column.table, m.column.column])
     if not m.among:
-        return (m.day or _TODAY).toordinal() * _DAY
+        asked_on = row[_ASKED]
+        assert isinstance(asked_on, float)
+        day = m.day_on(date.fromordinal(int(asked_on)))
+        assert day is not None  # it is a day, or counted from the one asked on
+        return day.toordinal() * _DAY
     each = [_moment(x, row) for x in m.among]
     held = [x for x in each if x is not None]
     if m.first_of:

@@ -20,8 +20,9 @@ or the code took out is in it no more. And of that spec, never:
 And a condition kept another way is not said to be lost. It is read wherever the SQL tests a
 column of its name, of any table, at any step and by any value (which value is right is other
 checks': code_values, like_named), and where the rows of its table are kept by the key a
-relationship reaches them by (a region's code, where the spec compared its name). A join's keys,
-two columns held equal, keep no value and read none."""
+relationship reaches them by (a region's code, where the spec compared its name), the whole of
+it: a shop's number alone, where shops are numbered in each region, is of every region's. A
+join's keys, two columns held equal, keep no value and read none."""
 
 from collections.abc import Callable, Iterator, Sequence
 
@@ -131,12 +132,16 @@ def _recorded(
 
 
 def _by_its_key(snapshot: KnowledgeSnapshot, table: str, tested: set[Place]) -> bool:
-    """Whether the rows of `table` are kept by the key a relationship of it is by."""
+    """Whether the rows of `table` are kept by the key a relationship of it is by: by each of its
+    columns, tested on either side."""
     return any(
-        (j.child_table, child) in tested or (j.parent_table, parent) in tested
+        j.pairs
+        and all(
+            (j.child_table, child) in tested or (j.parent_table, parent) in tested
+            for child, parent in j.pairs
+        )
         for j in snapshot.joins
         if table in (j.child_table, j.parent_table)
-        for child, parent in j.pairs
     )
 
 

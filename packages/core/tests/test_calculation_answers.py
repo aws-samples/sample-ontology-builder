@@ -138,11 +138,29 @@ SHARE = {
 IN_HUNDREDS = {"op": "*", "left": {"number": 100}, "right": SHARE}
 
 
-def over(e: dict[str, Any]) -> dict[str, Any]:
-    return {"compared": {"expression": e, "op": ">=", "value": 0.4}}
+def over(e: dict[str, Any], value: float = 0.4) -> dict[str, Any]:
+    return {"compared": {"expression": e, "op": ">=", "value": value}}
 
 
-WORN = held("condition", condition={"all_of": [over(SHARE), rows("R")]})
+def all_of(*of: dict[str, Any]) -> dict[str, Any]:
+    return {"all_of": [*of]}
+
+
+def but(*of: dict[str, Any]) -> dict[str, Any]:
+    return {"none_of": [*of]}
+
+
+def any_of(*of: dict[str, Any]) -> dict[str, Any]:
+    return {"any_of": [*of]}
+
+
+def up_to(value: float) -> dict[str, Any]:
+    return {"compared": {"expression": SHARE, "op": "<", "value": value}}
+
+
+OUT_ROWS, OVER_ROWS = held("condition", condition=OUT), held("condition", condition=over(SHARE))
+OUT_OR_NOT = held("condition", condition=rows("R", "M"))
+WORN = held("condition", condition=all_of(over(SHARE), rows("R")))
 GRADES = held(
     "classes",
     labels={
@@ -184,6 +202,7 @@ def part(*filters: dict[str, Any]) -> ReadCalculation:
 
 NOT_TRIAL, DONE = rows("T", "D", column="belt_id", op="not in"), rows("done", column="belt_id")
 IN_MAY = rows("2031-05-05", column="ran_on")
+FROM_MAY = {"table": RUNS, "column": "ran_on", "op": ">=", "value": "2031-05-01"}
 
 
 @pytest.mark.parametrize(
@@ -230,6 +249,64 @@ IN_MAY = rows("2031-05-05", column="ran_on")
         # One class of several.
         (held("condition", condition=rows("M")), GRADES, True),
         (held("condition", condition=rows("K")), GRADES, False),
+        # Every row but those it keeps, as a condition of its own or of what a number counts.
+        (held("condition", condition=but(OUT)), held("condition", condition=OUT), True),
+        (held("condition", condition=all_of(DONE, but(OUT))), OUT_ROWS, True),
+        (held("condition", condition=rows("R", op="not in")), OUT_ROWS, True),
+        (counted(IN_MAY, but(OUT)), OUT_ROWS, True),
+        # Those among others of the same column, by its values, or said each by itself.
+        (held("condition", condition=rows("R", "M", op="not in")), OUT_ROWS, True),
+        (held("condition", condition=but(OUT, rows("M"))), OUT_ROWS, True),
+        (held("condition", condition=all_of(but(rows("M")), but(OUT))), OUT_ROWS, True),
+        (counted(IN_MAY, rows("R", "M", op="not in")), OUT_ROWS, True),
+        (held("condition", condition=rows("R", "M")), OUT_ROWS, True),
+        (held("condition", condition=any_of(OUT, rows("M"))), OUT_ROWS, True),
+        (held("condition", condition=any_of(OUT, IN_MAY)), OUT_ROWS, True),
+        (held("condition", condition=rows("R", "K", "M", op="not in")), OUT_OR_NOT, True),
+        (held("condition", condition=but(rows("K"), OUT, rows("M"))), OUT_OR_NOT, True),
+        (held("condition", condition=rows("R", "K", op="not in")), OUT_OR_NOT, False),
+        (held("condition", condition=rows("R", "K")), OUT_OR_NOT, False),
+        # Not where it says nothing of them, nor where it leaves out a part of them.
+        (held("condition", condition=rows("M")), OUT_ROWS, False),
+        (held("condition", condition=rows("K", "M", op="not in")), OUT_ROWS, False),
+        (held("condition", condition=up_to(0.3)), OVER_ROWS, False),
+        (held("condition", condition=up_to(0.6)), OVER_ROWS, False),
+        (held("condition", condition=all_of(up_to(0.4), over(SHARE, 0.1))), OVER_ROWS, True),
+        (held("condition", condition=all_of(up_to(0.8), over(SHARE, 0.1))), OVER_ROWS, False),
+        # In a part of a condition: belts out are not counted before May.
+        (counted(any_of(rows("R", op="not in"), FROM_MAY)), OUT_ROWS, True),
+        (counted(but(all_of(OUT, but(FROM_MAY)))), OUT_ROWS, True),
+        (counted(but(all_of(rows("R", "D"), but(FROM_MAY)))), OUT_ROWS, True),
+        (counted(any_of(all_of(OUT, IN_MAY), all_of(rows("M"), DONE))), OUT_ROWS, True),
+        (counted(any_of(rows("M", op="not in"), FROM_MAY)), OUT_ROWS, False),
+        (counted(but(all_of(rows("K"), but(FROM_MAY)))), OUT_ROWS, False),
+        (counted(any_of(all_of(over(SHARE), IN_MAY), rows("R"))), WORN, False),
+        # In a class of its own, and in what the rows of each thing are or come to.
+        (GRADES, OUT_ROWS, True),
+        (GRADES, held("condition", condition=rows("D")), False),
+        (busy(rows("D"), KEPT, OUT), OUT_ROWS, True),
+        (
+            busy(OUT, any_of(rows("M", op="not in"), FROM_MAY)),
+            held("condition", condition=rows("M")),
+            True,
+        ),
+        (busy(OUT, KEPT), OUT_ROWS, True),
+        (busy(OUT, KEPT), held("condition", condition=rows("D")), False),
+        # The rest of the rows both are of: the belts out of use that are not worn.
+        (held("condition", condition=all_of(but(over(SHARE)), rows("R"))), WORN, True),
+        (held("condition", condition=all_of(rows("R"), but(over(SHARE)), DONE)), WORN, True),
+        (held("condition", condition=but(all_of(over(SHARE), rows("R")))), WORN, True),
+        (held("condition", condition=but(over(SHARE))), WORN, False),
+        (held("condition", condition=but(over(SHARE), rows("R"))), WORN, False),
+        (held("condition", condition=all_of(but(over(SHARE)), rows("M"))), WORN, False),
+        (held("condition", condition=all_of(but(over(IN_HUNDREDS)), rows("R"))), WORN, False),
+        # What it says by leaving out is what the rest of it is said by.
+        (held("condition", condition=OUT), held("condition", condition=but(OUT)), True),
+        # Every class but one, that one and others, and the class of all the rest.
+        (held("condition", condition=rows("R", op="not in")), GRADES, True),
+        (held("condition", condition=rows("R", "K", op="not in")), GRADES, True),
+        (held("condition", condition=rows("R", "M", op="not in")), GRADES, True),
+        (held("condition", condition=rows("K", op="not in")), GRADES, False),
         # What the rows of each thing come to is taken whole.
         (busy(OUT, KEPT), busy(OUT, KEPT), True),
         (busy(OUT, KEPT), busy(OUT, rows("K", op="not in")), False),

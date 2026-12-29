@@ -416,6 +416,14 @@ class StatementShape(BaseModel):
     requester_relative: bool = False
 
 
+class ExampleApart(BaseModel):
+    """What the case a document works out in numbers comes to by the document's own rule, where
+    that is another number than the one it writes (core.documents.example_checks)."""
+
+    by_rule: str
+    written: str
+
+
 class DocumentStatement(BaseModel):
     """What the document says a word means, or a rule of the business it states."""
 
@@ -438,6 +446,13 @@ class DocumentStatement(BaseModel):
     # text (core.knowledge.written_formula), never the reading model's words for it. Its
     # own segment's line: none where no line writes one. Additive: absent, none.
     formula: str = Field(default="", exclude_if=lambda value: not value)
+    # Whether its text was put for the reading model's own, by which the case the page works out
+    # in numbers comes to another number than the page writes (core.documents.example_checks).
+    # Additive: absent, it is what was read.
+    reworded: bool = Field(default=False, exclude_if=lambda value: not value)
+    # Of a word the document works out in numbers and rules of otherwise: which of the two it
+    # is, only its owner can say. Additive: absent, it says one thing of it.
+    example_apart: ExampleApart | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class ClassProposal(BaseModel):

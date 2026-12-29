@@ -16,8 +16,9 @@ What is asked stands on the question, on a figure, on a breakdown or among the c
 numbers or one of those they name, or add up, alone or by one of them; now and then two are named.
 """
 
-from collections.abc import Callable
-from datetime import UTC, date, datetime
+from collections.abc import Callable, Sequence
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from core.knowledge.model import KnowledgeSnapshot
@@ -32,7 +33,7 @@ from core.query.spec import (
     RowsHaving,
     RowsIn,
 )
-from oracle.generator import Chooser, Example, RandomChooser, World, _col, _join, _table
+from oracle.generator import Chooser, Example, RandomChooser, World, _col, _join, _table, day_of
 
 STAYS, HUTS, BUNKS, WARDENS = "o.stays", "o.huts", "o.bunks", "o.wardens"
 LODGERS, KINDS = "o.lodgers", "o.kinds"  # the kinds of a code the stays hold
@@ -201,8 +202,9 @@ def own_rows_world(c: Chooser, numbered: str) -> World:
     return World(snapshot, rows, features)
 
 
-def _asked(c: Chooser, ask: str, w: World, feats: set[str]) -> RowsIn:
-    """What is asked of the stays of whoever a stay is of."""
+def _asked(c: Chooser, ask: str, w: World, feats: set[str], dates: Sequence[str] = ()) -> RowsIn:
+    """What is asked of the stays of whoever a stay is of. Of stays that hold several `dates`, now
+    and then by days of its own on one of them: a condition's, or its period's."""
     known = {j.parent_table for j in w.snapshot.joins if not j.parent_conditions}
     others = [t for t in (HUTS, WARDENS, LODGERS) if t in known]
     subject = c.pick([None, None, None, STAYS, *others[:1]])
@@ -220,7 +222,17 @@ def _asked(c: Chooser, ask: str, w: World, feats: set[str]) -> RowsIn:
         said |= {"start_days": start, "end_days": start + c.pick([5, 20, 40])}
     elif ask == "own":
         start, end = c.pick(MONTHS)
-        said["period"] = Period(start=start, end=end)
+        named = c.pick(dates) if dates and c.chance(0.5) else None
+        on = ColumnRef(table=STAYS, column=named) if named else None
+        said["period"] = Period(start=start, end=end, column=on)
+        feats |= {f"own.period.{named}"} if named else set()
+    if dates and c.chance(0.5):
+        (start, end), column = c.pick(MONTHS), c.pick(dates)
+        op, value = c.pick([("between", [start, end]), (">=", start), ("<=", end)])
+        days = [str(v) for v in value] if isinstance(value, list) else str(value)
+        of_days = Condition(table=STAYS, column=column, op=op, value=days)
+        said["filters"] = [*said.get("filters", []), of_days]
+        feats.add(f"own.days.{column}")
     if ask == "having" or (ask == "own" and c.chance(0.4)):
         how, column = c.pick(
             [("count", None), ("count", None), ("max", "beds"), ("count_distinct", "paid")]
@@ -232,12 +244,12 @@ def _asked(c: Chooser, ask: str, w: World, feats: set[str]) -> RowsIn:
     return RowsIn(table=STAYS, subject=subject, **said)
 
 
-def own_rows_example(c: Chooser, numbered: str, ask: str) -> Example:
+def own_rows_example(c: Chooser, numbered: str, ask: str, dates: Sequence[str] = ()) -> Example:
     w = own_rows_world(c, numbered)
     feats: set[str] = set()
     # A condition on a row asks of no range of days (D63).
     place = c.pick([p for p in PLACES if (p, ask) != ("condition", "range")])
-    rows = _asked(c, ask, w, feats)
+    rows = _asked(c, ask, w, feats, dates)
     feats.add(f"own.in.{place}")
     whom = c.pick([None, "lodger", *NAMES])
     figures: list[Measure] = []
@@ -281,6 +293,73 @@ def own_rows_draws(
     cases = [(numbered, ask) for numbered in NUMBERED for ask in ASKS]
     return [
         (at, numbered, ask, own_rows_example(chooser(at), numbered, ask))
+        for i, (numbered, ask) in enumerate(cases)
+        for at in range(seed + i, seed + i + each * len(cases), len(cases))
+    ]
+
+
+THREE_DATES = ("slept_on", "booked_on", "paid_on")
+
+
+def _of_dates(w: World, c: Chooser, dates: Sequence[str] = THREE_DATES) -> World:
+    """The world where a stay holds more dates than the day slept: the day booked, and the day
+    paid."""
+    stays = w.snapshot.table(STAYS)
+    apart = [(c.int(0, 40), c.int(0, 9)) for _ in w.rows[STAYS]]
+    kept = [c.pick(DAYS) if r[-1] is None else day_of(r[-1]) for r in w.rows[STAYS]]
+    rows = [
+        (*r, *[d - timedelta(days=before), d + timedelta(days=after)][: len(dates) - 1])
+        for r, d, (before, after) in zip(w.rows[STAYS], kept, apart, strict=True)
+    ]
+    more = [_col(name, "date", "time") for name in dates[1:]]
+    held = stays.model_copy(update={"columns": [*stays.columns, *more]})
+    tables = [held if t.id == STAYS else t for t in w.snapshot.tables]
+    snapshot = w.snapshot.model_copy(update={"tables": tables})
+    return replace(w, snapshot=snapshot, rows={**w.rows, STAYS: rows})
+
+
+def of_two_dates(ex: Example, c: Chooser) -> Example:
+    """The question asked of no period, over stays kept in a partition for each day that hold two
+    dates more: no date of theirs is read, so which is not asked (definition table rows_in.time)."""
+    world = _of_dates(ex.world, c)
+    return Example(world, ex.spec.model_copy(update={"period": None}), ex.features)
+
+
+def of_two_dates_draws(each: int, seed: int = 0) -> list[tuple[int, str, str, Example]]:
+    """Stays kept by the day, asked of all but days of their own, so many times each."""
+    cases = [(numbered, ask) for numbered in DATED for ask in ASKS if ask != "own"]
+    draws = []
+    for i, (numbered, ask) in enumerate(cases):
+        for at in range(seed + i, seed + i + each * len(cases), len(cases)):
+            c = RandomChooser(at)
+            draws.append((at, numbered, ask, of_two_dates(own_rows_example(c, numbered, ask), c)))
+    return draws
+
+
+def of_a_named_date(c: Chooser, numbered: str, ask: str) -> Example:
+    """The question asked in a period of one of the two or three dates a stay holds: it is named on
+    it, or the stays are told apart by its months. Whose stays are asked of are read by the same
+    date, unless what is asked says another (definition table rows_in.time)."""
+    dates = c.pick([THREE_DATES, THREE_DATES, THREE_DATES[:2]])
+    ex = own_rows_example(c, numbered, ask, dates)
+    (start, end), on = c.pick(MONTHS), c.pick(dates)
+    said: dict[str, Any] = {"period": Period(start=start, end=end)}
+    if c.chance(0.7):
+        said["period"] = Period(start=start, end=end, column=ColumnRef(table=STAYS, column=on))
+        how = "period"
+    else:
+        month = Dimension(table=STAYS, column=on, time_grain="month", label="month")
+        said["dimensions"] = [*ex.spec.dimensions, month]
+        how = "month"
+    features = ex.features | {f"own.read.{how}.{on}", f"own.dates.{len(dates)}"}
+    return Example(_of_dates(ex.world, c, dates), ex.spec.model_copy(update=said), features)
+
+
+def of_a_named_date_draws(each: int, seed: int = 0) -> list[tuple[int, str, str, Example]]:
+    """Each way a stay is numbered with each thing asked, so many times."""
+    cases = [(numbered, ask) for numbered in NUMBERED for ask in ASKS]
+    return [
+        (at, numbered, ask, of_a_named_date(RandomChooser(at), numbered, ask))
         for i, (numbered, ask) in enumerate(cases)
         for at in range(seed + i, seed + i + each * len(cases), len(cases))
     ]

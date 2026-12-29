@@ -34,8 +34,9 @@ no column of the catalog is, or that two tables' columns are (which, nobody can 
 column not of numbers; tables with no verified shared record;
 a figure of more nodes than one the code computes holds (spec.EXPRESSION_NODES:
 figure_too_large, never an error); one its document counts so from a day on, which no formula
-writes and the calculation read of it says (from_a_day). Each said with its reason, for the
-measurement of the definitions (2026-12-08 audit §12).
+writes and the calculation read of it says (from_a_day); one its document works out in numbers
+otherwise than it writes (example_apart). Each said with its reason, for the measurement of the
+definitions (2026-12-08 audit §12).
 """
 
 import hashlib
@@ -311,6 +312,8 @@ def _tree(
     is looked up as kept in `walk` (seen) before it decides anything."""
     if not d.formula:
         return None, "no_formula"
+    if d.example_apart is not None:
+        return None, "example_apart"
     node, why = checked(d.formula)
     if node is None:
         return None, why

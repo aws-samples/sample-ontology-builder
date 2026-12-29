@@ -7,7 +7,12 @@ projects, the quotes of 490 left out a part of their paragraph, the third and fo
 scale among them (2026-12-25). Read for its calculation (core.query.document_calculation), a
 definition is its whole paragraph, where that is of its word: headed by it, or stating nothing
 else of the analysis. Elsewhere it is what is quoted of it, as in a sheet, whose lines are each
-a record of its own."""
+a record of its own.
+
+A rule is quoted the same way, and goes on from what stands before it: "What follows is for the
+figures of section 5 alone. A scribble is not counted." Of its second sentence an analysis made a
+rule of every figure, and of the 2,912 rules of 26 projects 2,166 were quoted from the middle of
+their paragraph (`said_before`, 2026-12-29)."""
 
 import re
 from collections.abc import Sequence
@@ -19,6 +24,9 @@ _BLANK_LINE = re.compile(r"\r?\n[^\S\r\n]*\r?\n")
 _LONGEST = 2_000
 # What a heading is set apart by, no part of its words ("## Net load:", "**Net load**").
 _MARKS = "#*_=-:|>· \t"
+# What a line of a list begins with ("- ", "1. ", "(2) ", "③", "나) "), and one of a table.
+_ITEM = re.compile(r"\s*(?:[-*+•‣◦▪·]\s|[(\uff08]?(?:\d{1,3}|[^\W\d_])[.)\uff09]\s|[①-⑳])")
+_ROW = re.compile(r"\s*\|")
 
 
 def paragraph(page: str, start: int, end: int) -> tuple[int, int] | None:
@@ -81,6 +89,45 @@ def own_passage(
         lines = {name for line in _lines(found)[1:] for name in _names(line)}
         beside = [term for term in beside if _names(term) & lines]
     return "" if beside else found
+
+
+def said_before(segment: Segment, start: int) -> str:
+    """What a paragraph says before the words quoted of it at `start` (module doc); "" of those
+    that begin it. Of a line of a list, what the list goes on from: the lines between are each a
+    thing of its own. Of a row of a table, the table's head with that."""
+    page = segment.text
+    start += len(page[start:]) - len(page[start:].lstrip())
+    span = paragraph(page, start, start)
+    if span is None or segment.kind == "sheet" or segment.cells or span[1] - span[0] > _LONGEST:
+        return ""
+    if any(made.start < start and span[0] < made.end for made in segment.generated):
+        return ""
+    before = _goes_on_from(page[span[0] : start], page[start : span[1]])
+    return before if _ITEM.sub("", before).strip(_MARKS + "\r\n") else ""
+
+
+def _goes_on_from(before: str, quoted: str) -> str:
+    """Of what stands before a quote in its paragraph, the lines it goes on from."""
+    lines = before.split("\n")
+    own = len(lines) - 1
+    whole = [*lines[:own], lines[own] + quoted.partition("\n")[0]]
+    if _ROW.match(whole[own]):
+        head = next(n for n, line in enumerate(whole) if _ROW.match(line))
+        return "\n".join(lines[n] for n in dict.fromkeys([*range(head + 1), own]))
+    items = [n for n, line in enumerate(whole) if _ITEM.match(line)]
+    if not items or (items[-1] != own and _indent(whole[own]) <= _indent(whole[items[-1]])):
+        return before  # no list, or the words after one, which are of all of it
+    # The item it is, or is a line of; each that one stands in; what stands before them all.
+    kept, deep, end = [*range(items[-1], own + 1)], _indent(whole[items[-1]]), items[-1]
+    for n in reversed(items[:-1]):
+        if _indent(whole[n]) < deep:
+            kept, deep = [*range(n, end), *kept], _indent(whole[n])
+        end = n
+    return "\n".join(lines[n] for n in [*range(items[0]), *kept])
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
 
 
 def _lines(text: str) -> list[str]:

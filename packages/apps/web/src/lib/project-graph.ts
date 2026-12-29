@@ -137,6 +137,9 @@ export type WeightQuestion = {
   previous?: 'once' | 'each';
 };
 
+/** What the case a document works out comes to by its own rule, and the number it writes. */
+export type ExampleApart = { kind: 'example_apart'; by_rule: string; written: string };
+
 export type DocumentConnections = {
   basis: { manifest: string; knowledge_version: number | null };
   document: { id: string; node: string };
@@ -166,7 +169,7 @@ export type DocumentConnections = {
   calculation_review?: {
     word: string;
     quote: string;
-    questions: ({ kind: 'missing'; ask: string } | WeightQuestion)[];
+    questions: ({ kind: 'missing'; ask: string } | ExampleApart | WeightQuestion)[];
   }[];
 };
 

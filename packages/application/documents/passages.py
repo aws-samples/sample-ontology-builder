@@ -3,14 +3,14 @@ analysis was made on (core.documents.passages): what their calculations are read
 quotes a sentence of it. Found when they are read, and never kept with them."""
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Protocol
 
 from application.artifacts import ArtifactNotFound
 from application.documents.document_store import JsonFiles, load_analysis, load_segment
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Segment
-from core.documents.passages import own_passage
+from core.documents.passages import own_passage, said_before
 from core.knowledge.document_definitions import QUOTED, DocumentDefinition
 
 _AT_ONCE = 8
@@ -40,11 +40,8 @@ class Passages:
         new = [p for d in definitions for p in d.parts if p._passage is None]
         with ThreadPoolExecutor(_AT_ONCE) as pool:
             list(pool.map(self._index, {p.document_id for p in new} - self._quoted.keys()))
-            stating = [
-                (p, s) for p in new for q in p.quotes for s in self._quoted[p.document_id][q]
-            ]
-            at = {(p.document_id, s.evidence.segment) for p, s in stating} - self._segments.keys()
-            self._segments |= pool.map(lambda one: (one, self._segment(*one)), at)
+        stating = [(p, s) for p in new for q in p.quotes for s in self._quoted[p.document_id][q]]
+        self._read({(p.document_id, s.evidence.segment) for p, s in stating})
         for p in new:
             p._passage = ""
         for p, s in stating:
@@ -55,6 +52,17 @@ class Passages:
                 column = "" if read.get("aggregation") else read.get("column") or ""
                 p._passage = own_passage(p.word, s, analysis.statements, segment, column)
         return bool(new)
+
+    def before(self, document_id: str, statements: Sequence[DocumentStatement]) -> dict[str, str]:
+        """By the id of each statement of a document, what its paragraph says before it."""
+        self._read({(document_id, s.evidence.segment) for s in statements})
+        each = [(s, self._segments[document_id, s.evidence.segment]) for s in statements]
+        return {s.id: said_before(on, s.evidence.start) for s, on in each if on is not None}
+
+    def _read(self, places: set[tuple[str, int]]) -> None:
+        if left := places - self._segments.keys():
+            with ThreadPoolExecutor(_AT_ONCE) as pool:
+                self._segments |= pool.map(lambda one: (one, self._segment(*one)), left)
 
     def _index(self, document_id: str) -> None:
         analysis = self.analysis(document_id)

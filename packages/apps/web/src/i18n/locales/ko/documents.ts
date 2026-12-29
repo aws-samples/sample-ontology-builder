@@ -296,6 +296,8 @@ export default {
     weight: { once: '대상별 한 번', each: '연결마다 한 번', clear: '기준 철회' },
     repeatWeight:
       '같은 {{group}}에 동일한 {{subject}} 값이 여러 번 연결되면 평균에 한 번만 반영하나요, 연결된 횟수만큼 반영하나요?',
+    exampleApart:
+      "'{{word}}'의 계산이 문서의 규칙과 계산 보기에서 서로 다릅니다. 보기의 수를 규칙대로 셈하면 {{by_rule}}이고, 보기에 적힌 결과는 {{written}}입니다. 어느 쪽이 맞나요?",
     metricsTitle: '지표와 비교',
     metricsLead:
       '이 문서의 정의를 같은 말의 데이터 지표와 비교한 결과입니다. 문서를 분석할 때 비교했습니다.',

@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from core.documents.model import ExampleApart
 from core.knowledge.document_definitions import (
     DocumentDefinition,
     ReadCalculation,
@@ -234,6 +235,24 @@ def test_an_answer_says_it_was_counted_by_the_definitions_it_reads_alone(walk, b
     ):
         found, _ = _asked(question, shot, _spec(*used))
         assert (found.rows, sorted(_counted_by(found))) == ([["2"]], counted_by), found.message
+
+
+@pytest.mark.parametrize("question", ONE_HALL, ids=IN_THREE)
+def test_what_a_document_works_out_otherwise_is_told_of_what_the_answer_reads_alone(question):
+    """The guide counts halls one way by its rule and another in its own case. An answer that was
+    counted by none of it says nothing of that, and neither does a question left unanswered."""
+    two = ExampleApart(by_rule="12", written="10")
+    shot = _held(HALL.model_copy(update={"example_apart": two}))
+    told = {"word": HALL.word, "by_rule": "12", "written": "10"}
+    for spec, rows, said in (
+        (_spec(), [["2"]], []),
+        (_spec("전시장"), [["2"]], [told]),
+        ({"answerable": False, "reason": "-"}, [], []),
+    ):
+        found, _ = _asked(question, shot, spec)
+        assert found.rows == rows, found.message
+        apart = [n.params for n in found.notes if n.code == "figure.document_example_apart"]
+        assert apart == said
 
 
 # One concept's names: the guide's word is one, and the question says the other.

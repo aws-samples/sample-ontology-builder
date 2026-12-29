@@ -14,10 +14,11 @@ import math
 import os
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any, Literal, Protocol, cast
 
 import core.documents.prepare as preparing
@@ -152,6 +153,9 @@ PAGE_WORKERS = 30
 # A local run asks after a recording's transcript this often (the state machine waits its own).
 TRANSCRIPTION_POLL_S = 5.0
 TRANSCRIPTION_MOST_S = 2 * 3600.0
+# What a publish keeps of its invocation past its document's worked examples (statement_examples):
+# its words in the project's other languages, its search records and its graph are still to come.
+PUBLISH_RESERVE_S = 420.0
 # The OCR image the worker's pages are read with (the stack stamps its sources' digest):
 # a page read by another is read again.
 OCR_READER = os.environ.get("KNORIA_OCR_READER", "")
@@ -1196,6 +1200,7 @@ class DocumentPipeline:
             page_words=analysis_words.page_words((s.index, s.analysis) for s in segments),
             **resolved.model_dump(),
         )
+        analysis = self._held_to_examples(document, analysis, segments, remaining_s)
         analysis = self._with_texts(document, analysis)
         search_index = ""
         if self.index_document:
@@ -1291,6 +1296,34 @@ class DocumentPipeline:
             "relations": len(analysis.relations),
             "statements": len(analysis.statements),
         }
+
+    def _held_to_examples(
+        self,
+        document: Document,
+        analysis: DocumentAnalysis,
+        segments: list[Segment],
+        remaining_s: Callable[[], float],
+    ) -> DocumentAnalysis:
+        """The analysis with the words that stand of each figure the document works out in
+        numbers (statement_examples), where its calculations are read. Not asked in the time, or
+        not answered, it is published as it was read."""
+        if not self.document_calculations or self._by_code(document):
+            return analysis
+        from application.documents.statement_examples import held_to_examples
+
+        try:
+            return held_to_examples(
+                self.files,
+                analysis,
+                {s.index: s for s in segments}.get,
+                document.name,
+                lambda: self._counted(document),
+                self._model_for(document),
+                lambda: remaining_s() - PUBLISH_RESERVE_S,
+            )
+        except Exception as error:
+            log.warning("document.examples_unasked error=%s", type(error).__name__)
+            return analysis
 
     def _with_texts(self, document: Document, analysis: DocumentAnalysis) -> DocumentAnalysis:
         """The analysis with its words in the project's other languages: those the analysis
@@ -1556,6 +1589,28 @@ class DocumentPipeline:
 
         return left_of(self.files, analysis, lambda: self._snapshot(analysis.project_id)).any
 
+    def _uncounted_ahead(self, analysis: DocumentAnalysis) -> bool:
+        """Whether some of which rows the document's rules leave out of every figure is still to
+        be read, or compared with what the calculations read with them hold (statement_
+        uncounted). Those calculations are read before it."""
+        from application.documents.statement_uncounted import left_of
+
+        expansion, project = self.expansion, analysis.project_id
+        if expansion is None or not (self.document_calculations and self.document_bearings):
+            return False
+        try:
+            return left_of(
+                self.files,
+                analysis,
+                lambda: expansion.definitions(project, self._shown),
+                lambda: self._snapshot(project),
+            ).any
+        except Exception:
+            log.exception(
+                "which rows the rules of %s leave out was not found", analysis.document_id
+            )
+            return False
+
     def _bearings_left(
         self,
         document: Document,
@@ -1564,12 +1619,13 @@ class DocumentPipeline:
         deferred: bool = False,
     ) -> None:
         """What is left to read of what the document's rules bear on, and with it its
-        calculations and those of the documents it may change, after all its publish or
-        registration owes. `deferred`: it was registered with its rules ahead of its
-        calculations, which are owed though another round has read the rules since. A read
-        that fails leaves the document as it was published."""
+        calculations and those of the documents it may change, then which rows its rules leave
+        out of every figure, after all its publish or registration owes. `deferred`: it was
+        registered with its rules ahead of its calculations, which are owed though another
+        round has read the rules since. A read that fails leaves the document as it was
+        published."""
         ahead = self._rules_ahead(document, analysis)
-        if not ahead and not deferred and not self._changed_by(document):
+        if not (ahead or deferred or self._changed_by(document) or self._uncounted_ahead(analysis)):
             return
         try:
             if self.start_bearings is not None:
@@ -1604,8 +1660,9 @@ class DocumentPipeline:
         """The document's calculations, read with what its rules bear on once that is read,
         onto its definitions as they are registered; then those of the documents it may
         change, whose rules are read; and its own once more where one is made of a word that
-        they define too, now that they were read with its rules. Whether the time was too short
-        for some. A read that fails leaves the definitions their words."""
+        they define too, now that they were read with its rules. With none left to read, which
+        rows the rules they carry out leave out of every figure (_read_uncounted). Whether the
+        time was too short for some. A read that fails leaves the definitions their words."""
         from application.documents.calculation_readings import READING_S, REGISTER_RESERVE_S
 
         if self.expansion is None:
@@ -1630,7 +1687,53 @@ class DocumentPipeline:
                         each.append(document.id)
             except Exception as error:
                 log.warning("document.calculations_skipped error=%s", type(error).__name__)
-        return left > 0
+        return left > 0 or self._read_uncounted(document, each, remaining_s)
+
+    def _read_uncounted(
+        self, document: Document, each: Sequence[str], remaining_s: Callable[[], float]
+    ) -> bool:
+        """Which rows are in no figure by the rules of the document, and of every other that the
+        calculations of the documents `each` were read with: each rule beside what they hold of
+        it now (statement_uncounted). Whether the time ran out with some left. A read that fails
+        leaves its rules to be given as their words."""
+        from application.documents.statement_bearings import CALL_RESERVE_S
+        from application.documents.statement_uncounted import read_uncounted
+
+        if self.expansion is None or not (self.document_calculations and self.document_bearings):
+            return False
+        project, more = document.project_id, False
+        try:
+            definitions = self.expansion.definitions(project, self._shown)
+        except Exception as error:
+            log.warning("document.uncounted_skipped error=%s", type(error).__name__)
+            return False
+        read = [d.calculation for d in definitions if d.document_id in each and d.calculation]
+        for at in dict.fromkeys([document.id, *(at for one in read for at in one.rules_of)]):
+            of = self.documents.get(project, at)
+            if (
+                of is None
+                or of.status != "analyzed"
+                or of.analysis_version is None
+                or self._by_code(of)
+            ):
+                continue
+            try:
+                analysis = load_analysis(self.files, project, at, of.analysis_version)
+                read_uncounted(
+                    self.files,
+                    analysis,
+                    lambda: definitions,
+                    lambda: self._snapshot(project),
+                    partial(self._counted, of),
+                    self._model_for(of),
+                    self._measure(of),
+                    remaining_s,
+                    partial(self._is_current, of, analysis.version),
+                )
+                more = more or (remaining_s() < CALL_RESERVE_S and self._uncounted_ahead(analysis))
+            except Exception:
+                log.exception("which rows the rules of %s leave out was not read", at)
+        return more
 
     def _read_bearings(
         self, document: Document, analysis: DocumentAnalysis, remaining_s: Callable[[], float]
@@ -1684,8 +1787,9 @@ class DocumentPipeline:
         remaining_s: Callable[[], float] = lambda: math.inf,
     ) -> dict[str, Any]:
         """What is left to read of what a published document's rules bear on and say of rows
-        that repeat, then with it its calculations and those it may change, read in an
-        invocation of its own (start_bearings). `more`: the time ran out with some left."""
+        that repeat, then with it its calculations and those it may change, and last which rows
+        its rules leave out of every figure, read in an invocation of its own (start_bearings).
+        `more`: the time ran out with some left."""
         from application.documents.statement_bearings import CALL_RESERVE_S, left_of
 
         document = self.documents.get(project_id, document_id)
@@ -1924,11 +2028,12 @@ class DocumentPipeline:
             segment = self._segment(document, index)
             return segment.text if segment is not None else None
 
-        calculations = None if rules_ahead else self._calculations(document, remaining_s)
+        calculations = self._calculations(document, remaining_s)
         return Comparer(
             structure=structure,
             measure=self._measure(document),
-            calculations=calculations,
+            calculations=None if rules_ahead else calculations,
+            by_now=calculations.by_now if calculations is not None else None,
             text=words,
             current=lambda: self._is_current(document, document.analysis_version),
         )

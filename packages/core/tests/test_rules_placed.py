@@ -176,8 +176,11 @@ def test_a_rule_that_names_a_word_defines_it_and_one_that_was_placed_on_it_does_
 def test_whether_it_defines_its_word_is_nothing_a_reading_is_kept_by_or_told():
     rule = Rule("Nights over 9.", about="Good day")
     assert rule.kept_by() == rule._replace(defines=True, always=True).kept_by()
-    for other in ({"about": ""}, {"kinds": "x"}, {"counts": True}, {"steps": True}):
+    others = [{"about": ""}, {"kinds": "x"}, {"counts": True}, {"steps": True}]
+    others += [{"at": "x"}, {"before": "x"}]
+    for other in others:
         assert rule.kept_by() != rule._replace(**other).kept_by()
+    assert rule._replace(at="x").kept_by() != rule._replace(before="x").kept_by()
     d = definition("Takings", "Takings are what the stays paid.")
     assert dc._given(d, [], [rule], {}) == dc._given(d, [], [rule._replace(defines=True)], {})
 

@@ -222,6 +222,10 @@ export default {
       "{{table}}: rows that repeat another were not counted, as the rule of the document '{{document}}' says (source-based, not approved).",
     rows_every:
       "{{table}}: the question asks about the repeated rows themselves, so every row was counted. The rule of the document '{{document}}' counts them once.",
+    rows_left_out:
+      "{{table}}: rows where {{condition}} were not counted, as the rule of the document '{{document}}' says (source-based, not approved).",
+    rows_left_in:
+      "{{table}}: the question asks about the rows where {{condition}} themselves, so every row was counted. The rule of the document '{{document}}' leaves them out of every figure.",
   },
   join: {
     selected: '{{reference}}: calculated using the {{relationship}} relationship.',
@@ -559,6 +563,8 @@ export default {
       "'{{word}}' was counted by the definition in the document '{{document}}' (source-based, not approved): {{definition}}",
     document_rules_unfound:
       "It could not be confirmed that this answer follows these rules the document states for '{{word}}': {{rules}}",
+    document_example_apart:
+      "The document's rule and its worked example compute '{{word}}' differently: with the example's numbers the rule gives {{by_rule}}, and the example says {{written}}. Which one is right is not decided yet.",
     definition_value_unseen:
       "The definition of '{{word}}' looks at rows whose {{column}} is {{values}}. The analysed data has no such row, so nothing meets this condition.",
     values_unnumbered:

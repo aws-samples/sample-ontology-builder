@@ -85,16 +85,28 @@ class Rule(NamedTuple):
     # Whether it is what defines the word it is of (`about`), and was not merely placed on it by
     # who read the document: "cleaning is due at a loss of 5%, or after 30 days" is of cleaning.
     defines: bool = False
+    # What it stands under in the definition's own document (`under_headings`): one may say itself
+    # that it is of a part of that document alone.
+    at: str = ""
+    # What its paragraph says there before the words quoted of it (passages.said_before). It is
+    # shown with them and is no part of `words`: what a reading writes is held to the rule alone.
+    before: str = ""
 
     def words(self) -> str:
         return f"{self.says}\n{self.quote}" if self.quote else self.says
+
+    def shown(self) -> str:
+        """The document's own words of it as who reads it is given them."""
+        return f"{self.before}{self.quote or self.says}" if self.before else self.quote
 
     def kept_by(self) -> tuple[str | bool, ...]:
         """What of it a reading is kept by. Not whether it is so whatever is asked: of the readings
         kept before that was looked at, those that left such a rule to whoever asks are read again
         (ReadCalculation.left_again), and no other. Nor whether it defines what it is of: that is
         looked at in what a reading writes, and says nothing to who writes it."""
-        return self[:-2]
+        given = self[: self._fields.index("always")]
+        placed = self[self._fields.index("at") :]
+        return (*given, *placed) if any(placed) else given
 
 
 class Scale(NamedTuple):
@@ -447,6 +459,40 @@ def _given(
                 else rule_of(s)._replace(about=of, defines=bool(of and s.term.strip()))
             )
     return list(given.values())
+
+
+def under_headings(
+    rules: Sequence[Rule], statements: Sequence[DocumentStatement], headings: Mapping[int, str]
+) -> list[Rule]:
+    """The rules of a document with what they stand under in it (`headings`, by segment): one it
+    says in several places, each of theirs. "Not counted in the figures of section 3" is no rule
+    of what stands in section 5, and "in the table below" is of what stands with it
+    (2026-12-29)."""
+    under: dict[str, dict[str, None]] = defaultdict(dict)
+    for s in statements:
+        if title := headings.get(s.evidence.segment, "").strip():
+            under[plain(s.text)][title] = None
+    return [r._replace(at="; ".join(under.get(plain(r.says), ()))) for r in rules]
+
+
+def in_their_paragraphs(
+    rules: Sequence[Rule],
+    statements: Sequence[DocumentStatement],
+    before: Callable[[Sequence[DocumentStatement]], Mapping[str, str]],
+) -> list[Rule]:
+    """The rules of a document with what stands before the words quoted of each (`before`, by the
+    id of a statement): which part of the document it is of may be said there, and no more by an
+    analysis that tells the rule in words of its own ("never counted")."""
+    said = {r.words() for r in rules}
+    of: dict[str, DocumentStatement] = {}
+    for s in statements:
+        if (words := rule_of(s).words()) in said:
+            of.setdefault(words, s)
+    led = before([*of.values()])
+    return [
+        r._replace(before=led.get(s.id, "")) if (s := of.get(r.words())) is not None else r
+        for r in rules
+    ]
 
 
 def rule_of(s: DocumentStatement) -> Rule:

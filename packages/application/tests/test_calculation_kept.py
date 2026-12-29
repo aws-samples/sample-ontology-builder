@@ -64,8 +64,8 @@ WORDS = {
 WORD, SAYS, LIT, LIT_WHEN_FULL, SLEPT = WORDS["en"]
 
 
-@pytest.fixture
-def reader() -> CalculationReader:
+def beside_the_manual() -> CalculationReader:
+    """Reads the guide's definitions, of a project with a manual besides."""
     documents = InMemoryDocumentRepository()
     for document in ("guide", "manual"):
         documents.put_new(published(document))
@@ -73,6 +73,11 @@ def reader() -> CalculationReader:
     for document in ("guide", "manual"):
         ruled(found, document, {})
     return found
+
+
+@pytest.fixture
+def reader() -> CalculationReader:
+    return beside_the_manual()
 
 
 def full(word: str = WORD, says: str = SAYS) -> DocumentDefinition:

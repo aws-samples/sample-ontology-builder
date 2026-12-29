@@ -13,7 +13,18 @@ from collections import Counter
 import pytest
 
 from oracle.engine import differ
-from oracle.own_rows_generator import ASKS, KNOWN_OF, NAMES, NUMBERED, PLACES, own_rows_draws
+from oracle.own_rows_generator import (
+    ASKS,
+    DATED,
+    KNOWN_OF,
+    NAMES,
+    NUMBERED,
+    PLACES,
+    THREE_DATES,
+    of_a_named_date_draws,
+    of_two_dates_draws,
+    own_rows_draws,
+)
 
 ON = os.environ.get("KNORIA_ORACLE") == "1"
 N = int(os.environ.get("KNORIA_ORACLE_EXAMPLES", "1000"))
@@ -61,5 +72,60 @@ def test_every_question_of_a_table_s_own_rows_answers_as_the_interpreter_counts(
         *(f"own.states.{x}" for x in ("no one", "itself", "another")),
         *(f"own.counts.{x}" for x in ("count", "sum", "stay_id", *NAMES)),
         *(f"own.by.{x}" for x in ("paid", "stay_id", *NAMES)),
+    ):
+        assert features[name] > 0, name
+
+
+def test_stays_of_two_dates_asked_of_no_period_answer_as_the_interpreter_counts():
+    """Kept in a partition for each day and holding two dates more: asked of no period, no date is
+    read, and none is asked about (they were refused, time.ambiguous)."""
+    kinds: Counter = Counter()
+    features: Counter = Counter()
+    wrong = []
+    for seed, numbered, ask, ex in of_two_dates_draws(OWN_DRAWS, SEED):
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[(numbered, ask, out.kind)] += 1
+        if out.kind == "match":
+            features.update(ex.features)
+        elif out.kind != "refused_both":
+            wrong.append((numbered, ask, seed, out.kind, out.detail[:200], out.refusal[:200]))
+    print("of two dates:", dict(kinds))
+    assert not wrong, wrong[:5]
+    for numbered in DATED:
+        for ask in ("having", "later", "range"):
+            assert kinds[(numbered, ask, "match")] >= 0.2 * OWN_DRAWS, (numbered, ask)
+    assert all(features[f"own.in.{place}"] for place in PLACES)
+
+
+def test_stays_of_several_dates_in_a_period_of_one_answer_as_the_interpreter_counts():
+    """In a period named on one of a stay's two or three dates, or by its months: whose stays they
+    are is asked of the stays of that date, unless what is asked says days of another (they were
+    refused, time.ambiguous, or read by another date than the one named where that is the
+    partition's). A daily state is of its day, in whichever period of its own it is asked."""
+    kinds: Counter = Counter()
+    features: Counter = Counter()
+    wrong = []
+    for seed, numbered, ask, ex in of_a_named_date_draws(OWN_DRAWS, SEED):
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[(numbered, ask, out.kind)] += 1
+        left = (out.kind, out.undefined, numbered) == ("unplanned", "rows_in.time", "daily")
+        sent_back = (out.kind, out.refusal.split(":")[0]) == ("unsupported", SENT_BACK)
+        # Days its data has none of are neither's to answer (days.said).
+        past = (out.kind, out.undefined) == ("uncovered", "days.said_past") and bool(out.refusal)
+        if out.kind == "match":
+            features.update(ex.features)
+        elif out.kind != "refused_both" and not (left or sent_back or past):
+            wrong.append((numbered, ask, seed, out.kind, out.detail[:200], out.refusal[:200]))
+    print("of a named date:", dict(kinds))
+    print("of a named date, features:", dict(sorted(features.items())))
+    assert not wrong, wrong[:5]
+    for numbered in NUMBERED:
+        for ask in ("having", "own"):
+            assert kinds[(numbered, ask, "match")] >= 0.2 * OWN_DRAWS, (numbered, ask)
+    for name in (
+        *(f"own.in.{x}" for x in PLACES),
+        *(f"own.{x}.{on}" for on in THREE_DATES for x in ("read.period", "read.month")),
+        *(f"own.{x}.{on}" for on in THREE_DATES for x in ("days", "period")),
+        *(f"own.dates.{n}" for n in (2, 3)),
     ):
         assert features[name] > 0, name

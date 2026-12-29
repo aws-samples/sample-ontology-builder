@@ -14,9 +14,11 @@ from test_held_answer import NoModel, Writes
 from test_query_semantics import on_duck
 from test_repeated_rows import (
     AGAIN_ROWS,
+    AREAS,
     COPIES,
     DESK_ROWS,
     DESKS,
+    MANY,
     MARKED,
     MARKS,
     NOTES,
@@ -33,6 +35,7 @@ from test_repeated_rows import (
     known,
     measured,
     rule,
+    with_many,
 )
 from test_spec_edit import Edits
 from test_whole_list import Model
@@ -336,3 +339,18 @@ def test_what_a_plan_says_of_the_question_s_own_conditions_is_still_said():
     assert sorted(codes) == ["document.rows_once", "filter.tree", "filter.tree_null"]
     [tree] = [n for n in found.notes if n.code == "filter.tree"]
     assert "sheet_id" not in tree.text
+
+
+@pytest.mark.parametrize("view", [TOLD, MARKED], ids=["alike", "says so"])
+@pytest.mark.parametrize(
+    "spec", [asked(count(), count(QUERIES)), asked(AREAS, rows_in=[with_many(MANY)])]
+)
+def test_a_condition_of_the_code_s_is_said_by_its_rule_alone(
+    spec: QuerySpec, view: KnowledgeSnapshot
+):
+    """One of a figure alone, or of rows elsewhere, as one of every figure."""
+    plain, _ = told(spec, SURVEY)
+    found, _ = told(spec, view)
+    assert len(of_it(found)) == 1 and found.spec.counted_once
+    codes = [n.code for n in found.notes]
+    assert codes == [*of_it(found), *(n.code for n in plain.notes)]

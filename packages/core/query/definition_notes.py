@@ -13,9 +13,13 @@ is never a guess.
 
 And when it counts by a definition that asks for a value no row holds (`unseen_notes`): the
 source of a column may list one all the same, so the definition is read right, keeps nothing,
-and a 0 alone does not say why."""
+and a 0 alone does not say why.
 
-from collections.abc import Iterator
+And when it is of a word that a document rules of one way and works out in numbers another
+(`apart_notes`): what the document's own case comes to by either, for whoever reads the answer
+to know that its document does not settle what the word is."""
+
+from collections.abc import Collection, Iterator
 
 from pydantic import BaseModel
 
@@ -115,6 +119,27 @@ def definition_notes(
                         table=table_label(snapshot, m.table),
                     )
                 )
+    return said
+
+
+def apart_notes(snapshot: KnowledgeSnapshot, words: Collection[str]) -> list[Note]:
+    """What the case that a document works out comes to by its rule and as it is written, of each
+    of `words` (the ids of the documents' definitions of them: document_held.document_id) where
+    those are two numbers (DocumentDefinition.example_apart): once a document's word, whichever
+    of its passages says so, and what two documents say alike once."""
+    from core.query.document_held import document_id
+
+    said: list[Note] = []
+    left = {*words}
+    for d in snapshot._document_definitions:
+        i, two = document_id(d.document_id, d.word), d.example_apart
+        if two is None or i not in left:
+            continue
+        left.discard(i)
+        figures = {"by_rule": two.by_rule, "written": two.written}
+        told = note("figure.document_example_apart", word=d.word, **figures)
+        if told not in said:
+            said.append(told)
     return said
 
 

@@ -66,7 +66,7 @@ from core.knowledge.sql import (
     with_row_rules,
 )
 from core.prompts import text, without
-from core.query import blank_figures, empty_items, given_numbers
+from core.query import blank_figures, empty_items, given_numbers, uncounted_unread
 from core.query.asked_outputs import (
     OUTPUTS_FIELD,
     UNSHOWN_SAID,
@@ -1452,7 +1452,10 @@ def _answer_once(
             unread = restricting_unkept(snapshot, was_given, written.restricting, conditions)
             # An entity's figure at another grain, by the measured keys and listed joins.
             grains = grain_unheld(snapshot, sql, written.outputs, told, written.told_parts)
-            if missing or absent or unasked or lost or late or untold or unread or grains:
+            # The rows a document leaves out of every figure, of which it says nothing.
+            uncounted = uncounted_unread.in_sql(snapshot, sql)
+            found_so = (missing, absent, unasked, lost, late, untold, unread, grains, uncounted)
+            if any(found_so):
                 if missing:
                     log.info("direct.told_unheld %d", len(missing))
                 if unasked:
@@ -1465,6 +1468,8 @@ def _answer_once(
                     log.info("direct.untold %d restricting=%d", len(untold), len(unread))
                 if grains:
                     log.info("direct.grain_unheld %s", ",".join(g.kind for g in grains))
+                if uncounted:
+                    log.info("direct.rows_left_out_unread %d", len(uncounted))
                 said_back = [
                     *([repair(missing)] if missing else []),
                     *([sent_back(absent)] if absent else []),
@@ -1474,6 +1479,7 @@ def _answer_once(
                     *([untold_repair(untold, ruled=bool(was_given.rules))] if untold else []),
                     *([restricting_back(unread)] if unread else []),
                     *([grain_repair(grains)] if grains else []),
+                    *([uncounted_unread.told(uncounted)] if uncounted else []),
                 ]
                 sent = [
                     *sent,

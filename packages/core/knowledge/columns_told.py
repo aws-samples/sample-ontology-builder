@@ -24,7 +24,7 @@ from collections.abc import Callable, Iterable, Sequence
 from functools import cache
 from typing import NamedTuple
 
-from core.knowledge.document_definitions import CODED, DocumentDefinition
+from core.knowledge.document_definitions import CODED, DocumentDefinition, with_document_labels
 from core.knowledge.json_columns import field_columns
 from core.knowledge.model import KnowledgeSnapshot
 
@@ -120,6 +120,20 @@ def with_columns_told(
     snapshot = snapshot.model_copy()
     snapshot._document_columns = shown
     return snapshot
+
+
+def as_told(
+    whole: KnowledgeSnapshot,
+    definitions: Sequence[DocumentDefinition],
+    lines: dict[Column, list[ColumnSaid]] | None = None,
+) -> KnowledgeSnapshot:
+    """The `whole` knowledge as a document is read onto it: its codes by the names the documents'
+    `definitions` give them, and its columns each with what these say of it (`lines`: that, where
+    it was gathered already). A code nobody but a document names has a meaning nowhere else."""
+    named = whole.model_copy()
+    named._document_definitions = [*definitions]
+    told = columns_told(whole, definitions) if lines is None else lines
+    return with_columns_told(with_document_labels(named), told)
 
 
 def of_their_columns(

@@ -221,7 +221,7 @@ def test_coverage_warning_is_removed_only_when_a_matching_warning_replaces_it(
 @pytest.mark.parametrize("newest, incomplete", [(END, False), (END - timedelta(days=1), True)])
 def test_population_coverage_reaching_the_period_end_is_complete(newest, incomplete):
     population = _population(newest)
-    notes = _population_notes(population, [])
+    notes = _population_notes(population, [], None)
     partial = [item for item in notes if item.code == "rows_in.period_partial"]
     assert bool(partial) is incomplete
     if partial:
@@ -260,7 +260,7 @@ def test_population_notes_join_each_condition_of_the_other_rows():
         )
     [conditions] = [
         item.params["conditions"]
-        for item in _population_notes(population, [])
+        for item in _population_notes(population, [], None)
         if item.code == "rows_in.conditions"
     ]
     assert conditions == "events.entity_id != x, events.country = KR"
@@ -289,7 +289,7 @@ def test_population_notes_preserve_the_referenced_code_set():
     )
     [conditions] = [
         item.params["conditions"]
-        for item in _population_notes(population, [])
+        for item in _population_notes(population, [], None)
         if item.code == "rows_in.conditions"
     ]
     assert codes.id in conditions

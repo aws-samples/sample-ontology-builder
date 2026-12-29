@@ -114,11 +114,102 @@ def test_the_reader_is_given_each_statement_once_in_the_document_s_order_under_i
         {"n": 1, "at": "3. Prices", "says": MEAN},
         {"n": 2, "says": f"{FEW}\nShown at the desk."},
     ]
-    # Said in one place, or twice the same, it is asked as before.
+    # Said in one place, or twice the same, it is one text.
     model = Writes(average(), average())
     once = together([stated(3, MEAN), stated(9, MEAN)])
     assert dc.read(model, "m", HOTEL, once, [], "the catalog", (), UNDER).held is not None
-    assert json.loads(model.asked[0][0]["content"][0]["text"])["definition"] == MEAN
+    given = json.loads(model.asked[0][0]["content"][0]["text"])
+    assert given == {"word": WORD, "at": "3. Prices", "definition": MEAN, "others": []}
+
+
+def test_what_is_said_in_several_places_stands_under_each_of_their_headings():
+    """A rule of one part of the document alone is of what is said there, though it is said
+    elsewhere too."""
+    under = UNDER | {f"{AT}5": "5. The year", f"{AT}7": "7. Beds"}
+    alone = stated(3, MEAN)
+    twice = together([stated(5, MEAN), alone, stated(5, MEAN)])
+    # The one of the fifth holds the first's words with those of the next.
+    held = together([alone, stated(5, MEAN, FEW), stated(7, "It is told in euros.")])
+    for d, at in (
+        (alone, ["3. Prices"]),
+        (twice, ["3. Prices; 5. The year"]),
+        (held, ["3. Prices; 5. The year", "7. Beds"]),
+        (stated(9, MEAN), [""]),
+        (stated(4, MEAN), [""]),
+    ):
+        assert dc.headings_of(d, under) == at
+        told = dc._given(d, [], [], under)
+        shown = [told] if len(at) == 1 else told["definition"]
+        assert [each.get("at", "") for each in shown] == at
+
+
+def test_a_rule_is_given_with_the_heading_it_stands_under():
+    rules = [Rule(FEW, at="8. Left out"), Rule("Stays are whole.")]
+    told = dc._given(stated(3, MEAN), [], rules, UNDER)
+    assert told["rules"] == [
+        {"n": 1, "says": FEW, "at": "8. Left out"},
+        {"n": 2, "says": "Stays are whole."},
+    ]
+
+
+def test_a_rule_is_given_from_where_its_paragraph_begins_and_a_reading_is_held_to_it_alone():
+    """What stands before its words tells what they are of, and is no word of the rule: no number
+    of that is said by it, nor the day from which on rows are counted so."""
+    few, before = "A stay of few guests is left out of the stay price.", "Fewer than 2 are few. "
+    rule, d = Rule(few, before=before), stated(3, MEAN)
+    each = [rule, rule._replace(quote="Few: out."), rule._replace(before="")]
+    shown = dc._given(d, [], each, {})["rules"]
+    assert [r.get("quote") for r in shown] == [before + few, f"{before}Few: out.", None]
+    wrote = average(GUESTS, stated=uses("computed"), rules=uses("computed"))
+    assert codes(held_to(d, wrote, rule)) == ["number_invented"]
+    assert isinstance(held_to(d, wrote, rule._replace(says=FEW)), ReadCalculation)
+    since = rule._replace(before="It is so for every stay from 3 March 2031. ")
+    day = {"quote": since.before.strip(), "day": "2031-03-03", "column": "day_in"}
+    of_its_day = average(stated=uses("computed"), rules=uses("computed"), from_day=day)
+    assert "misquoted" in codes(held_to(d, of_its_day, since))
+
+
+@pytest.mark.parametrize(
+    "before", ["Fewer than 2 are few. ", "2명 미만이면 적다. ", "2名に満たなければ少ない。"]
+)
+def test_a_clause_left_out_is_what_it_says_of_the_rules_and_not_what_only_leads_them(before):
+    few = "A stay of few guests is left out of the stay price."
+    rule, d = Rule(few, before=before), stated(3, MEAN)
+
+    def leaves(quote: str, of: DocumentDefinition = d, *by: Rule):
+        by = by or (rule,)
+        clause = {"quote": quote, "why": "note"}
+        use = uses(*["unchanged"] * len(by))
+        wrote = average(stated=uses("computed"), rules=use, left_out=[clause])
+        return held_to(of, wrote, *by)
+
+    def left(quote: str, *by: Rule) -> list[str]:
+        found = leaves(quote, d, *by)
+        assert isinstance(found, ReadCalculation) and found.held, found
+        return found.left_out
+
+    # What leads the rule says nothing of it; copied with the rule's words, those are the clause.
+    assert left(before.strip()) == []
+    assert left(before + few) == left(few) == [few]
+    assert left(before + few[:21]) == ["A stay of few guests"]
+    assert left(f"{before}Few: out.", rule._replace(quote="Few: out.")) == ["Few: out."]
+    # Of two in one paragraph, those of each; one of neither is of the paragraph alone.
+    late = Rule("One of a late bell is too.", before=f"{before}{few} So much for them. ")
+    assert left(before + few, rule, late) == [few]
+    assert left(late.shown(), rule, late) == [few, late.says]
+    assert left("So much for them.", rule, late) == []
+    # One of nothing given is told back.
+    assert codes(leaves("Fewer than 3 are few.")) == ["misquoted"]
+    assert codes(leaves(before.strip(), d, rule._replace(before=""))) == ["misquoted"]
+    # A number of the definition's own is not left out by what leads a rule.
+    own = stated(3, f"{MEAN} 2 guests are asked to share.")
+    assert "number_unused" in codes(leaves(before.strip(), own))
+    # Its own words are its own where they lead a rule too, and so is what it is called.
+    after_it = rule._replace(before=f"{MEAN} 2 guests are asked to share. ")
+    assert "number_unused" not in codes(leaves("2 guests are asked to share.", own, after_it))
+    named = stated(3, "The stay 7 is the average price of a stay.", word="Stay-7")
+    called = rule._replace(before="Stay-7: ")
+    assert isinstance(leaves("Stay-7", named, called), ReadCalculation)
 
 
 # ---- two against each other ----------------------------------------------------------

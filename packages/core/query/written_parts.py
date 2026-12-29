@@ -40,6 +40,7 @@ from core.query.document_dates import OfDate
 from core.query.document_days import days_of
 from core.query.plan.expression import exact, value_kind
 from core.query.spec import (
+    CalendarPeriod,
     ColumnRef,
     ColumnsCompared,
     CompareOp,
@@ -87,8 +88,13 @@ _EXTRACTED = {
     "DAY_OF_WEEK": "day_of_week",
     "HOUR": "hour_of_day",
 }
-# What a date cut to the first instant of a unit is told by.
+# What a date cut to the first instant of a unit is told by, and the unit it is the first of.
 _CUT = {"MONTH": "year_month", "QUARTER": "quarter_of_year", "YEAR": "year"}
+_FIRST_OF: dict[str, CalendarPeriod] = {
+    "year_month": "month",
+    "quarter_of_year": "quarter",
+    "year": "year",
+}
 # What a text made of a date tells, by the letters of its form, the longest unit first.
 _TEXTS = {
     "Y": "year",
@@ -293,6 +299,10 @@ class Parts:
             return None
         if one.way == "first" and (found := self._date(right)) is not None and found[0] == one.of:
             return self._its_first_day(one, op, found[1], whole)
+        if one.way == "first":
+            its = self.reader._times.in_its(one.of, _FIRST_OF[one.part.name], op, right)
+            if its is not None:
+                return its
         column = self.reader._column(right) if one.form == _OWN_FORM.get(one.part.name) else None
         if column is None or value_kind(self.reader.known(column).type) != "text":
             raise NotComputed(whole)

@@ -459,16 +459,15 @@ def _weight_setup(app, client, as_user):
         snapshot = app.state.question_runner.snapshot(project, "bob")
         return next(item for item in snapshot._document_definitions if item.word == d.word)
 
-    def repeat_registration(meaning="", quote=""):
+    def repeat_registration(meaning="", quote="", **more):
         """The document analysed and registered once more, as it says it now."""
         stated = analysis.statements[0]
         text, said = meaning or stated.text, quote or q
         evidence = Evidence(segment=0, quote=said, start=0, end=len(said))
+        now = stated.model_copy(update={"text": text, "evidence": evidence, **more})
+        anew = bool(meaning or quote or more)
         again = analysis.model_copy(
-            update={
-                "version": doc.analysis_version + 1 if meaning or quote else doc.analysis_version,
-                "statements": [stated.model_copy(update={"text": text, "evidence": evidence})],
-            }
+            update={"version": doc.analysis_version + anew, "statements": [now]}
         )
         doc.analysis_version = again.version
         app.state.documents.put(doc)
@@ -544,6 +543,40 @@ def test_a_decision_outlives_the_document_analysed_again_until_it_says_something
     assert current()._weight is None
     assert submit(asked, "each").status_code == 200
     assert current()._weight.policy == "each" and len(current()._weight.wordings) == 2
+
+
+def test_an_unrestricted_owner_alone_is_asked_which_of_its_two_figures_a_document_means(
+    app, client, as_user
+):
+    """The document rules of a word one way and works it out in numbers another. No one else's
+    screen of it has either number, and who may not open the document learns of neither."""
+    from core.documents.model import ExampleApart
+
+    view, root, d, read, _, current, analysed_again = _weight_setup(app, client, as_user)
+    project = view.project_id
+    analysed_again(example_apart=ExampleApart(by_rule="12.50", written="10.00"))
+    [asked] = read()
+    assert (asked["word"], asked["quote"]) == (d.word, d.quotes[0])
+    assert asked["questions"] == [{"kind": "example_apart", "by_rule": "12.50", "written": "10.00"}]
+    assert current().example_apart is not None
+    for user in ("bob", "jun"):
+        shown = client.get(root, headers=as_user(user))
+        assert shown.status_code == 200
+        assert not any(n in shown.text for n in ("calculation_review", "12.50", "10.00"))
+    # An owner kept to some of the data, before the document is given them and after.
+    analysis = f"/projects/{project}/documents/{d.document_id}/analysis"
+    for granted in (False, True):
+        if granted:
+            app.state.document_access.set_grant(
+                project, "alice", f"document:{d.document_id}", ["kim"], "reads it", None
+            )
+        for path in (root, analysis):
+            shown = client.get(path, headers=as_user("kim"))
+            assert shown.status_code == (200 if granted else 404), path
+            assert not any(n in shown.text for n in ("calculation_review", "12.50", "10.00"))
+    # Its owner corrects the document, and it says one thing.
+    analysed_again(quote=d.quotes[0] + " ")
+    assert all(q["kind"] != "example_apart" for item in read() for q in item["questions"])
 
 
 def test_a_document_whose_reading_was_rejected_is_no_longer_decided_about(app, client, as_user):

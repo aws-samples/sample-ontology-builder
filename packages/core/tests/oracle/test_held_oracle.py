@@ -213,8 +213,8 @@ def test_a_flipped_comparison_keeps_other_rows(one, flipped):
 # A document's definition of the many rows of each thing (definition table held.things).
 
 # What the interpreter does not answer, whatever a definition says: rows elsewhere of a row
-# that names no player of its own or no date, one figure asked twice, days before the data.
-APART = {"rows_in.subject", "rows_in.time", "measures.twice", "over.uncovered_period"}
+# that names no player of its own or no date, days before the data.
+APART = {"rows_in.subject", "rows_in.time", "over.uncovered_period"}
 # Another path's: the rows a definition leaves to the question's days, where the question says
 # them by a condition on some other date and by no period (definition table days.said).
 ELSEWHERE = "days.said_elsewhere"

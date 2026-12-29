@@ -223,6 +223,10 @@ export default {
       "{{table}}: 문서 '{{document}}'의 규칙대로 다른 행을 되풀이한 행은 세지 않았습니다(자료 기준, 미승인).",
     rows_every:
       "{{table}}: 되풀이된 행 자체를 묻는 질문이라 모든 행을 셌습니다. 문서 '{{document}}'의 규칙은 하나만 세는 것입니다.",
+    rows_left_out:
+      "{{table}}: 문서 '{{document}}'의 규칙대로 {{condition}}인 행은 세지 않았습니다(자료 기준, 미승인).",
+    rows_left_in:
+      "{{table}}: {{condition}}인 행 자체를 묻는 질문이라 모든 행을 셌습니다. 문서 '{{document}}'의 규칙은 이 행을 어느 집계에도 넣지 않는 것입니다.",
   },
   join: {
     selected: '{{reference}}: {{relationship}} 관계로 계산했습니다.',
@@ -540,6 +544,8 @@ export default {
       "'{{word}}'은(는) 문서 '{{document}}'의 정의(자료 기준, 미승인)로 셌습니다: {{definition}}",
     document_rules_unfound:
       "'{{word}}'에 대해 문서가 정한 다음 규칙이 이 답에 적용됐는지 확인하지 못했습니다: {{rules}}",
+    document_example_apart:
+      "문서의 규칙과 계산 보기가 '{{word}}'을(를) 다르게 셈합니다. 보기의 수로 규칙은 {{by_rule}}, 보기에 적힌 결과는 {{written}}입니다. 어느 쪽이 맞는지 아직 정해지지 않았습니다.",
     definition_value_unseen:
       "'{{word}}'의 정의는 {{column}}이(가) {{values}}인 행을 봅니다. 분석한 데이터에는 그런 행이 없어서, 이 조건에 맞는 것이 없습니다.",
     values_unnumbered:

@@ -432,6 +432,9 @@ class Registry:
         calculations.left = 0
         return 1
 
+    def definitions(self, *_: Any) -> list[Any]:
+        return []
+
 
 def pipeline_of(
     model: Model, source: Any = None, view: KnowledgeSnapshot | None = SURVEY, **held: Any

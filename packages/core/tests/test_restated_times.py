@@ -103,8 +103,7 @@ SIGNS = {"year": "y", "month": "mo", "day": "d", "hour": "h", "minute": "min", "
 
 @pytest.mark.parametrize("unit", get_args(ElapsedUnit))
 def test_a_time_in_every_unit_it_is_counted_in_is_read(unit):
-    """A limit in months or years, which no document's SQL is read as yet, is of a definition
-    read from the words: said beside it, it is worded as the others are."""
+    """A limit is worded by the unit it is counted in, months and years as the others are."""
     start, end = (
         {"column": {"table": "fix.jobs", "column": name}} for name in ("opened_at", "finished_at")
     )

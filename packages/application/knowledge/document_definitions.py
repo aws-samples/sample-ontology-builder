@@ -137,6 +137,7 @@ _NOT_OBSERVED: dict[str, Any] = {
     "structure": {"left_out"},
     "read_from": True,
     "read_anew": True,
+    "example_apart": True,
 }
 
 
@@ -176,6 +177,7 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
             held.negated = None if s.shape is None else True
         if not held.formula:
             held.formula = s.formula
+        held.example_apart = held.example_apart or s.example_apart
         if s.shape is not None:
             names = [*held.also_called, *s.shape.synonyms]
             held.also_called = list(dict.fromkeys(names))
@@ -486,6 +488,9 @@ class Comparer:
     # upper_bound) is past it, or not known, is not run; the comparison stays pending.
     scan_limit_bytes: int = MEASURE_SCAN_BYTES
     calculations: Calculations | None = None
+    # The definitions of the analysis before, each calculation that another release read as one that
+    # this one holds, where it does (calculation_readings.by_now). None: each as it was read.
+    by_now: Calculations | None = None
     # The words of a segment of the analysis read: where the quotes of an earlier reading are
     # looked for (kept_definitions). None: no earlier reading is kept.
     text: Callable[[int], str | None] | None = None
@@ -1481,7 +1486,10 @@ def _with_kept(
         for d in every_one
         if d.document_id != document.id and decided.get(d.candidate_id) == "open"
     ]
-    stand, read = kept(snapshot, document, analysis, found, before, others, comparer.text)
+    if comparer.by_now is not None:
+        before = comparer.by_now(snapshot, before, records)
+    adopted = {candidate for candidate, status in decided.items() if status == "adopted"}
+    stand, read = kept(snapshot, document, analysis, found, before, others, comparer.text, adopted)
     if stand:
         log.info(
             "document.definitions_kept %s",

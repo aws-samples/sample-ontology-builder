@@ -20,6 +20,7 @@ from core.knowledge.model import ValueLabel
 from core.query import document_calculation as dc
 from core.query.definition_meaning import compared, forms_of
 from core.query.held import HeldDefinition
+from core.query.written_sql import Reader
 
 SWEEPS, CANDLES, NIGHTS = "alp.sweeps", "alp.candles", "alp.hut_nights"
 MEANS = {
@@ -100,6 +101,17 @@ ROWS = OF_HUTS | {
     CANDLES: [(1, 1, 9), (2, 1, 7)],
     NIGHTS: [(1, 1, day(MARCH, 1), "n")],
 }
+# The same with the day each hut was opened.
+OPENED = LODGE.model_copy(
+    update={
+        "tables": [
+            t.model_copy(update={"columns": [*t.columns, column("opened", "date", "time")]})
+            if t.id == HUTS
+            else t
+            for t in LODGE.tables
+        ]
+    }
+)
 LANGUAGES = pytest.mark.parametrize("language", ["en", "ko", "ja"])
 # What a reading that writes the same again has answered: this, and that classes a row may be two
 # of are looked at in the order the words name them.
@@ -395,6 +407,63 @@ def test_whether_it_is_told_anew_each_month_is_asked_once():
     ):
         one = kept(f"EACH(stays.hut_id, {sql}")
         assert isinstance(read_as(defined("Hut", said), one, answered=frozenset()), ReadCalculation)
+
+
+RECENT = {
+    "en": defined("Lively hut", "A hut is lively with 2 stays or more in the last 5 months."),
+    "ko": defined("활기찬 산장", "지난 5달 동안 2번 이상 묵은 산장을 활기찬 산장이라고 한다."),
+    "ja": defined("陽気な山小屋", "この5か月に泊まりが2回以上あった山小屋を陽気な山小屋という。"),
+}
+SINCE = "stays.slept_on >= CURRENT_DATE - INTERVAL '5' MONTH"
+
+
+def stays_of(rows: str) -> str:
+    """The huts with two stays or more among some of their rows."""
+    return f"{nights(f'COUNT(stays.*) FILTER (WHERE {rows})')} >= 2"
+
+
+@LANGUAGES
+def test_a_number_that_says_its_days_is_not_asked_of_which_rows_it_is(language):
+    """The words have said it. A reading asked of it all the same left its days out."""
+    d, wrote = RECENT[language], kept(stays_of(SINCE))
+    assert isinstance(read_as(d, wrote, answered=frozenset()), ReadCalculation)
+    model = Writes(wrote, wrote)
+    found = dc.read(model, "m", LODGE, d, [d], "the catalog")
+    assert found.held is not None and not model.records
+
+
+@pytest.mark.parametrize(
+    ("rows", "says"),
+    [
+        ("stays.slept_on >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '5' MONTH", True),
+        ("DATE_DIFF('month', stays.slept_on, CURRENT_DATE) < 5", True),
+        ("DATE_DIFF('day', stays.slept_on, CURRENT_DATE) <= 5", True),
+        ("stays.slept_on = CURRENT_DATE", True),
+        ("DATE_TRUNC('month', stays.slept_on) = DATE_TRUNC('month', CURRENT_DATE)", True),
+        ("stays.slept_on >= DATE '2031-05-02'", True),
+        ("stays.slept_on BETWEEN DATE '2031-05-02' AND DATE '2031-05-05'", True),
+        ("YEAR(stays.slept_on) = 2031", True),
+        # How far back they go is open: until today, of a month of every year, and of the hut's
+        # own day, no stay's.
+        ("stays.slept_on < CURRENT_DATE", False),
+        ("stays.slept_on <= DATE '2031-05-02'", False),
+        ("MONTH(stays.slept_on) = 5", False),
+        ("stays.beds >= 5", False),
+        ("huts.opened >= CURRENT_DATE - INTERVAL '5' MONTH", False),
+        (f"{SINCE} OR stays.paid = 'y'", False),
+    ],
+)
+def test_which_days_a_number_says_its_rows_are_of(rows, says):
+    [limit] = Reader(OPENED).things(stays_of(rows))[1]
+    assert dc._says_its_days(limit) is says
+
+
+def test_every_part_of_a_number_says_its_days():
+    """A share of the recent stays among all of a hut's is of which stays it had in all."""
+    recent, all_ = f"COUNT(stays.*) FILTER (WHERE {SINCE})", "COUNT(stays.*)"
+    for sql, says in ((f"{recent} / {all_}", False), (f"{recent} / {recent}", True)):
+        [limit] = Reader(OPENED).things(f"{nights(sql)} >= 0.5")[1]
+        assert dc._says_its_days(limit) is says
 
 
 def full(quote: str, **said) -> dict:

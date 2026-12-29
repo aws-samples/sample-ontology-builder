@@ -34,7 +34,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from difflib import get_close_matches
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, get_args
 
 import sqlglot
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationError
@@ -50,10 +50,12 @@ from core.query.exact_numbers import SPREAD_FUNCTIONS
 from core.query.plan.expression import EXPRESSION_AGGREGATIONS, MOST_POWER, exact, value_kind
 from core.query.plan.held import case_mapping
 from core.query.spec import (
+    COUNTED_BY_DATE,
     ROWS_FIGURES,
     SPREADS,
     Applied,
     Between,
+    CalendarPeriod,
     Case,
     CaseBranch,
     ColumnRef,
@@ -197,14 +199,11 @@ _ROOTS: dict[str, Spread] = {"var_pop": "stddev_pop", "var_samp": "stddev_samp"}
 # of them a thing of no such row has: 0.
 _COMES_TO = frozenset({"sum", "count", "count_distinct", "avg", "min", "max"})
 _COUNTS = frozenset({"count", "count_distinct"})
-_UNITS: dict[str, ElapsedUnit] = {
-    "DAY": "day",
-    "HOUR": "hour",
-    "MINUTE": "minute",
-    "SECOND": "second",
-}
-# The seconds of each unit a length of time is written in: a month is of no one length.
+_UNITS: dict[str, ElapsedUnit] = {unit.upper(): unit for unit in get_args(ElapsedUnit)}
+# The seconds of each unit a length of time is written in, and the months of each that is of no
+# one length.
 _LENGTHS = {"SECOND": 1, "MINUTE": 60, "HOUR": 3_600, "DAY": 86_400, "WEEK": 604_800}
+_MONTHS = {"MONTH": 1, "QUARTER": 3, "YEAR": 12}
 _MADE: dict[str, Literal["ratio", "sum", "difference"]] = {
     "/": "ratio",
     "+": "sum",
@@ -622,6 +621,10 @@ class Reader:
     def _limits(self, e: exp.Expr) -> list[Limit]:
         """What a comparison holds the number of each thing to. (NOT of one is its opposite, as
         it is of a number of one row: `_not`.)"""
+        from core.query.written_firsts import by_its_rows
+
+        if (of_its_dates := by_its_rows(self, e)) is not None:
+            return of_its_dates
         whole, so = e, True
         e = _open(e)
         while isinstance(e, exp.Not):
@@ -1705,10 +1708,12 @@ class _Figures:
 
     def _lasting(self, e: exp.Expr) -> Between | None:
         """The time from one date of a row to another, as a measure has it by itself. One
-        between other moments, or in seconds, is a number of the row."""
+        between other moments, or in seconds, months or years, is a number of the row."""
         e = _uncast(e) if isinstance(e, exp.Cast) and _numeric(e.to) else e
         lasted = self.reader._times.elapsed(e)
         if lasted is None or lasted.unit == "second":
+            return None
+        if lasted.unit == "month" or lasted.unit == "year":
             return None
         start, end = lasted.start.column, lasted.end.column
         if start is None or end is None or start.table != end.table or start.via or end.via:
@@ -1727,6 +1732,10 @@ _DATES_OR_CLOCK = (
     "days from one time to another are counted by their dates, DATE(start) and DATE(end), or by "
     "the clock, in hours: write the one the words mean"
 )
+_BY_THEIR_DATES = (
+    "months and years from one time to another are counted by their dates: write DATE(start) and "
+    "DATE(end)"
+)
 _NOW = (exp.CurrentTimestamp, exp.Localtimestamp)
 _ROW_PICKED = (
     "which of a thing's several rows counts is told in `one_row`, by what those rows are alike in "
@@ -1737,8 +1746,17 @@ _PAIRS = (
     "`one_row`: its `each` holds those columns, its `order` is empty where the words say no more, "
     "and COUNT(table.*) counts the rows it leaves"
 )
-# How long a time is: its days by the calendar, its seconds by the clock.
-type _Length = tuple[Decimal, Decimal]
+
+
+class _Length(NamedTuple):
+    """How long a time is: its days by the calendar, its seconds by the clock, or its months."""
+
+    days: Decimal = Decimal(0)
+    clock: Decimal = Decimal(0)
+    months: int = 0
+
+    def back(self) -> _Length:
+        return _Length(-self.days, -self.clock, -self.months)
 
 
 def told_as(view: KnowledgeSnapshot, table: str, column: str) -> Literal["day", "time"] | None:
@@ -1761,15 +1779,52 @@ _MIDNIGHT = re.compile(r"(\d{4}-\d{2}-\d{2})[ T]00:00(?::00(?:\.0+)?)?")
 @dataclass(frozen=True)
 class _When:
     """A moment as SQL writes it: which one of the row's, or a day; whether it is told by its
-    day alone; and how long after it (`days`, and `clock` in seconds), below zero before it."""
+    day alone; and how long after it (`days`, `clock` in seconds, `months`), below zero before it.
+    So many months from the day a question is asked on are its own (Moment.months)."""
 
     moment: Moment
     by_day: bool
     days: Decimal = Decimal(0)
     clock: Decimal = Decimal(0)
+    months: int = 0
 
-    def later(self, by: _Length) -> _When:
-        return replace(self, days=self.days + by[0], clock=self.clock + by[1])
+    def moved(self) -> bool:
+        return bool(self.days or self.clock or self.months)
+
+    def later(self, by: _Length) -> _When | None:
+        """The moment so long after it; None where no spec has it. A month from the last day of
+        one is the last of the next, so that months put on one after another, or beside days, are
+        not as many put on at once: but from the first day of one."""
+        if not by.months:
+            return replace(self, days=self.days + by.days, clock=self.clock + by.clock)
+        m = self.moment
+        if self.moved() or (m.months and m.first_of_its not in _FIRSTS):
+            return None
+        if not m.today:
+            return replace(self, months=by.months)
+        counted = {"first_of_its": m.first_of_its, "months": m.months + by.months}
+        return replace(self, moment=Moment.model_validate({"today": True} | counted))
+
+
+# What a day is cut to the first day of; and those that begin with a month's, by how many months
+# each is.
+_PERIODS: dict[str, CalendarPeriod] = {
+    period.upper(): period for period in get_args(CalendarPeriod)
+}
+_FIRSTS: dict[CalendarPeriod | None, int] = {"month": 1, "quarter": 3, "year": 12}
+
+
+def _first_of(m: Moment, unit: CalendarPeriod) -> Moment | None:
+    """The first day of the `unit` a day counted to from today is in; None where which one that is
+    depends on the day asked on (of the quarter of the month before this one)."""
+    size, own = _FIRSTS.get(unit, 0), _FIRSTS.get(m.first_of_its, 0)
+    if not size or m.first_of_its == "week":
+        first_of_it = Moment(today=True, first_of_its=unit)
+        return first_of_it if m in (Moment(today=True), first_of_it) else None
+    if own < size and m.months % size:
+        return None
+    first = m.first_of_its if own >= size else unit
+    return Moment(today=True, first_of_its=first, months=m.months // size * size)
 
 
 # What says a month's state, where a table keeps one for each day.
@@ -1785,7 +1840,8 @@ class _Times:
     """The moments of a row and how long it is from one to another, as SQL writes them: a
     column's, DATE(x) of one, CURRENT_DATE, a day written out; the first of several that has
     a value (COALESCE), the latest or the earliest of them (GREATEST, LEAST); each so long
-    after or before (INTERVAL, DATE_ADD). Nothing is taken for what it may not be: a day of
+    after or before (INTERVAL, DATE_ADD); the first day of the month, or such, the day a question
+    is asked on is in (DATE_TRUNC). Nothing is taken for what it may not be: a day of
     two times is by their dates or by the clock as the writer says, and a time is held against
     a day only where the day's first instant tells them apart as their dates do."""
 
@@ -1808,13 +1864,15 @@ class _Times:
                 raise NotComputed(self.reader._written(e))
             return None
         if isinstance(e, exp.LastDay):
+            if (its_last := self._last(e)) is not None:
+                return its_last
             raise NotRead(
                 f"{self.reader._written(e)}: a date is held against the end of its own month, "
                 "DATE(x) = LAST_DAY_OF_MONTH(x), and against another's by the months of the two, "
                 f"DATE_TRUNC('month', a) <= DATE_TRUNC('month', b). {_OF_A_MONTH}"
             )
-        if isinstance(e, exp.TimestampTrunc):
-            raise NotComputed(self.reader._written(e))
+        if isinstance(e, exp.TimestampTrunc | exp.DateTrunc):
+            return self._first(e)
         if isinstance(e, exp.Cast):
             return self.when(e.this) if e.to.this in exp.DataType.TEMPORAL_TYPES else None
         if isinstance(e, exp.Coalesce | exp.Greatest | exp.Least):
@@ -1863,6 +1921,55 @@ class _Times:
             raise NotComputed(self.reader._written(e))
         return replace(found, by_day=True)
 
+    def _first(self, e: exp.TimestampTrunc | exp.DateTrunc) -> _When:
+        """The first day of the week, the month, the quarter or the year a day is in, where it is
+        one for every row (of a row's own date, see core.query.written_parts)."""
+        unit = _PERIODS.get(_unit(e.args.get("unit")))
+        found = self.when(e.this) if unit is not None else None
+        first = None
+        if unit is not None and found is not None and found.moment.today and not found.moved():
+            first = _first_of(found.moment, unit)
+        if first is None:
+            raise NotComputed(self.reader._written(e))
+        return _When(first, by_day=True)
+
+    def _last(self, e: exp.LastDay) -> _When | None:
+        """The last day of the month a day is in: the one before the first of the next. None: it is
+        not one for every row."""
+        found = self.when(e.this)
+        if found is None or not found.moment.today or found.moved():
+            return None
+        first = _first_of(found.moment, "month")
+        after = None if first is None else _When(first, by_day=True).later(_Length(months=1))
+        return None if after is None else after.later(_Length(days=Decimal(-1)))
+
+    def in_its(
+        self, column: ColumnRef, unit: CalendarPeriod, op: CompareOp, right: exp.Expr
+    ) -> Rows | None:
+        """The first day of the month, or such, a row's date is in held against that of the one the
+        day asked on is in, or of one so many before it: by the date itself, from the first day of
+        the one or before the first of the next. None: `right` is no such day."""
+        end = self.when(right)
+        if end is None or not end.moment.today or end.moved():
+            return None
+        if _first_of(end.moment, unit) != end.moment:
+            return None
+        following = _some(end.later(_Length(months=_FIRSTS[unit])))
+        date = _When(Moment(column=column), by_day=self._told_as(column) == "day")
+        whole = exp.Tuple(expressions=[right.copy()])
+
+        def held(op: CompareOp, day: _When) -> Rows:
+            return self._apart(date, op, day, whole)
+
+        match op:
+            case "=":
+                return _all([held(">=", end), held("<", following)])
+            case "!=":
+                return _any([held("<", end), held(">=", following)])
+            case ">=" | "<":
+                return held(op, end)
+        return held(">=" if op == ">" else "<", following)
+
     def _chosen(self, e: exp.Coalesce | exp.Greatest | exp.Least) -> _When | None:
         """One of several moments; None where they are numbers or texts."""
         found = [self.when(x) for x in (e.this, *e.expressions)]
@@ -1871,7 +1978,7 @@ class _Times:
             return None
         if len(of) < len(found):
             raise NotRead(f"{self.reader._written(e)} chooses among times and what is no time")
-        if any(w.days or w.clock for w in of):
+        if any(w.moved() for w in of):
             raise NotComputed(self.reader._written(e))
         first, latest = isinstance(e, exp.Coalesce), isinstance(e, exp.Greatest)
         among = "first_of" if first else "latest_of" if latest else "earliest_of"
@@ -1903,8 +2010,12 @@ class _Times:
         found = self.when(of)
         if found is None:
             raise NotRead(f"{self.reader._written(of)} is no date or time to put a length on")
-        days, clock = length
-        return found.later((-days, -clock) if isinstance(e, exp.Sub) else (days, clock))
+        return self._later(found, length.back() if isinstance(e, exp.Sub) else length, e)
+
+    def _later(self, one: _When, by: _Length, e: exp.Expr) -> _When:
+        if (found := one.later(by)) is None:
+            raise NotComputed(self.reader._written(e))
+        return found
 
     def _interval(self, e: exp.Expr) -> _Length | None:
         """The length of time an INTERVAL is; None where `e` is none."""
@@ -1917,12 +2028,12 @@ class _Times:
             return None
         if not isinstance(e, exp.Interval):
             return None
-        days, clock = self._length(e.this, e.args.get("unit"), e)
-        return sign * days, sign * clock
+        length = self._length(e.this, e.args.get("unit"), e)
+        return length.back() if sign < 0 else length
 
     def _length(self, amount: exp.Expr, unit: exp.Expr | None, e: exp.Expr) -> _Length:
         name, sign, amount = _unit(unit), 1, _open(amount)
-        if name not in _LENGTHS:
+        if name not in _LENGTHS and name not in _MONTHS:
             raise NotComputed(self.reader._written(e))
         while isinstance(amount, exp.Neg):
             sign, amount = -sign, _open(amount.this)
@@ -1932,14 +2043,16 @@ class _Times:
             told = Decimal(str(amount.this).strip())
         except InvalidOperation:
             told = Decimal("nan")
-        if not told.is_finite():
+        if not told.is_finite() or (name in _MONTHS and told != told.to_integral_value()):
             raise NotRead(f"{self.reader._written(e)} is no length of time in one unit")
         self.reader.numbers.add(abs(told))
         if abs(told) != 1:  # one of a unit is said by the unit alone ("an hour")
             self.reader.lengths.add(abs(told))
+        if name in _MONTHS:
+            return _Length(months=sign * int(told) * _MONTHS[name])
         long = sign * told * _LENGTHS[name]
         by_day = name in ("DAY", "WEEK")
-        return (long / _LENGTHS["DAY"], Decimal(0)) if by_day else (Decimal(0), long)
+        return _Length(days=long / _LENGTHS["DAY"]) if by_day else _Length(clock=long)
 
     def _as_a_column_says(self, e: exp.Expr) -> NotRead:
         return NotRead(
@@ -1966,16 +2079,18 @@ class _Times:
                 raise NotRead(f"{self.reader._written(e)} is not read: {_HOW_LONG}")
         else:
             return None
-        if any(w.days or w.clock for w in (start, end)):
+        if any(w.moved() for w in (start, end)):
             raise NotRead(
                 f"{self.reader._written(e)} counts to a time moved by a length: put the length "
                 "beside what is counted, or hold the two times against each other"
             )
-        if unit == "day" and not (start.by_day and end.by_day):
-            raise NotRead(f"{self.reader._written(e)}: {_DATES_OR_CLOCK}")
-        if unit != "day":
+        by_date = unit in COUNTED_BY_DATE
+        if by_date and not (start.by_day and end.by_day):
+            told = _DATES_OR_CLOCK if unit == "day" else _BY_THEIR_DATES
+            raise NotRead(f"{self.reader._written(e)}: {told}")
+        if not by_date:
             self._by_clock(start, end, e)
-        return ElapsedTime(start=start.moment, end=end.moment, unit=unit, whole=unit != "day")
+        return ElapsedTime(start=start.moment, end=end.moment, unit=unit, whole=not by_date)
 
     def _end(self, e: exp.Expr) -> _When:
         if (found := self.when(e)) is None:
@@ -2007,7 +2122,7 @@ class _Times:
                     raise NotRead(
                         f"{self.reader._written(a)} is held against an INTERVAL: {_HOW_LONG}"
                     )
-                return self._apart(ends[0], held, ends[1].later(length), a)
+                return self._apart(ends[0], held, self._later(ends[1], length, a), a)
         if self._plain(left) and self._plain(right):
             return None
         one, other = self.when(left), self.when(right)
@@ -2036,6 +2151,8 @@ class _Times:
 
     def _apart(self, one: _When, op: CompareOp, other: _When, e: exp.Expr) -> Rows:
         """`one` held against `other` (`e` writes the two)."""
+        if one.months or other.months:
+            return self._months_apart(one, op, other, e)
         days, clock = other.days - one.days, other.clock - one.clock
         if one.by_day and other.by_day:
             if clock:
@@ -2063,6 +2180,22 @@ class _Times:
         # In the unit a length is said in: 24 hours, not 86,400 seconds; 90 minutes for 1.5 hours.
         unit = next((u for u in ("HOUR", "MINUTE") if clock and clock % _LENGTHS[u] == 0), "SECOND")
         return self._longer(one.moment, op, other.moment, _UNITS[unit], clock / _LENGTHS[unit], e)
+
+    def _months_apart(self, one: _When, op: CompareOp, other: _When, e: exp.Expr) -> Rows:
+        """`one` held against so many months after `other`: at that day or after it so many whole
+        ones are over, before it they are not (definition table expression.elapsed). What is only
+        after it, or at it and before, and so many months before a row's own date, are no number
+        of months."""
+        if one.months:
+            one, op, other = other, _FLIPPED[op], one
+        months = other.months
+        if one.moved() or other.days or other.clock or months < 0 or op not in (">=", "<"):
+            raise NotComputed(self.reader._written(e))
+        if not other.by_day:
+            raise NotRead(f"{self.reader._written(e)}: {_BY_THEIR_DATES}")
+        unit: ElapsedUnit = "month" if months % _MONTHS["YEAR"] else "year"
+        by = Decimal(months if unit == "month" else months // _MONTHS["YEAR"])
+        return self._longer(one.moment, op, other.moment, unit, by, e)
 
     def _as_columns(self, one: Moment, op: CompareOp, other: Moment) -> Rows | None:
         """Two days compared as a spec compares them already: a column with a day written out,

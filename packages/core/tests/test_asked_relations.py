@@ -117,7 +117,7 @@ def asking(*missing, sql=CHARGE):
 def once(view, wrote, d=None, read=None):
     """One reading of a definition by a model that writes `wrote`, whatever it is told."""
 
-    def ask(messages):
+    def ask(messages, _asked):
         return json.loads(json.dumps(answered({"messages": messages}, wrote)))
 
     found = dc._once(ask, view, d or charge(), [], [], {}, read_rows=read)

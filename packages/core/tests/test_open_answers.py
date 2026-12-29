@@ -73,13 +73,14 @@ def test_what_it_was_read_with_answers_nothing():
     assert len(of(shown, answered((1, quote), (2, quote)))[0]) == 2
 
 
-def test_two_that_answer_it_otherwise_answer_nothing():
+def test_two_that_answer_it_otherwise_are_told_from_none_that_does():
     says, quote = SAYS["en"]
     shown = Shown([said(1, says)], [said(2, f"Not so: {says}")], 0)
     apart = answered((1, quote), (2, quote), agree=False)
-    assert of(shown, apart) == [[]]
+    assert of(shown, apart) == [None]
     # Whichever of two answers to one question says so.
-    assert of(shown, answered((1, quote)), answered((2, quote), agree=False)) == [[]]
+    assert of(shown, answered((1, quote)), answered((2, quote), agree=False)) == [None]
+    assert of(shown, answered()) == of(shown) == [[]]
 
 
 def test_each_question_has_its_own_and_one_not_answered_has_none():

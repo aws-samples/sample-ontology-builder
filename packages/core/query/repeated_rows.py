@@ -15,8 +15,8 @@ Where they are counted (`_Places`):
 - the rows of another table that were written again with them (rows_alike.Hung: `along`), by the
   relation that names the row they belong to. Rows of their own tied to one of the two are each
   counted, and of rows neither is known of the question is handed on;
-- what each thing's rows of the table come to, where a question keeps things by it (RowsIn.
-  having). Whether a thing has any row there is the same whichever are taken.
+- what each thing's rows of the table come to, where a question keeps things by it or puts them
+  in a class (RowsIn.having). Whether a thing has any row there is the same whichever are taken.
 
 A table read for a name or a condition of the rows counted counts nothing, and a list of the
 different values its rows hold is the same with each once, but for what tells the rows themselves
@@ -27,6 +27,8 @@ not.
 A question about the rows themselves ("how many sheets were read in twice") is not answered by
 counting each once: so says its writer, which lists the rule among what it leaves out
 (QuerySpec.excluded_terms), and so says a count of the rows by the very thing they are alike in.
+Things may be kept by such a count ("the numbers with two sheets or more"): it is of every row,
+and what else is counted of those things of each once.
 
 What is not certain is not answered here (`Unheld`): a figure that reads a column in which the
 rows of one thing were measured to differ, for nothing says which of them holds; rows told by
@@ -43,6 +45,7 @@ words again (`computed_whole`), and a spec that computes it from before is hande
 
 import json
 from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import fields, is_dataclass
 from functools import cached_property
 from typing import Any, NamedTuple
 
@@ -58,16 +61,19 @@ from core.knowledge.model import (
     TermKnowledge,
 )
 from core.knowledge.proposal_identity import fingerprint
-from core.query.default_filter import _counts, _rows_ins
+from core.query.default_filter import _counts, _rows_elsewhere
 from core.query.document_names import letters
 from core.query.document_repeats import Repeats
 from core.query.held import definition_of, held_in
 from core.query.notes import Note, note
+from core.query.plan import compile_plan
+from core.query.plan.bound import BoundRowsIn
 from core.query.plan.errors import PlanRefusal
 from core.query.plan.held import placed as definitions_placed
 from core.query.plan.held import referenced
-from core.query.rules_unheld import KEPT_ID, RuleUnheld
-from core.query.same_figures import conditions_alike, dates_of
+from core.query.rows_counted import At, level_of, rows_elsewhere
+from core.query.rows_named import Named
+from core.query.rules_unheld import KEPT_ID, OUT_ID, RuleUnheld
 from core.query.spec import (
     Condition,
     ConditionTree,
@@ -76,6 +82,8 @@ from core.query.spec import (
     Measure,
     OneRow,
     QuerySpec,
+    RowsFigure,
+    RowsHaving,
     RowsIn,
     column_leaves,
     condition_columns,
@@ -84,8 +92,13 @@ from core.query.spec import (
 
 # A rule's id holds no digit: a spec's numbers are read out of all it writes (condition_coverage).
 _LETTERS = str.maketrans("0123456789", "ghijklmnop")
-# What a plan says of a condition it holds.
-_OF_CONDITIONS = frozenset({"filter.tree", "filter.tree_null"})
+# What a plan says of a condition it holds: of every figure, of one alone, of rows elsewhere.
+_OF_CONDITIONS = frozenset(
+    {
+        *("filter.tree", "filter.tree_null", "filter.null_kept"),
+        *("measure.filter_tree", "rows_in.conditions"),
+    }
+)
 
 
 class Upheld(BaseModel):
@@ -407,19 +420,60 @@ class _Places:
     def _compared(self, written: dict[str, Any]) -> list[tuple[dict[str, Any], str, ConditionTree]]:
         """The rows elsewhere a question keeps things by: by what they come to, each once."""
         found = []
-        mine = _rows_ins(written)
-        first = _rows_ins(json.loads(self.spec.model_dump_json()))
-        for r in [*mine, *(r for r in _kept_by(self._computed) if r not in first)]:
+        mine = _rows_elsewhere(written)
+        first = _rows_elsewhere(json.loads(self.spec.model_dump_json()))
+        for r in [*mine, *(r for r in _rows_elsewhere(self._computed) if r not in first)]:
             if not r.get("having") and self.rule.repeats.row is not None:
                 continue  # that a thing has a row there is the same whichever is taken
             way = self._way(r["table"])
             its = RowsIn.model_validate(r)
-            if way is None or self._keeps_one([*its.filters, *its.kept]):
+            if way is None or its in self.of_copies or self._keeps_one([*its.filters, *its.kept]):
                 continue
             if way or not any(r is own for own in mine):
                 raise Unheld(self.rule, "what rows written again come to")
             found.append((r, "kept", self._tree([])))
         return found
+
+    @cached_property
+    def of_copies(self) -> list[RowsIn]:
+        """The rows elsewhere a question keeps things by whose number is how often each was
+        written: those of one number, which it names or which is what they are asked of. Its plan
+        says by which columns of theirs they are."""
+        row, table = self.rule.repeats.row, self.snapshot.table(self.rule.table)
+        many = [
+            (at, r)
+            for at, r in rows_elsewhere(self.whole)
+            if row is not None and r.table == table.id and _how_many(r.having, table)
+        ]
+        if row is None or not many:
+            return []
+        plan = compile_plan(self.snapshot, self.whole)
+        tied = {
+            r.source: {c.name for c in r.theirs if c.table.id == table.id}
+            for r in _read_elsewhere(plan.bound)
+        }
+        found = []
+        for at, r in many:
+            if (by := tied.get(_source(at))) is None:
+                raise Unheld(self.rule, "whose rows are counted is not told")
+            if {*row.each} <= by | _one_value(r.filters, table.id):
+                found.append(r)
+        return found
+
+    def touches(self, m: Measure) -> bool:
+        """Whether a figure counts rows the rule is of, or what it is divided by does."""
+        return any(self._way(t) is not None for t in _counts(self.metrics, m))
+
+    def counts_rows(self, m: Measure) -> bool:
+        """Whether a figure is how many rows of the rule's table there are, or how many things
+        they are told to be by its rule."""
+        metric = self.metrics.get(m.metric or "")
+        how, of = (
+            (metric.aggregation, metric.target_column) if metric else (m.aggregation, m.column)
+        )
+        row, table = self.rule.repeats.row, self.snapshot.table(self.rule.table)
+        things = how == "count_distinct" and row is not None and of in row.each
+        return _counts(self.metrics, m)[0] == table.id and (things or _counts_each(how, of, table))
 
     @cached_property
     def _computed(self) -> dict[str, Any]:
@@ -438,17 +492,6 @@ def _firm(conditions: Iterable[Condition | ConditionTree]) -> Iterator[Condition
             yield from _firm(c.all_of)
         else:
             yield c
-
-
-def _kept_by(written: Any) -> list[dict[str, Any]]:
-    """Every row elsewhere that a spec written as JSON keeps things by (RowsIn), wherever it
-    stands: a definition's conditions may hold one of their own."""
-    if isinstance(written, list):
-        return [r for x in written for r in _kept_by(x)]
-    if not isinstance(written, dict):
-        return []
-    own = [written] if {"table", "present", "having"} <= written.keys() else []
-    return own + [r for x in written.values() for r in _kept_by(x)]
 
 
 def _of_others(written: Any) -> Iterator[tuple[str, str | None]]:
@@ -475,50 +518,84 @@ def _of_others(written: Any) -> Iterator[tuple[str, str | None]]:
 
 def _asks_of_them(snapshot: KnowledgeSnapshot, rule: Upheld, places: _Places) -> bool:
     """Whether a spec is of the repeated rows themselves: its writer says so, or it counts the
-    rows by the very thing they are alike in, or keeps by what a row says of being a copy."""
+    rows by the very thing they are alike in, or keeps by what a row says of being a copy, of the
+    rows it counts or of those a thing has elsewhere."""
     spec = places.spec
     if rule.id in spec.excluded_terms:
         return True
-    level = places.whole.over or places.whole
+    level, _ = level_of(places.whole)
     by = {d.column for d in level.dimensions if d.table == rule.table and not d.via}
+    figures = [m for m in level.measures if m.derive is None and m.labels is None]
     if (row := rule.repeats.row) is not None:
-        # One of each number is no answer of how many there are of each.
-        figures = [m for m in level.measures if m.derive is None and m.labels is None]
-        named = {
-            c.column
-            for c in level.filters
-            if isinstance(c, Condition) and c.op == "=" and c.table == rule.table
-        }
-        return (
-            {*row.each} <= by | named
-            and bool(figures)
-            and all(
-                _counts(places.metrics, m)[0] == rule.table and _counts_rows(places.metrics, m)
-                for m in figures
-            )
-        )
+        # One of each number is no answer of how many there are of each, nor of how many rows
+        # there are, or which, of those kept by that.
+        def of_each_number(m: Measure) -> bool:
+            named = _one_value([*level.filters, *m.filters], rule.table)
+            return bool(places.of_copies) or {*row.each} <= by | named
+
+        if counted := [m for m in figures if places.touches(m)]:
+            return all(places.counts_rows(m) and of_each_number(m) for m in counted)
+        return bool(places.of_copies) and not figures
     assert rule.repeats.left_out is not None
     out = rule.repeats.left_out
     own = {name for _, name in condition_columns(out)}
-    kept = [
-        c
-        for holder in (level, *level.measures)
-        for c in holder.filters
-        if any(t == rule.table and n in own for t, n in condition_columns(c))
+    # What is said of each row counted, by the whole question and by the figure, and of each that
+    # a thing has elsewhere.
+    of_each = [[*level.filters, *more] for more in [m.filters for m in figures] or [[]]]
+    elsewhere = [r for _, r in rows_elsewhere(places.whole) if r.table == rule.table]
+    of_each += [[*r.filters, *r.kept] for r in elsewhere]
+    of_row = [
+        [c for c in said if any(t == rule.table and n in own for t, n in condition_columns(c))]
+        for said in of_each
     ]
-    # A condition no such row meets is of the others, whatever it says of that column.
-    never = ConditionTree(all_of=[out, ConditionTree(none_of=[out])])
-    dates = dates_of(snapshot, out, *kept)
-    return bool(own & by) or any(
-        not conditions_alike(ConditionTree(all_of=[c, out]), never, dates) for c in kept
+    of_them = Named(snapshot).of
+    return bool(own & by) or any(of_them(out, said) for said in of_row)
+
+
+def _how_many(having: RowsHaving | None, table: TableKnowledge) -> bool:
+    """Whether what rows of `table` come to is how many they are, as a writer says it, or a number
+    made of nothing else, as a definition is computed ("how often after the first": figures)."""
+    if having is None:
+        return False
+    of: Sequence[RowsHaving | RowsFigure] = having.figures or [having]
+    return all(_counts_each(x.aggregation, x.column, table) for x in of)
+
+
+def _counts_each(aggregation: str | None, column: str | None, table: TableKnowledge) -> bool:
+    """Whether an aggregate is how many rows of `table` there are: their number, or that of the
+    values of its key."""
+    return aggregation == "count" or (
+        aggregation == "count_distinct" and [column] == table.key_columns
     )
 
 
-def _counts_rows(metrics: dict[str, MetricKnowledge], m: Measure) -> bool:
-    """Whether a figure counts the rows, and not the different values of a column."""
-    metric = metrics.get(m.metric or "")
-    aggregation = metric.aggregation if metric is not None else m.aggregation
-    return aggregation == "count"
+def _one_value(conditions: Iterable[Condition | ConditionTree], table: str) -> set[str]:
+    """The columns of `table` that conditions which all have to hold leave one value of."""
+    return {
+        c.column
+        for c in _firm(conditions)
+        if isinstance(c, Condition) and c.table == table
+        if c.op == "=" or (c.op == "in" and isinstance(c.value, list) and len(c.value) == 1)
+    }
+
+
+def _read_elsewhere(part: Any) -> Iterator[BoundRowsIn]:
+    """The rows elsewhere that a plan reads, wherever they stand in what it was made of."""
+    if isinstance(part, BoundRowsIn):
+        yield part
+    elif is_dataclass(part):
+        for f in fields(part):
+            yield from _read_elsewhere(getattr(part, f.name))
+    elif isinstance(part, tuple):
+        for x in part:
+            yield from _read_elsewhere(x)
+
+
+def _source(at: At) -> str:
+    """A part of a spec as its plan names it (BoundRowsIn.source): one of a query inside, which
+    is planned as one of its own, by where it stands there."""
+    said = "".join(f"[{x}]" if isinstance(x, int) else f".{x}" for x in at)
+    return said.removeprefix(".over").removeprefix(".")
 
 
 # ---- placed and taken out -----------------------------------------------------------------
@@ -535,7 +612,7 @@ def with_once(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Once:
         d = held.get(definition_of(i))
         if d is not None and not {*d.leans_on} <= known:
             raise Unheld(None, "a rule a definition counts on is not there", d.term)
-    if not rules or not spec.answerable or not {*spec.counted_once} <= known:
+    if not rules or not spec.answerable or not {*_of_rows(spec)} <= known:
         return Once(spec)  # one kept from before is as it was, without the rule it was read by
     spec = without_once(snapshot, spec)
     placed: list[Upheld] = []
@@ -544,12 +621,12 @@ def with_once(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Once:
     for rule in rules:
         try:
             places = _Places(snapshot, rule, spec)
+            found = places.found(written)
+            if not found and not places.of_copies:
+                continue
         except PlanRefusal:
             return Once(spec)  # refused as it is: the plan says why
-        found = places.found(written)
-        if not found:
-            continue
-        if _asks_of_them(snapshot, rule, places):
+        if not found or _asks_of_them(snapshot, rule, places):
             aside.append(rule)
             continue
         for where, field, tree in found:
@@ -558,7 +635,7 @@ def with_once(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Once:
         placed.append(rule)
     if not placed:
         return Once(spec, (), tuple(aside))
-    written["counted_once"] = [x.id for x in placed]
+    written["counted_once"] = [*_of_others_left(spec), *(x.id for x in placed)]
     return Once(QuerySpec.model_validate(written), tuple(placed), tuple(aside))
 
 
@@ -566,8 +643,9 @@ def without_once(snapshot: KnowledgeSnapshot | None, spec: QuerySpec) -> QuerySp
     """A spec as its writer wrote it, and as the writer of the question after it is shown it:
     without the conditions the code placed on it by the rules it says it was counted by.
     `snapshot`: where those rules are (none: the rows that say themselves that they repeat stay
-    left out by a condition like any other)."""
-    if not spec.counted_once:
+    left out by a condition like any other). What the code left out as rows of no figure stays, by
+    its ids (uncounted_rows.without_left_out)."""
+    if not _of_rows(spec):
         return spec
 
     def strip(value: Any) -> Any:
@@ -596,8 +674,18 @@ def without_once(snapshot: KnowledgeSnapshot | None, spec: QuerySpec) -> QuerySp
         return c in trees or (taken and all(x.get("op") == "is null" for x in rest))
 
     written = strip(json.loads(spec.model_dump_json()))
-    written["counted_once"] = []
+    written["counted_once"] = _of_others_left(spec)
     return QuerySpec.model_validate(written)
+
+
+def _of_rows(spec: QuerySpec) -> list[str]:
+    """Of the rules a spec says it was counted by, those of rows written again."""
+    return [i for i in spec.counted_once if not i.startswith(OUT_ID)]
+
+
+def _of_others_left(spec: QuerySpec) -> list[str]:
+    """And those of rows in no figure (uncounted_rows)."""
+    return [i for i in spec.counted_once if i.startswith(OUT_ID)]
 
 
 def differs_in(
@@ -621,13 +709,21 @@ def differs_in(
 def held_by_code(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
     """`spec` without what its writer says it does not hold of a rule that code does: the
     clause that says the rows are one thing, or which of them is taken."""
-    clauses = [
-        letters(said)
-        for x in (carried_out(snapshot) if spec.rules_unheld else ())
-        for said in (x.repeats.quote, x.repeats.which)
-        if letters(said)
-    ]
-    if not clauses:
+    return unheld_but(
+        spec,
+        [
+            said
+            for x in (carried_out(snapshot) if spec.rules_unheld else ())
+            for said in (x.repeats.quote, x.repeats.which)
+        ],
+    )
+
+
+def unheld_but(spec: QuerySpec, held_by: Iterable[str]) -> QuerySpec:
+    """`spec` without what its writer says it does not hold, where it is one of the clauses
+    `held_by` that code holds and nothing more."""
+    clauses = [letters(said) for said in held_by if letters(said)]
+    if not clauses or not spec.rules_unheld:
         return spec
 
     def held(entry: str) -> bool:
@@ -661,7 +757,8 @@ def shown_rules(snapshot: KnowledgeSnapshot) -> list[dict[str, str]]:
 
 def left_said(notes: Iterable[Note], before: Sequence[Note]) -> list[Note]:
     """What a plan says of a spec with the rules' conditions, but for what it says of those: the
-    rules' own notes say it (`once_notes`). `before`: what it said of the spec without them."""
+    rules' own notes say it (`once_notes`, uncounted_rows.left_out_notes). `before`: what it said
+    of the spec without them."""
     return [n for n in notes if n.code not in _OF_CONDITIONS or n in before]
 
 

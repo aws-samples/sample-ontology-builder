@@ -1,12 +1,13 @@
 """The passage of a document a definition is read in (core.documents.passages): its whole
-paragraph where that is of its word, "" where it may say another's."""
+paragraph where that is of its word, "" where it may say another's; and what a paragraph says
+before the words quoted of it."""
 
 from typing import Any
 
 import pytest
 
 from core.documents.model import DocumentStatement, Evidence, Segment, StatementShape
-from core.documents.passages import own_passage
+from core.documents.passages import own_passage, said_before
 
 # A heading, what the word is for, what it says: a reading quotes the second line alone.
 HEADED = [
@@ -183,3 +184,102 @@ def test_a_paragraph_ends_at_a_line_with_nothing_on_it(blank):
     assert (
         read("Load", page, stated(page, "Moved by hour.", "Load")).strip() == "Load\nMoved by hour."
     )
+
+
+# A paragraph that says first of which figures it is, the rule told in it, and the rest of it.
+OF_SOME = {
+    "en": (
+        "**4.1 Scribbles.** What follows is for the figures of section 5 alone. ",
+        "A scribble is not counted.",
+        " A chalked line is none either.",
+    ),
+    "ko": (
+        "**4.1 낙서.** 이 단락은 5절의 수에만 쓴다. ",
+        "낙서는 수에 넣지 않는다.",
+        " 분필로 그은 줄도 그렇다.",
+    ),
+    "ja": (
+        "**4.1 落書き。** この段落は第5節の数だけのものである。",
+        "落書きは数に入れない。",
+        "チョークの線も同じである。",
+    ),
+}
+
+
+def before(page: str, quote: str, **more: Any) -> str:
+    return said_before(segment(page, **more), page.index(quote))
+
+
+@pytest.mark.parametrize("lang", OF_SOME)
+def test_a_rule_goes_on_from_what_its_paragraph_says_before_it(lang):
+    """2026-12-29: of the second sentence alone an analysis made a rule of every figure."""
+    first, rule, rest = OF_SOME[lang]
+    page = BEFORE + first + rule + rest + AFTER
+    assert before(page, rule) == first
+    assert before(page, rest).strip() == first + rule
+    assert before(page, first) == "" == before(page, "Idle site")
+    # Its heading's marks are no words, and a line of it is as any other.
+    assert before(f"## {rule}", rule) == "" == before(f"\n  {rule}", rule)
+    assert before(f"## 4.1\n{rule}", rule) == "## 4.1\n"
+    # The space a quote was taken with is before it.
+    assert said_before(segment(f"{first} {rule}"), len(first)) == f"{first} "
+
+
+MARKS = ["-", "*", "•", "1.", "12)", "(3)", "\uff084\uff09", "a)", "나)", "イ\uff09"]
+
+
+@pytest.mark.parametrize("mark", MARKS)
+def test_a_line_of_a_list_goes_on_from_what_the_list_does(mark):
+    """The lines between are each a thing of its own, and one that stands in another is of it."""
+    head, deep = "Not counted in section 5:\n", " " * len(mark) + "  "
+    page = (
+        f"{head}{mark} a scribble\n{mark} a twig,\n{deep}snapped or mossy\n{deep}{mark} in a pail,"
+        f"\n{deep}  soapy\n{deep}{mark} on a mop\n{mark} a candle\nMoss is not either."
+    )
+    twig = f"{mark} a twig,\n{deep}"
+    assert before(page, "a scribble") == before(page, "a twig") == f"{head}{mark} "
+    assert before(page, f"{mark} a twig") == head
+    assert before(page, "snapped") == f"{head}{twig}"
+    assert before(page, "in a pail") == f"{head}{twig}snapped or mossy\n{deep}{mark} "
+    assert before(page, "on a mop") == before(page, "in a pail")
+    assert before(page, "soapy") == f"{before(page, 'in a pail')}in a pail,\n{deep}  "
+    assert before(page, "a candle") == f"{head}{mark} "
+    # What is said after the list is of all of it.
+    assert before(page, "Moss") == page[: page.index("Moss")]
+    # A list that nothing stands before, each line by its mark alone.
+    assert before(page.removeprefix(head), "a scribble") == ""
+    assert before(page.removeprefix(head), "a candle") == ""
+    assert before(page.removeprefix(head), "snapped") == twig
+
+
+@pytest.mark.parametrize("mark", ["①", "⑳"])
+def test_a_line_may_be_numbered_by_one_sign(mark):
+    page = f"5절의 수에 넣지 않는 것\n① 낙서\n② 잔가지\n{mark} 이끼"
+    assert before(page, "이끼") == f"5절의 수에 넣지 않는 것\n{mark} "
+
+
+def test_a_row_of_a_table_is_read_under_its_head():
+    head = "Not counted in section 5:\n| What | Since |\n"
+    page = f"{head}|---|---|\n| Scribble | May |\n| Twig | June |\nMoss is not either."
+    assert before(page, "| Twig") == head
+    assert before(page, "June") == f"{head}| Twig | "
+    assert before(page, "| What") == "Not counted in section 5:\n"
+    assert before(page, "Since") == "Not counted in section 5:\n| What | "
+    assert before(page, "Moss") == page[: page.index("Moss")]
+
+
+def test_what_stands_before_a_quote_is_the_paragraph_s_own_words_or_nothing():
+    first, rule, _ = OF_SOME["en"]
+    page = first + rule
+    assert before(page, rule) == first
+    assert before(page, rule, kind="sheet") == ""
+    assert before(page, rule, cells=[{"address": "A1", "value": rule}]) == ""
+    # What a model said of a picture before it, and not of one after.
+    assert before(page, rule, generated=[{"start": 0, "end": 9}]) == ""
+    after = f"{page}\n[a chart]"
+    drawn = [{"start": len(page) + 1, "end": len(after)}]
+    assert before(after, rule, generated=drawn) == first
+    drawn = [{"start": 0, "end": 7}]
+    assert before(f"[chart]\n\n{page}", rule, generated=drawn) == first
+    # A text with no end.
+    assert before(page + " More of it." * 170, rule) == ""

@@ -702,12 +702,6 @@ def written_on(
         return None
 
 
-def twice_asked(measures: Iterable[Measure]) -> bool:
-    """Whether two of these are one figure, but for their labels and an all_of written out."""
-    seen = [m.model_copy(update={"label": "", "filters": [*asks_all(m.filters)]}) for m in measures]
-    return any(m in seen[:i] for i, m in enumerate(seen))
-
-
 def _saying[S: (QuerySpec, InnerQuery, Measure)](of: S, said: list[Said]) -> S:
     rows = [x for x in said if isinstance(x, RowsIn)]
     update: dict[str, Any] = {"filters": [x for x in said if not isinstance(x, RowsIn)]}

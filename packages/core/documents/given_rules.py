@@ -59,6 +59,7 @@ from core.knowledge.document_definitions import (
 )
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.repeated_rows import Upheld
+from core.query.uncounted_rows import LeftOut
 
 # The most a question is given of its documents' statements (some ten pages of rules), and of
 # all that is written to give them (each one's document, what it is of): a page of short
@@ -280,7 +281,7 @@ def given_rules(
         places = _places(snapshot, sheet) if n < len(about) else {}
         # What code holds of the question's tables is told its writer whatever the document
         # names in it: the code counts by it.
-        kept.append({i for at, x in sheet.repeats if x.table in asked for i in at} - out)
+        kept.append(_by_code(sheet, asked) - out)
         here.append(
             kept[n]
             | {i for i, s in enumerate(sheet.said) if i not in out and _here(s, places, asked)}
@@ -329,8 +330,20 @@ def given_rules(
                 for at, x in sheet.repeats
                 if i in at and i in kept[n]
             ]
+            entries[n][i].uncounted = [
+                LeftOut(document_id=sheet.document_id, document=sheet.name, rule=x)
+                for at, x in sheet.uncounted
+                if i == at and i in kept[n]
+            ]
             given.append(entries[n][i])
     return given
+
+
+def _by_code(sheet: Sheet, asked: set[str]) -> set[int]:
+    """The places of what code holds of the rows of the tables `asked`: those written twice, and
+    those in no figure."""
+    twice = {i for at, x in sheet.repeats if x.table in asked for i in at}
+    return twice | {i for i, x in sheet.uncounted if asked & {t.table for t in x.tables}}
 
 
 def _left_out(sheet: Sheet, declined: Declined) -> set[int]:

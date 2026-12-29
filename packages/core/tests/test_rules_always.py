@@ -241,7 +241,7 @@ def test_a_question_of_relations_that_are_one_is_not_held_back_by_what_would_be_
     wrote_ |= {"rules": [{"n": 1, "use": "asked"}]}
     told = []
 
-    def ask(messages: list[dict[str, Any]]) -> dict:
+    def ask(messages: list[dict[str, Any]], _asked: object) -> dict:
         told.append(messages)
         return answered({"messages": messages}, wrote_)
 

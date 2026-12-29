@@ -319,7 +319,7 @@ def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
     filters = [n for n in walk(s.other) if isinstance(n, Filter)]
     said: list[Note] = []
     if s.period is not None:
-        # Read in days of their own: said by rows_in.own_period (_population_notes).
+        # Read in days of their own: said by rows_in.own_period (_own_days).
         pass
     elif s.later is not None or s.span is not None:
         # Read on each subject's own days (a period later, a range of days): said by its
@@ -332,7 +332,7 @@ def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
     ):
         if period is not None or s.table.day_key is not None:
             said.append(note("rows_in.ever", other=named))
-    elif period is not None:
+    elif period is not None and not s.days_said:
         dated = any(isinstance(f.predicate, InPeriod | PartitionWindow) for f in filters)
         if dated:
             said.append(
@@ -347,6 +347,8 @@ def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
         if pins and s.table.day_key is None:
             latest = ", ".join(f"{c.name}={v}" for c, v in pins[0].values)
             said.append(note("rows_in.latest", other=named, latest=latest))
+        elif s.days_said:
+            said.append(note("rows_in.ever", other=named))
     if any(
         isinstance(f.predicate, EveryPartition) and f.predicate.reason == "lag_unmeasured"
         for f in filters
@@ -857,7 +859,25 @@ def _coming_phrase(h: BoundHaving | BoundComing, cases: list[Apart] | None) -> N
     return said(h.made or BoundFigure(0), True)
 
 
-def _population_notes(s: SemiJoin, cases: list[Apart]) -> list[Note]:
+def _own_days(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
+    """Definition table rows_in.period: the days of their own the other rows are read in, by which
+    of several dates where the question's `period` is of another, and what the data does not hold
+    of them yet."""
+    if s.period is None or (on := s.period.column) is None:
+        return []
+    named, newest = s.table.label or s.table.name, s.table.newest
+    days = {"start": str(s.period.start), "end": str(s.period.end)}
+    said = [note("rows_in.own_period", other=named, **days)]
+    asked = period.column if period is not None else None
+    of_another = asked is None or (asked.table.id, asked.name) != (on.table.id, on.name)
+    if of_another and len(_own_dates(s.table)) > 1:
+        said.append(note("measure.period_on", measure=named, column=on.label))
+    if newest is not None and newest < s.period.end:
+        said.append(note("rows_in.period_partial", other=named, newest=str(newest), **days))
+    return said
+
+
+def _population_notes(s: SemiJoin, cases: list[Apart], period: BoundPeriod | None) -> list[Note]:
     """Definition table rows_in.period and rows_in.having: whom the population is, in its own words:
     the other rows' conditions, their own days, what each subject's rows come to."""
     named = s.table.label or s.table.name
@@ -870,12 +890,7 @@ def _population_notes(s: SemiJoin, cases: list[Apart]) -> list[Note]:
     ]
     if conditions:
         said.append(note("rows_in.conditions", other=named, conditions=", ".join(conditions)))
-    if s.period is not None:
-        days = {"start": str(s.period.start), "end": str(s.period.end)}
-        said.append(note("rows_in.own_period", other=named, **days))
-        newest = s.table.newest
-        if newest is not None and newest < s.period.end:
-            said.append(note("rows_in.period_partial", other=named, newest=str(newest), **days))
+    said += _own_days(s, period)
     if s.having is not None:
         h = s.having
         said.append(
@@ -905,7 +920,7 @@ def _elsewhere_notes(said: Said, node: Part, s: SemiJoin, period: BoundPeriod | 
         said.add(node, note("groups.elsewhere", label=s.label, other=named))
     cases: list[Apart] = []
     apart = s.period is not None or s.having is not None
-    for told in _population_notes(s, cases) if apart else []:
+    for told in _population_notes(s, cases, period) if apart else []:
         said.add(node, told)
     _cases_notes(said, node, None, cases)
     for n in reversed(list(walk_own(s.other))):
@@ -938,7 +953,7 @@ def _things_notes(said: Said, n: JoinThings, plan: Plan, period: BoundPeriod | N
     said.noted.add(id(n))
     for s in n.rows:
         followed = [_followed_note(s.subject.label or s.subject.name, x) for x in s.followed]
-        for told in [*_read_elsewhere(s, period), *followed]:
+        for told in [*_own_days(s, period), *_read_elsewhere(s, period), *followed]:
             said.add(n, told)
         own = [*s.mine]
         if s.later is not None and dated != {s.later.of}:
@@ -1413,10 +1428,11 @@ def _row_pick_notes(said: Said, plan: Plan, spec: BoundSpec) -> None:
     """Definition table top.rows (D41): the cut picked rows of the counted table, its ties told
     apart by the key (else by every column it shows, rows alike in them one), in the
     ranking's direction; those alike in what the question orders them by after the figure
-    too, where it does (order.asked), a key it orders by itself in that direction."""
+    too, where it does (order.asked), a key it orders by itself in that direction. Rows none of
+    whose columns is read are all one, tied with none."""
     rows = spec.rows
     cut = next((n for n in walk(plan) if isinstance(n, Limit) and n.source), None)
-    if rows is None or cut is None or not isinstance(cut.input, Sort):
+    if rows is None or not rows.keys or cut is None or not isinstance(cut.input, Sort):
         return
     labels = {f"d{d.index}": d.label for d in spec.dimensions}
     shown = {**_output_labels(plan), **labels}

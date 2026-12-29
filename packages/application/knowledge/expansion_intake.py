@@ -300,6 +300,18 @@ class ExpansionIntake:
         usable = usable_documents(documents, records)
         return counted_with(records, document, current, place, rules, usable)
 
+    def definitions(self, project_id: str, documents: VisibleDocuments) -> list[DocumentDefinition]:
+        """The definitions registered of the documents the project's people are shown, whatever
+        was decided of each, with what was read of its calculation (document_definitions.
+        listed)."""
+        from application.knowledge.document_definitions import listed, usable_documents
+
+        records = self.registry.records
+        every = listed(records, project_id)
+        among = dict.fromkeys(d.document_id for d in every).keys()
+        there = usable_documents(documents, records)(project_id, among)
+        return [d for d in every if d.document_id in there]
+
     def _stored_snapshot(self, document: Document):
         """The active knowledge as stored (its metric ids those questions read); None
         without one, or without the knowledge repository to read it from."""

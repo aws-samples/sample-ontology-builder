@@ -273,6 +273,15 @@ KO = {
         "{table}: 되풀이된 행 자체를 묻는 질문이라 모든 행을 셌습니다. "
         "문서 '{document}'의 규칙은 하나만 세는 것입니다."
     ),
+    # The rows a document says are in no figure (query/uncounted_rows.py).
+    "document.rows_left_out": (
+        "{table}: 문서 '{document}'의 규칙대로 {condition}인 행은 세지 않았습니다"
+        "(자료 기준, 미승인)."
+    ),
+    "document.rows_left_in": (
+        "{table}: {condition}인 행 자체를 묻는 질문이라 모든 행을 셌습니다. "
+        "문서 '{document}'의 규칙은 이 행을 어느 집계에도 넣지 않는 것입니다."
+    ),
     "join.selected": "{reference}: {relationship} 관계로 계산했습니다.",
     "join.same_rows": (
         "{table}에 이르는 관계가 여럿이지만, {when} {seen} 어느 관계로 읽어도 같은 {table}에 "
@@ -684,6 +693,12 @@ KO = {
     # rules_beside.unfound_notes).
     "figure.document_rules_unfound": (
         "'{word}'에 대해 문서가 정한 다음 규칙이 이 답에 적용됐는지 확인하지 못했습니다: {rules}"
+    ),
+    # Of a word that its document rules of one way and works out in numbers another: what the
+    # numbers of that case come to by either (query/definition_notes.apart_notes).
+    "figure.document_example_apart": (
+        "문서의 규칙과 계산 보기가 '{word}'을(를) 다르게 셈합니다. 보기의 수로 규칙은 {by_rule}, "
+        "보기에 적힌 결과는 {written}입니다. 어느 쪽이 맞는지 아직 정해지지 않았습니다."
     ),
     # A value it keeps rows by that the column's source lists and no row held when the data was
     # analysed (query/definition_notes.unseen_notes).

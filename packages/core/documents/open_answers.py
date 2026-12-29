@@ -85,7 +85,7 @@ class _Answer(BaseModel):
     )
 
 
-class _Answers(BaseModel):
+class Answers(BaseModel):
     answers: list[_Answer]
 
 
@@ -106,6 +106,7 @@ class Pool:
     definitions are asked about. Its words are read once for all of those."""
 
     def __init__(self, said: Sequence[Said], own: str):
+        self.document = own
         self.own = [s for s in said if s.document_id == own]
         self.others = [s for s in said if s.document_id != own]
         self.name = self.own[0].of if self.own else ""
@@ -174,7 +175,7 @@ def _as_shown(n: int, said: Said) -> dict[str, Any]:
 
 
 def tool_spec() -> dict[str, Any]:
-    schema = _Answers.model_json_schema()
+    schema = Answers.model_json_schema()
     schema.pop("title", None)
     return {
         "toolSpec": {
@@ -222,16 +223,17 @@ def request(
 
 def read(
     client: Any, asked: dict[str, Any], questions: int, given: Collection[int], of: Shown
-) -> list[list[Picked]] | None:
+) -> list[list[Picked] | None] | None:
     """What `asked` (`request`) is answered: of each question the statements that answer it, none
-    where nothing does or two of them answer it otherwise. None where the model did not say."""
+    where nothing does, and None where two of them answer it otherwise. None where the model did
+    not say."""
     response = converse_within(client, "definitions", **asked)
     blocks = response["output"]["message"]["content"]
     call = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     if call is None:
         return None
     try:
-        answers = _Answers.model_validate(call["input"]).answers
+        answers = Answers.model_validate(call["input"]).answers
     except ValidationError:
         return None
     return held_to_statements(answers, questions, given, of.each())
@@ -239,17 +241,18 @@ def read(
 
 def held_to_statements(
     answers: Sequence[_Answer], questions: int, given: Collection[int], among: Sequence[Said]
-) -> list[list[Picked]]:
+) -> list[list[Picked] | None]:
     """The picks of each question that stand: of a statement shown that the definition was not
     read with, whose own words are those quoted. One that does not stand answers nothing, and the
     question is open with it: what else was picked was to settle it together with that."""
-    found: list[list[Picked]] = [[] for _ in range(questions)]
+    found: list[list[Picked] | None] = [[] for _ in range(questions)]
     said: dict[int, list[_Answer]] = {}
     for answer in answers:
         said.setdefault(answer.question, []).append(answer)
     for n in range(1, questions + 1):
         picks = {(p.n, p.quote) for a in said.get(n, []) for p in a.by}
         if not all(a.agree for a in said.get(n, [])):
+            found[n - 1] = None
             continue
         stand = [
             Picked(among[at - 1], quote)

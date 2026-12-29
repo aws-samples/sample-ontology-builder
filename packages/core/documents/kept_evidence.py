@@ -18,6 +18,7 @@ from core.documents.rdf import document_node, entity_nodes
 from core.documents.texts import shown_texts
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.document_repeats import DocumentRepeats, Repeats
+from core.query.document_uncounted import DocumentUncounted, Uncounted
 
 
 class Said(NamedTuple):
@@ -56,6 +57,8 @@ class Sheet(NamedTuple):
     groups: frozenset[int] = frozenset()
     # What they say of rows written twice that code holds, by the places of those that say it.
     repeats: tuple[tuple[tuple[int, ...], Repeats], ...] = ()
+    # What they say of rows in no figure that code holds, by the place of the one that says it.
+    uncounted: tuple[tuple[int, Uncounted], ...] = ()
 
 
 class Wanted(NamedTuple):
@@ -73,9 +76,11 @@ def sheet_of(
     links: Any | None,
     bearings: DocumentBearings | None = None,
     repeats: DocumentRepeats | None = None,
+    uncounted: DocumentUncounted | None = None,
 ) -> Sheet:
     """The sheet of `analysis`, its `links` (core.documents.links.DocumentLinks), what its
-    rules bear on and what they say of rows written twice, each where it was read."""
+    rules bear on and what they say of rows written twice and of rows in no figure, each where
+    it was read."""
     doc = document_node(analysis.project_id, analysis.document_id)
     at = {s.id: i for i, s in enumerate(analysis.statements)}
     known = [b for b in (bearings.bearings if bearings else []) if b.statement in at]
@@ -115,6 +120,11 @@ def sheet_of(
             (tuple(at[s] for s in x.statements if s in at), x)
             for x in (repeats.kept if repeats is not None else [])
             if x.upheld
+        ),
+        uncounted=tuple(
+            (at[x.statement], x)
+            for x in (uncounted.kept if uncounted is not None else [])
+            if x.upheld and x.statement in at
         ),
     )
 

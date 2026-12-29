@@ -57,6 +57,12 @@ if TYPE_CHECKING:
 
 # What an answer says of what its SQL lacks of a definition: a number, a value it gives.
 _MISSING = ("told.number_unheld", "told.value_unheld")
+# What it says of a word by the document that defines it.
+_BY_DOCUMENT = (
+    "figure.document_definition_used",
+    "figure.document_rules_unfound",
+    "figure.document_example_apart",
+)
 
 
 @dataclass(frozen=True)
@@ -127,12 +133,12 @@ def apart(
 def said_once(notes: Sequence[Note], documented: Sequence[Note]) -> tuple[list[Note], list[Note]]:
     """An answer's notes and those of the documents' definitions it was read with, those left out
     that say otherwise of a word counted by another calculation than its definition's
-    (held.otherwise): that it is the document's, that a number of it is missing, and which of its
-    rules were not confirmed."""
+    (held.otherwise): that it is the document's, that a number of it is missing, which of its
+    rules were not confirmed, and that its document says two things of it."""
     other = {n.params["term"] for n in [*notes, *documented] if n.code == "held.otherwise"}
 
     def stands(n: Note) -> bool:
-        if n.code in ("figure.document_definition_used", "figure.document_rules_unfound"):
+        if n.code in _BY_DOCUMENT:
             return n.params["word"] not in other
         return n.code not in _MISSING or n.params["term"] not in other
 

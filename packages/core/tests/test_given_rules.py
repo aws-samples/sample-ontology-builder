@@ -36,8 +36,10 @@ from core.knowledge.model import (
     TermRef,
 )
 from core.query.document_repeats import Repeats
+from core.query.document_uncounted import Counted, Uncounted
 from core.query.repeated_rows import Upheld
-from core.query.spec import OneRow
+from core.query.spec import Condition, OneRow
+from core.query.uncounted_rows import LeftOut
 
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
 
@@ -1086,3 +1088,76 @@ def test_a_rule_of_the_question_s_tables_is_given_whatever_its_words_are_linked_
     assert words(given) == []
     given = given_rules(snapshot(), ["dw.loans"], [About(book._replace(repeats=(((0,), once()),)))])
     assert words(given) == ["Two slips of one number are one."] and given[0].repeats
+
+
+def none_of_ours(*tables: str) -> Uncounted:
+    return Uncounted(
+        statement="s1",
+        quote="is in none of our figures",
+        out=Condition(table="dw.loans", column="state", op="=", value="X"),
+        by=["Loans", "Late loans"],
+        tables=[Counted(table=t) for t in (tables or ("dw.loans",))],
+    )
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "A cancelled loan is in none of our figures.",
+        "취소한 대출은 어느 집계에도 넣지 않는다.",
+        "取り消した貸出はどの集計にも含めない。",
+    ],
+)
+def test_a_rule_of_rows_in_no_figure_goes_with_what_code_leaves_out_by_it(rule: str):
+    book = sheet(
+        "book",
+        said("On-time percentage is timely returns over loans.", "metric", word="On-time"),
+        said(rule, segment=1),
+        said("Vans are washed on Mondays.", segment=2),
+    )
+    held = book._replace(uncounted=((1, none_of_ours("dw.loans", "dw.fines")),))
+    left = LeftOut(
+        document_id="book", document="book.md", rule=none_of_ours("dw.loans", "dw.fines")
+    )
+
+    def given(one: Sheet, *of: str) -> list[dict[str, str]]:
+        return given_rules(snapshot(), [*(of or ["dw.loans"])], [About(one, met(0))])
+
+    found = given(held)
+    assert [g.uncounted for g in found] == [[], [left], []]
+    # What the writer reads of them is as it was, and code reads the rule wherever it leaves
+    # rows out of a table the question reads.
+    assert found == given(book) and all(g.uncounted == [] for g in given(book))
+    assert [g.uncounted for g in given(held, "dw.fines")] == [[], [left], []]
+    assert [g.uncounted for g in given(held, "dw.staff")] == [[]] * 3
+    # Beside one of rows written twice, each code holds is said by its own statement.
+    both = held._replace(repeats=(((1,), once()),))
+    assert [(len(g.repeats), len(g.uncounted)) for g in given(both)] == [(0, 0), (1, 1), (0, 0)]
+    # Two of them, each with its own statement.
+    two = held._replace(uncounted=(*held.uncounted, (2, none_of_ours())))
+    assert [[x.rule for x in g.uncounted] for g in given(two)] == [
+        [],
+        [none_of_ours("dw.loans", "dw.fines")],
+        [none_of_ours()],
+    ]
+
+
+def test_a_rule_of_rows_in_no_figure_is_given_whatever_its_words_are_linked_to():
+    book = sheet(
+        "book",
+        said("A cancelled loan is in none of our figures.", about=["e"]),
+        links=[("e", "table", "dw.staff")],
+    )
+    assert words(given_rules(snapshot(), ["dw.loans"], [About(book)])) == []
+    held = About(book._replace(uncounted=((0, none_of_ours()),)))
+    [told] = given_rules(snapshot(), ["dw.loans"], [held])
+    assert told["says"] == "A cancelled loan is in none of our figures." and told.uncounted
+    assert (
+        given_rules(
+            snapshot(),
+            ["dw.loans"],
+            [held],
+            declined=frozenset({("book", plain("A cancelled loan is in none of our figures."))}),
+        )
+        == []
+    )

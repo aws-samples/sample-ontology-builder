@@ -15,6 +15,7 @@ from test_rows_alike import Asks
 from core.documents.evidence import GivenRule
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge
 from core.knowledge.rows_alike import RowsAlike, read_alike
+from core.query import repeated_rows
 from core.query.document_repeats import Repeats
 from core.query.held import HeldDefinition, held_in
 from core.query.plan import PlanRefusal, compile_plan
@@ -298,6 +299,19 @@ def with_many(having: RowsHaving | None, **more: Any) -> RowsIn:
     return RowsIn(table=SHEETS, having=having, within="ever", **more)
 
 
+def told(having: RowsHaving | None, **more: Any) -> ConditionTree:
+    """A condition on what a thing's sheets are, as a definition has it."""
+    return ConditionTree(thing_rows=with_many(having, **more))
+
+
+OF_MANY = Labels(branches=[LabelBranch(when=told(MANY), label="busy")], otherwise="calm")
+# How many numbers there are, how many sheets by the key of each, and those of number a.
+NUMBERS = total(SHEETS, "form_ref", "count_distinct")
+IDS = total(SHEETS, "sheet_id", "count_distinct")
+OF_A = held("form_ref", "a")
+NEWEST_OF_EACH = ConditionTree(one_row=OneRow(table=SHEETS, each=["form_ref"], by="day"))
+
+
 @pytest.mark.parametrize(
     "spec",
     [
@@ -380,6 +394,12 @@ def with_many(having: RowsHaving | None, **more: Any) -> RowsIn:
         asked(AREAS, rows_in=[with_many(MANY, present=False)]),
         asked(count(), rows_in=[RowsIn(table=SHEETS, having=MANY, subject=DESKS, within="ever")]),
         asked(count(rows_in=[RowsIn(table=SHEETS, having=MANY, subject=DESKS, within="ever")])),
+        # The same as a condition: alone, beside another, turned round, of a class, of a figure.
+        asked(AREAS, filters=[told(MANY)]),
+        asked(AREAS, filters=[ConditionTree(any_of=[told(MANY), held("area", "north", DESKS)])]),
+        asked(AREAS, filters=[ConditionTree(none_of=[told(MANY)])]),
+        asked(AREAS, dimensions=[Dimension(table=DESKS, label="class", labels=OF_MANY)]),
+        asked(count(filters=[told(MANY, subject=DESKS)]), count(QUERIES)),
         # Each of two sheets has the marks of the other: whether it has any, and how many.
         asked(count(), rows_in=[RowsIn(table=MARKS, filters=[HIGH], within="ever")]),
         asked(PAGES, rows_in=[RowsIn(table=MARKS, filters=[TOP], present=False, within="ever")]),
@@ -412,6 +432,7 @@ def test_a_survey_read_in_twice_is_answered_as_the_survey(spec: QuerySpec):
         # Whether a desk has any sheet is the same whichever of them are counted.
         asked(AREAS, rows_in=[with_many(None)]),
         asked(AREAS, rows_in=[with_many(None, filters=[held("state", "X")])]),
+        asked(AREAS, filters=[ConditionTree(any_of=[told(None), held("area", "north", DESKS)])]),
         # The different values the rows hold are the same with each once.
         asked(dimensions=[by(SHEETS, "form_ref")]),
         asked(dimensions=[by(SHEETS, "pages"), by(DESKS, "area")]),
@@ -811,6 +832,38 @@ def test_what_a_definition_keeps_things_by_is_of_each_row_once():
             Measure(table="over", aggregation="count", label="numbers"),
             over=InnerQuery(measures=[count()], dimensions=[by(SHEETS, "form_ref")]),
         ),
+        # The number, wherever it is named; how many there are, by the key each has its own of.
+        asked(count(filters=[OF_A])),
+        asked(count(), filters=[held("form_ref", ["a"], op="in")]),
+        asked(count(), filters=[ConditionTree(all_of=[OF_A])]),
+        asked(IDS, filters=[OF_A]),
+        asked(IDS, dimensions=[by(SHEETS, "form_ref")]),
+        asked(count(), count(QUERIES), dimensions=[by(SHEETS, "form_ref")]),
+        # The numbers with two or more, and those without; which they are, and how many of each.
+        asked(NUMBERS, rows_in=[with_many(MADE)]),
+        asked(NUMBERS, rows_in=[with_many(MADE, subject=SHEETS, present=False)]),
+        asked(NUMBERS.model_copy(update={"rows_in": [with_many(MADE)]})),
+        asked(dimensions=[by(SHEETS, "form_ref")], rows_in=[with_many(MADE)]),
+        asked(count(), dimensions=[by(SHEETS, "form_ref")], rows_in=[with_many(MADE)]),
+        asked(
+            Measure(table="over", aggregation="max", column="m0", label="most of one desk"),
+            over=InnerQuery(
+                measures=[NUMBERS],
+                dimensions=[by(SHEETS, "desk_id")],
+                rows_in=[with_many(MADE, subject=SHEETS)],
+            ),
+        ),
+        # The pages of the newest of each, which the question itself takes.
+        asked(
+            PAGES,
+            filters=[NEWEST_OF_EACH],
+            dimensions=[by(SHEETS, "form_ref")],
+            rows_in=[with_many(MADE)],
+        ),
+        # The desks with two of one number, and the sheets of those.
+        asked(AREAS, rows_in=[with_many(MADE, filters=[OF_A])]),
+        asked(AREAS, filters=[told(MADE, filters=[OF_A])]),
+        asked(dimensions=[by(SHEETS, "sheet_id")], rows_in=[with_many(MADE, filters=[OF_A])]),
     ],
 )
 def test_a_question_about_the_rows_themselves_counts_every_one(spec: QuerySpec):
@@ -818,6 +871,132 @@ def test_a_question_about_the_rows_themselves_counts_every_one(spec: QuerySpec):
     assert once == Once(spec, (), (rule(),))
     assert [n.code for n in aside_notes(TOLD, once.aside)] == ["document.rows_every"]
     assert answered(spec, AGAIN_ROWS)
+
+
+FORMS, CALLS = "svy.forms", "svy.calls"
+
+
+def of_forms(*rules: Upheld) -> KnowledgeSnapshot:
+    """The survey with a table of the numbers, and one whose column of that name is of no number."""
+    forms = keyed(FORMS, column("ref", "string", "identifier"), role="dimension")
+    calls = keyed(CALLS, ident("call_id"), column("form_ref", "string", "identifier"))
+    named = [join(SHEETS, FORMS, ("form_ref", "ref")), join(CALLS, DESKS, ("form_ref", "desk_id"))]
+    more = {"tables": [*SURVEY.tables, forms, calls], "joins": [*SURVEY.joins, *named]}
+    return known(*rules, view=SURVEY.model_copy(update=more))
+
+
+OF_FORMS = AGAIN_ROWS | {
+    FORMS: [(name,) for name in "abcd"],
+    CALLS: [(1, "d1"), (2, "d1"), (3, "d2")],
+}
+# As a definition is computed: of figures of the rows.
+MADE_OF = {"aggregation": "made", "op": ">=", "value": 2, "figures": [{"aggregation": "count"}]}
+AFTER_THE_FIRST = {"op": "-", "left": {"measure": 0}, "right": {"number": 1}}
+AGAIN_ONCE = MADE_OF | {"value": 1, "formula": AFTER_THE_FIRST}
+IDS_MADE = {"aggregation": "count_distinct", "column": "sheet_id", "op": ">=", "value": 2}
+
+
+def test_how_many_rows_a_number_has_is_asked_of_every_one():
+    """The forms with two sheets or more, where the numbers are of a table of their own."""
+    view, form = of_forms(), {"subject": FORMS}
+    twice = Dimension(table=FORMS, label="twice", rows_in=with_many(MADE))
+    for spec, said in (
+        (asked(count(FORMS), rows_in=[with_many(MADE)]), [(2,)]),
+        (asked(count(FORMS), rows_in=[with_many(MADE, **form)]), [(2,)]),
+        (asked(count(FORMS), rows_in=[with_many(MADE, present=False)]), [(2,)]),
+        (asked(count(FORMS), rows_in=[with_many(RowsHaving.model_validate(MADE_OF))]), [(2,)]),
+        (asked(count(FORMS), rows_in=[with_many(RowsHaving.model_validate(AGAIN_ONCE))]), [(2,)]),
+        (asked(count(FORMS), rows_in=[with_many(RowsHaving.model_validate(IDS_MADE))]), [(2,)]),
+        (asked(count(FORMS), filters=[told(MADE)]), [(2,)]),
+        (asked(count(FORMS), dimensions=[twice]), [("없음", 2), ("있음", 2)]),
+        (asked(count(), rows_in=[with_many(MADE, **form)]), [(5,)]),
+    ):
+        assert with_once(view, spec) == Once(spec, (), (rule(),))
+        assert sorted(differ(view, spec, OF_FORMS).actual or []) == said
+
+
+def test_what_such_a_question_asks_of_the_rows_is_still_of_each_once():
+    view, form = of_forms(), {"subject": FORMS}
+    long = {"aggregation": "sum", "column": "pages", "op": ">=", "value": 20}
+    of_two = held("form_ref", ["a", "c"], op="in")
+    for spec, said, once_said in (
+        # What the sheets of a number written twice come to.
+        (asked(count(), PAGES, rows_in=[with_many(MADE, **form)]), [(5, 38)], [(2, 14)]),
+        # The pages of a number are those of its one sheet: of c's three none has twenty.
+        (
+            asked(count(FORMS), rows_in=[with_many(RowsHaving.model_validate(long))]),
+            [(1,)],
+            [(0,)],
+        ),
+        # A desk has its sheets by the desk, of whatever number each is, or of one of several.
+        (asked(count(), rows_in=[with_many(MANY, subject=DESKS)]), [(9,)], [(0,)]),
+        (asked(AREAS, rows_in=[with_many(MANY, filters=[of_two])]), [(0,)], [(0,)]),
+        # The desks with four or more, of those with two of number a.
+        (
+            asked(AREAS, rows_in=[with_many(MANY), with_many(MADE, filters=[OF_A])]),
+            [(1,)],
+            [(0,)],
+        ),
+        # The sheets of the desks that have one of number a.
+        (asked(count(), rows_in=[with_many(None, filters=[OF_A], subject=DESKS)]), [(4,)], [(3,)]),
+        # The sheets of the desks with two calls, whatever the column is called there.
+        (
+            asked(
+                count(), rows_in=[RowsIn(table=CALLS, having=MADE, subject=DESKS, within="ever")]
+            ),
+            [(4,)],
+            [(3,)],
+        ),
+    ):
+        once = with_once(view, spec)
+        assert once.placed == (rule(),) and not once.aside
+        assert differ(view, spec, OF_FORMS).actual == said
+        assert differ(view, once.spec, OF_FORMS).actual == once_said
+    by_number = {"dimensions": [by(SHEETS, "form_ref")]}
+    marks = [("a", 1, 2), ("b", 1, 1), ("c", 1, 1), ("d", 1, 0), (None, 2, 3)]
+    for spec, once_said in (
+        (asked(PAGES, rows_in=[with_many(MADE)], **by_number), [("a", 4), ("c", 10)]),
+        # The marks on a sheet were written again with it.
+        (asked(count(), count(MARKS), **by_number), marks),
+        # Of every number but a; the sheet of a that is counted.
+        (asked(count(), filters=[held("form_ref", ["a"], op="not in")]), [(5,)]),
+        (asked(total(SHEETS, "sheet_id", "max"), filters=[OF_A]), [(1,)]),
+    ):
+        once = with_once(TOLD, spec)
+        assert once.placed == (rule(),) and not once.aside
+        assert answered(once.spec, AGAIN_ROWS) == once_said
+
+
+def test_rows_alike_in_two_columns_are_one_number_s_where_both_are_told():
+    both = rule(row=OneRow(table=SHEETS, each=["form_ref", "desk_id"]))
+    view = of_forms(both)
+    # Those of a number are of its one desk where one is named.
+    a_desk_s = with_many(MADE, filters=[held("desk_id", "d1")])
+    assert with_once(view, asked(count(FORMS), rows_in=[with_many(MADE)])).placed == (both,)
+    assert with_once(view, asked(count(FORMS), rows_in=[a_desk_s])).aside == (both,)
+    # What is added up by both is of each once.
+    pages = rule(row=OneRow(table=SHEETS, each=["form_ref", "pages"]))
+    each = asked(PAGES, dimensions=[by(SHEETS, "form_ref"), by(SHEETS, "pages")])
+    assert with_once(known(pages), each).placed == (pages,)
+
+
+def test_what_another_table_calls_so_is_no_number_of_a_sheet():
+    desks = keyed(
+        DESKS,
+        ident("desk_id", "string"),
+        column("area", "string", "code"),
+        column("form_ref", "string", "code"),
+        role="dimension",
+    )
+    view = known(view=SURVEY.model_copy(update={"tables": [desks, *SURVEY.tables[1:]]}))
+    of_a_desk = asked(count(), filters=[held("form_ref", "a", DESKS)])
+    assert with_once(view, of_a_desk).placed == (rule(),)
+
+
+def test_a_plan_that_does_not_say_whose_the_rows_are_is_handed_on(monkeypatch):
+    monkeypatch.setattr(repeated_rows, "_read_elsewhere", lambda _: [])
+    with pytest.raises(Unheld, match="whose rows"):
+        with_once(TOLD, asked(NUMBERS, rows_in=[with_many(MADE)]))
 
 
 def test_a_sum_by_what_the_rows_are_alike_in_is_still_of_each_once():
@@ -837,7 +1016,7 @@ def test_a_sum_by_what_the_rows_are_alike_in_is_still_of_each_once():
 
 # ---- a row that says itself that it repeats another ------------------------------------------
 
-BLANK = held("state", "X")
+BLANK, BLANK_DESK = held("state", "X"), held("area", "blank", DESKS)
 COPIES = rule(None, row=None, left_out=BLANK, statements=["s7"])
 WITHOUT = ONCE | {SHEETS: [r for r in ONCE[SHEETS] if r[4] != "X"]}
 MARKED = known(COPIES)
@@ -854,7 +1033,22 @@ MARKED = known(COPIES)
         asked(count(), count(QUERIES), dimensions=[by(SHEETS, "desk_id")]),
         asked(AREAS, rows_in=[with_many(None)]),
         asked(AREAS, rows_in=[with_many(MANY)]),
+        asked(AREAS, filters=[told(None)]),
+        asked(AREAS, filters=[ConditionTree(none_of=[told(MANY)])]),
         asked(dimensions=[by(SHEETS, "sheet_id"), by(SHEETS, "pages")]),
+        # Each figure is of the others by its own condition, whatever the whole question lets in.
+        asked(
+            count(filters=[held("state", "D")]),
+            Measure(derive=Derived(op="share", of=0), label="share"),
+            filters=[held("state", ["D", "X"], op="in")],
+            dimensions=[by(SHEETS, "desk_id")],
+        ),
+        asked(
+            count(filters=[held("state", "D")]),
+            SIZED,
+            filters=[held("state", ["D", "X"], op="in")],
+            dimensions=[by(SHEETS, "desk_id")],
+        ),
     ],
 )
 def test_rows_that_say_they_repeat_are_left_out(spec: QuerySpec):
@@ -871,13 +1065,27 @@ def test_rows_that_say_they_repeat_are_left_out(spec: QuerySpec):
     [
         asked(count(), filters=[BLANK]),
         asked(count(filters=[BLANK]), count()),
+        asked(count(), count(filters=[BLANK])),
         asked(count(), dimensions=[by(SHEETS, "state")]),
         asked(count(), filters=[held("state", ["D", "X"], op="in")]),
+        asked(dimensions=[by(SHEETS, "sheet_id"), by(SHEETS, "pages")], filters=[BLANK]),
         asked(count(), excluded_terms=[COPIES.id]),
+        # What has any, and what has none.
+        asked(AREAS, rows_in=[with_many(None, filters=[BLANK])]),
+        asked(AREAS, rows_in=[with_many(None, filters=[BLANK], present=False)]),
+        asked(AREAS, filters=[ConditionTree(any_of=[told(MANY, filters=[BLANK]), BLANK_DESK])]),
+        asked(AREAS, rows_in=[with_many(None, kept=[ConditionTree(all_of=[BLANK])])]),
     ],
 )
 def test_a_question_about_the_rows_that_repeat_counts_them(spec: QuerySpec):
     assert with_once(MARKED, spec) == Once(spec, (), (COPIES,))
+
+
+def test_rows_told_by_a_list_of_codes_are_of_no_question_that_says_nothing_of_them():
+    """What such a list holds is not computed here."""
+    of_codes = Condition(table=SHEETS, column="state", op="in", code_set="gone")
+    listed = rule(None, row=None, left_out=of_codes, statements=["s7"])
+    assert with_once(known(listed), asked(count())).placed == (listed,)
 
 
 def test_what_a_row_left_out_holds_is_shown_where_it_is_named():

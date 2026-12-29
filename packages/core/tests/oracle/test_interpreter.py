@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from core.query.held import HeldDefinition
 from core.query.spec import (
     ColumnRef,
     Condition,
@@ -19,6 +20,7 @@ from core.query.spec import (
     Dimension,
     Funnel,
     Gap,
+    InnerQuery,
     Measure,
     OneRow,
     Overall,
@@ -761,6 +763,47 @@ def test_two_measures_equal_but_for_their_labels_are_refused():
     )
     with pytest.raises(Undefined, match=r"measures\.twice"):
         interpret(S.PAYING, spec, S.PAY_ROWS)
+    inside = InnerQuery(measures=spec.measures, dimensions=[S.PAY_BY_PLATFORM])
+    outer = Measure(table="over", column="AOS", aggregation="max", label="n")
+    with pytest.raises(Undefined, match=r"measures\.twice"):
+        interpret(S.PAYING, q(over=inside, measures=[outer], period=S.PAY_DAYS), S.PAY_ROWS)
+
+
+def test_two_words_of_one_figure_are_each_asked_for_once():
+    """D18 is of the question as it is written: what a definition it names turns out to be, and
+    what that is made of, is the same figure again and no figure asked twice."""
+    people = Measure(table="dw.pay", column="guid", aggregation="count_distinct", label="n")
+    rows = Measure(table="dw.pay", aggregation="count", label="of")
+
+    def held(name: str, *measures: Measure) -> HeldDefinition:
+        words = {"term": name, "words": name, "whole": True}
+        return HeldDefinition(id=name, kind="measures", table="dw.pay", measures=measures, **words)
+
+    def ratio(label: str) -> Measure:
+        return Measure(label=label, derive=Derived(op="ratio", of=0, other=1))
+
+    aos = Condition(table="dw.pay", column="platform", op="=", value="aos")
+    few = rows.model_copy(update={"filters": [aos]})
+    each = [held("doc:a", people), held("doc:b", people)]
+    each += [held(name, people, rows, ratio(name)) for name in ("doc:c", "doc:d")]
+    each += [held("doc:e", few, rows, ratio("e"))]
+    by_id = {d.id: d for d in each}
+
+    def asked(*measures: Measure) -> list[tuple]:
+        spec = _pay(*measures, dimensions=())
+        [row] = interpret(S.PAYING, spec, S.PAY_ROWS, held=by_id).rows
+        return row.values
+
+    a, b, c, d, e = (Measure(definition=name, label=name) for name in by_id)
+    [n, of] = asked(people, rows)
+    assert asked(a, people) == asked(people, a) == asked(a, b) == (n, n)
+    assert asked(c, a)[:2] == asked(c, people)[:2] == (n / of, n)
+    assert asked(c, d)[:2] == (n / of, n / of)
+    # What is said of the last is its own said again: the number it is, and that is asked twice.
+    for twice in ((a, a), (c, c), (a, b, a), (e, e.model_copy(update={"filters": [aos]}))):
+        again = [m.model_copy(update={"label": f"{k}"}) for k, m in enumerate(twice)]
+        with pytest.raises(Undefined, match=r"measures\.twice"):
+            asked(*again)
 
 
 # Definition table rows_in.range: subjects with rows within [start_days, end_days) of their date.

@@ -45,7 +45,7 @@ from core.query.default_filter import (
 from core.query.defined_concepts import with_definitions
 from core.query.held import HeldDefinition
 from core.query.path import PathAnswer
-from core.query.plan import answer_rows, compile_plan
+from core.query.plan import PlanRefusal, answer_rows, compile_plan
 from core.query.plan.held import tagged
 from core.query.plan.resolve import ResolveError
 from core.query.previous_answer import PreviousAnswer, following, payload
@@ -2517,11 +2517,12 @@ def test_rows_elsewhere_by_the_date_of_the_row_each_names_are_not_left_to_every_
     )
     lines = {"table": LINE, "subject": products, "period": ORDERED_IN_JUNE}
     spec = lines_of(measures=[A_LINE | {"table": products}], rows_in=[lines])
-    assert counted(known, spec, ORDER_ROWS | {products: [("p", "x"), ("q", "x")]}) == [(2,)]
     held = with_default_filters(known, spec, "몇 가지야?")
     assert held.filters == [] and [c.table for c in held.rows_in[0].filters] == [ORDER]
-    with pytest.raises(ResolveError):
-        compile_plan(known, held, today_is=T)
+    # No plan reads the lines by that date, everyone's or theirs: a later path answers.
+    for asked in (spec, held):
+        with pytest.raises(PlanRefusal):
+            compile_plan(known, asked, today_is=T)
 
 
 def test_a_line_of_a_sale_that_is_read_is_whose_that_is_whoever_s_the_thing_sold_is():

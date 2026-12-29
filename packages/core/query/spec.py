@@ -7,8 +7,9 @@ refused where it is written, never compiled nor read as exact.
 
 import hashlib
 import json
+from calendar import monthrange
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Literal, Self, cast, get_args
 
@@ -657,6 +658,9 @@ class Mapped(BaseModel):
 # The most moments one of an elapsed time's ends chooses among, and how deep one is written.
 MOMENTS = 8
 MOMENT_DEPTH = 3
+# What the day a question is asked of is counted from the first day of, and how far (a century).
+CalendarPeriod = Literal["week", "month", "quarter", "year"]
+MONTHS_COUNTED = 1200
 ElapsedUnit = Literal["year", "month", "day", "hour", "minute", "second"]
 # Those counted by the two dates, whatever the hours: whole ones alone.
 COUNTED_BY_DATE: frozenset[ElapsedUnit] = frozenset({"year", "month", "day"})
@@ -674,6 +678,13 @@ class Moment(BaseModel):
     column: ColumnRef | None = Field(default=None, exclude_if=_unset)
     day: date | None = Field(default=None, exclude_if=_unset)
     today: bool = Field(default=False, exclude_if=_empty)
+    # The day counted to from `today`, by the calendar: the first of what it is in, and then so
+    # many months on (below zero, back). No question's writer has these: a document's calculation
+    # does (query/written_sql.py), and each is one day once it is known when it is asked (on_day).
+    first_of_its: SkipJsonSchema[CalendarPeriod | None] = Field(default=None, exclude_if=_unset)
+    months: SkipJsonSchema[int] = Field(
+        default=0, ge=-MONTHS_COUNTED, le=MONTHS_COUNTED, exclude_if=_empty
+    )
     first_of: list[Moment] = Field(default=[], max_length=MOMENTS, exclude_if=_empty)
     latest_of: list[Moment] = Field(default=[], max_length=MOMENTS, exclude_if=_empty)
     earliest_of: list[Moment] = Field(default=[], max_length=MOMENTS, exclude_if=_empty)
@@ -687,6 +698,8 @@ class Moment(BaseModel):
                 "moment_kind",
                 "a moment is one of column, day, today, first_of, latest_of, earliest_of",
             )
+        if (self.first_of_its or self.months) and not self.today:
+            raise PydanticCustomError("moment_counted", "a day is counted to from today alone")
         if groups and len(groups[0]) < 2:
             raise PydanticCustomError("moment_choice", "a moment is chosen among two or more")
         if self.depth() > MOMENT_DEPTH:
@@ -711,6 +724,23 @@ class Moment(BaseModel):
         if self.column is not None:
             return [(self.column.table, self.column.column)]
         return [c for m in self.among for c in m.columns()]
+
+    def day_on(self, today: date) -> date | None:
+        """The one day it is for every row, asked on `today` (definition table moment.counted):
+        None for a moment of the row's own."""
+        if not self.today:
+            return self.day
+        first = {
+            "week": today - timedelta(days=today.weekday()),
+            "month": today.replace(day=1),
+            "quarter": today.replace(month=today.month - (today.month - 1) % 3, day=1),
+            "year": today.replace(month=1, day=1),
+        }
+        start = first[self.first_of_its] if self.first_of_its else today
+        year, month = divmod(start.year * 12 + start.month - 1 + self.months, 12)
+        if not date.min.year <= year <= date.max.year:
+            return date.min if year < date.min.year else date.max
+        return date(year, month + 1, min(start.day, monthrange(year, month + 1)[1]))
 
 
 class ElapsedTime(BaseModel):
@@ -1025,7 +1055,7 @@ def on_day[T](value: T, day: date) -> T:
     (`Moment.today`) as that day: read before it is compiled, wherever the moment is written."""
 
     def dated(x: BaseModel) -> BaseModel | None:
-        return Moment(day=day) if isinstance(x, Moment) and x.today else None
+        return Moment(day=x.day_on(day)) if isinstance(x, Moment) and x.today else None
 
     return _written_as(value, dated)
 
@@ -2435,9 +2465,10 @@ class QuerySpec(BaseModel):
     # table's scope.default_filter, query/default_filter.py); said by a note. Never the model's: its
     # schema leaves it out. The conditions themselves are in the spec's own.
     defaulted: SkipJsonSchema[list[str]] = []
-    # The rules of the documents by which rows written twice were counted once, their conditions
-    # placed by the code in the spec's own (query/repeated_rows.py); said by a note. Never the
-    # model's: its schema leaves it out.
+    # The rules of the documents by which rows written twice were counted once
+    # (query/repeated_rows.py), and those in no figure left out (query/uncounted_rows.py): their
+    # conditions are placed by the code in the spec's own; said by a note. Never the model's: its
+    # schema leaves it out.
     counted_once: SkipJsonSchema[list[str]] = Field(default=[], exclude_if=_empty)
 
     @model_validator(mode="after")

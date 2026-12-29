@@ -7902,6 +7902,12 @@ export interface components {
              * @default
              */
             formula: string;
+            /**
+             * Reworded
+             * @default false
+             */
+            reworded: boolean;
+            example_apart?: components["schemas"]["ExampleApart"] | null;
         };
         /**
          * DocumentTranslationRecord
@@ -8819,6 +8825,17 @@ export interface components {
             engine: string;
             /** Reason */
             reason: string;
+        };
+        /**
+         * ExampleApart
+         * @description What the case a document works out in numbers comes to by the document's own rule, where
+         *     that is another number than the one it writes (core.documents.example_checks).
+         */
+        ExampleApart: {
+            /** By Rule */
+            by_rule: string;
+            /** Written */
+            written: string;
         };
         /** ExclusionReject */
         ExclusionReject: {

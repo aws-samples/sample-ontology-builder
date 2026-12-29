@@ -112,8 +112,9 @@ document says of its word what it said then, in the same statements, every other
 whose calculation stands in it does too and is what it takes that word for (`takes_otherwise`),
 no other document says its words but those it was read with the rules of, each still in that
 analysis, and none defines its word that was read to nothing held, or to another figure
-(`read_otherwise`). A word of its that two documents define is one definition where each was
-read to one thing by itself, and as long as they are (`each_as_one`).
+(`read_otherwise`), and is so still (`_is_otherwise`). A word of its that two documents define is
+one definition where each was read to one thing by itself, and as long as they are
+(`each_as_one`).
 """
 
 import hashlib
@@ -126,6 +127,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Context, Decimal
+from functools import lru_cache
 from itertools import pairwise, permutations
 from types import MappingProxyType
 from typing import Any, Literal, NamedTuple
@@ -135,7 +137,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from core.bedrock import EXPLORING_ANSWER_TOKENS
 from core.documents.definition_rules import LimitSaid, Rule, limits_said
 from core.knowledge.codes_told import places_read, places_told
-from core.knowledge.date_parts import with_parts
+from core.knowledge.date_parts import PARTS, split, with_parts
 from core.knowledge.days import day_of
 from core.knowledge.definition_structure import _counts_rows, catalog_names
 from core.knowledge.document_definitions import (
@@ -145,6 +147,7 @@ from core.knowledge.document_definitions import (
     PairWords,
     ReadCalculation,
     SettledRelation,
+    Wrote,
     analysis_of,
     defining,
     figured,
@@ -305,9 +308,53 @@ def read_otherwise(
 
 def _one_figure(view: KnowledgeSnapshot, a: Any, b: Any) -> bool:
     """Whether two documents' calculations, as stored, compute one thing by the same relations:
-    `alike` tells what is computed of the rows, not by which relation they are reached."""
-    one, other = (HeldDefinition.model_validate(x) for x in (a, b))
+    `alike` tells what is computed of the rows, not by which relation they are reached. Of one in
+    a form this release does not know nothing is known."""
+    try:
+        one, other = (HeldDefinition.model_validate(x) for x in (a, b))
+    except ValidationError:
+        return False
     return alike(view, one, other) and one_relation(view, _rooted(one), _rooted(other))
+
+
+@lru_cache(maxsize=256)
+def _told_of(_digest: str) -> list[bool]:
+    """Where what is told of two calculations once is kept (_one_by_now)."""
+    return []
+
+
+def _one_by_now(view: KnowledgeSnapshot, a: Any, b: Any) -> bool:
+    """`_one_figure`, told once for all it is told from: a question reads its words several times
+    over, each time on a copy of the same knowledge, and telling it computes both on rows
+    (0.1 s)."""
+    told_from = view.model_dump_json(exclude={"terms"}) + json.dumps([a, b], default=str)
+    kept = _told_of(hashlib.blake2b(told_from.encode(), digest_size=20).hexdigest())
+    if not kept:
+        kept.append(_one_figure(view, a, b))
+    return kept[0]
+
+
+def _is_otherwise(
+    view: KnowledgeSnapshot, d: DocumentDefinition, others: Iterable[DocumentDefinition]
+) -> bool:
+    """Whether a document that was found to read the word of `d` otherwise (`read_otherwise`)
+    does so still. That is told once, as `d` is read; the other may be read again after it, with
+    what `d` says beside it, and come to the same: the two are one then, and what `d` keeps of it
+    is no longer so (2026-12-29: a handbook's figure and a memo's of it, one to the last number,
+    and a question by its name was given neither). One that holds nothing by now took nothing
+    back."""
+    if d.calculation is None or not d.calculation.otherwise:
+        return False
+    of: dict[str, list[Any]] = {}
+    for o in others:
+        if o.document_id in d.calculation.otherwise and same_word(o, d) and not o.by_rule:
+            its, read_ = of.setdefault(o.document_id, []), o.calculation
+            if read_ is None or read_.why != "read_together":
+                its.append(read_.held if read_ is not None else None)
+    held = d.calculation.held
+    return not all(
+        its and all(x and _one_by_now(view, held, x) for x in its) for its in of.values()
+    )
 
 
 def as_read(
@@ -323,8 +370,8 @@ def as_read(
         return None
     if held.id != document_id(d.document_id, d.word) or not held.whole:
         return None
-    # Another document defines the word and was read otherwise: theirs is to settle first.
-    if any(o.document_id in d.calculation.otherwise and same_word(o, d) for o in others):
+    # Another document defines the word and is read otherwise: theirs is to settle first.
+    if _is_otherwise(snapshot, d, others):
         return None
     pinned = {w: said for w, said in d.calculation.written_with.items() if w != OF_ANOTHER}
     # What its document says of its word now, in every statement of it: read of one, it
@@ -339,7 +386,11 @@ def as_read(
     now = {word: defining(of) for word, of in stated.items()}
     if any(not now[word] or said_by(now[word]) != said for word, said in pinned.items()):
         return None
-    if any(map(_read_apart, now.values())):
+    if any(_read_apart(of, snapshot) for of in now.values()):
+        return None
+    # What its document works out in numbers otherwise than it rules is open, and what is made
+    # of it.
+    if any(o.example_apart for of in (d.parts, *now.values()) for o in of):
         return None
     # What its document counts from a day on, whatever is made of it is counted from that day too.
     since = [None, held.since.rows] if held.since is not None else [None]
@@ -460,8 +511,10 @@ def takes_as_held(snapshot: KnowledgeSnapshot, read: ReadCalculation, of: ReadCa
         return any(isinstance(x, Expression) and figures_alike(x, other.figure, days) for x in made)
     if other.of_things() or other.over is not None:
         return alike(snapshot, held, other)
-    whens = [b.when for b in other.labels.branches] if other.labels is not None else []
-    kept = [other.condition] if other.condition is not None else whens
+    kept = [other.condition] if other.condition is not None else []
+    if other.labels is not None:
+        whens = [b.when for b in other.labels.branches]
+        kept = [*whens, ConditionTree(none_of=whens)]  # the class of all the rest is one of them
     return any(_keeps(held, c, days) for c in kept)
 
 
@@ -499,24 +552,82 @@ def _of_many_rows(held: HeldDefinition) -> Iterator[list[Measure]]:
 
 
 def _keeps(held: HeldDefinition, c: Condition | ConditionTree, days: Set[tuple[str, str]]) -> bool:
-    """Whether some rows a calculation counts are kept by `c`, by what is said of the columns `c`
-    reads: beside it others may keep fewer of them."""
+    """Whether some rows a calculation counts are kept by `c`, or are the rest of those `c` keeps
+    (_leave_out, _among_others), by what is said of the columns `c` reads: beside it others may
+    keep fewer of them."""
     read = {*condition_columns(c)}
     beside: list[Sequence[Condition | ConditionTree]] = [
         m.filters for part in held.each_part() for _, m in _walk(part) if isinstance(m, Measure)
     ]
-    beside += [rows.filters for rows in held.of_things()]
+    for rows in held.of_things():
+        beside += [rows.filters, *(m.filters for m in come_to(rows.table, rows.having))]
     whens = [b.when for b in held.labels.branches] if held.labels is not None else []
-    beside += [
-        x.all_of if isinstance(x, ConditionTree) and x.all_of else [x]
-        for x in (held.condition, *whens)
-        if x is not None
-    ]
-    for each in beside:
+    beside += [[x] for x in (held.condition, *whens) if x is not None]
+    for each in (said for x in beside for said in _said_together(x)):
         of_those = [x for x in each if read.issuperset(condition_columns(x))]
-        if of_those and conditions_alike(ConditionTree(all_of=of_those), c, days):
+        if not of_those:
+            continue
+        if (
+            conditions_alike(ConditionTree(all_of=of_those), c, days)
+            or _leave_out(of_those, c, days)
+            or _among_others(of_those, c, days)
+        ):
             return True
     return False
+
+
+def _said_together(
+    said: Sequence[Condition | ConditionTree],
+) -> Iterator[Sequence[Condition | ConditionTree]]:
+    """What is said of a row all at once, and so in each part of it: a belt is left out where it is
+    worn and before May. Of what a row may be any of, a list of values too, each is what the
+    others are not."""
+    yield said
+    for x in said:
+        if isinstance(x, Condition):
+            if x.op in ("in", "not in") and isinstance(x.value, list):
+                each = [x.model_copy(update={"op": "=", "value": value}) for value in x.value]
+                yield [ConditionTree(none_of=[one]) for one in each]
+            continue
+        if x.all_of:
+            yield from _said_together(x.all_of)
+        for either in (x.any_of, x.none_of):
+            if either:
+                yield [ConditionTree(none_of=[one]) for one in either]
+            for one in either:
+                yield from _said_together([one])
+
+
+def _among_others(
+    kept: Sequence[Condition | ConditionTree],
+    c: Condition | ConditionTree,
+    days: Set[tuple[str, str]],
+) -> bool:
+    """Whether those `kept` leave out are the rows `c` keeps and others: worn belts, and those on
+    trial. A limit that leaves out part of what `c` keeps is another."""
+    out = [ConditionTree(none_of=[x]) for x in kept]
+    its = [x for x in out if conditions_alike(ConditionTree(all_of=[x, c]), x, days)]
+    return bool(its) and conditions_alike(ConditionTree(any_of=its), c, days)
+
+
+def _leave_out(
+    kept: Sequence[Condition | ConditionTree],
+    c: Condition | ConditionTree,
+    days: Set[tuple[str, str]],
+) -> bool:
+    """Whether `kept` are the rows `c` leaves out: a sound belt is any that is not worn, and takes
+    what a worn one is just as that is held (2026-12-29: nine readings of such a word wrote so,
+    all alike, and were put aside for it). What `c` says besides of the rows of both, the belts
+    in use alone, is said of these as it is."""
+    said = c.all_of if isinstance(c, ConditionTree) and c.all_of else [c]
+    own = [x for x in said if not any(conditions_alike(x, y, days) for y in kept)]
+    if not own:
+        return False
+    both = [x for x in said if not any(x is y for y in own)]
+    rest = ConditionTree(none_of=[ConditionTree(all_of=own)])
+    return conditions_alike(
+        ConditionTree(all_of=[*kept]), ConditionTree(all_of=[*both, rest]), days
+    )
 
 
 def _so(c: Condition | ConditionTree, number: Set[Any], signs: Collection[str]) -> bool:
@@ -1032,6 +1143,10 @@ class Fault:
     asks: frozenset[str] = frozenset()
 
 
+# Writes a record of a definition, None where it writes none: by all it is told, and what of that
+# it is asked of (Fault.asks).
+type _Asks = Callable[[list[dict[str, Any]], Set[str]], dict[str, Any] | None]
+
 TOOL = "record_calculation"
 # The numbers no words need to write: an indicator's 1 and 0, the 0 and -1 of a sign.
 _ZERO, _ONE = Decimal(0), Decimal(1)
@@ -1097,27 +1212,80 @@ def read(
     another definition, or by what a rule says, the question of an earlier reading that it
     answers (core.documents.open_answers): each is given with it, that definition though no word
     of `d` names it. `kept`: what code holds of all these, which it is read without."""
-    view = with_field_columns(snapshot)
+    each: list[list[Wrote]] = []
+
+    def ask(messages: list[dict[str, Any]], asked: Set[str]) -> dict[str, Any] | None:
+        record = _asked(client, model_id, shown, messages)
+        if len(messages) == 1:  # another reading, and not one told what is wrong with it
+            each.append([])
+        each[-1].append(Wrote(record, frozenset(asked)))
+        return record
+
+    found = _by_records(ask, snapshot, d, others, rules, headings or {}, read_rows, answers, kept)
+    if each:
+        names = [[name for wrote in its for name in _names_in(wrote.record)] for its in each]
+        found.also_called = names_found(d.word, own_words(d), names)
+        if found.held is None:
+            found.carried = _not_unchanged(len(rules), [its[-1].record for its in each])
+    found._wrote = each
+    return found
+
+
+class _NotAsked(Exception):
+    """More is asked of a reading now than was when it was written."""
+
+
+def read_of_answers(
+    snapshot: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    others: Sequence[DocumentDefinition],
+    rules: Sequence[Rule],
+    wrote: Sequence[Sequence[Wrote]],
+    headings: Mapping[str, str] | None = None,
+    read_rows: asked_relations.ReadRows | None = None,
+    answers: Mapping[str, str] = MappingProxyType({}),
+    kept: KeptByCode = NONE_KEPT,
+) -> ReadCalculation | None:
+    """What the checks of now make of what the readings of `d` wrote once (ReadCalculation._wrote),
+    asking no model: each record is held to the same words as if it had just been written, after
+    what was wrong with the one before it. None where more is asked now than was then: whoever
+    wrote it has not answered that. The rest is as `read` takes it."""
+    readings = iter(wrote)
+    its: Iterator[Wrote] = iter(())
+
+    def ask(messages: list[dict[str, Any]], asked: Set[str]) -> dict[str, Any] | None:
+        nonlocal its
+        if len(messages) == 1:
+            its = iter(next(readings, ()))
+        if (then := next(its, None)) is None or not asked <= then.asked:
+            raise _NotAsked
+        return then.record
+
+    try:
+        return _by_records(
+            ask, snapshot, d, others, rules, headings or {}, read_rows, answers, kept
+        )
+    except _NotAsked:
+        return None
+
+
+def _by_records(
+    ask: _Asks,
+    snapshot: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    others: Sequence[DocumentDefinition],
+    rules: Sequence[Rule],
+    headings: Mapping[str, str],
+    read_rows: asked_relations.ReadRows | None,
+    answers: Mapping[str, str],
+    kept: KeptByCode,
+) -> ReadCalculation:
+    """What the readings of `d` come to, each record of them written by `ask` (read)."""
     named, apart = each_as_one(named_in(snapshot, d, others, also=answers))
     if apart:
         return ReadCalculation(why="ambiguous_dependency", detail=apart)
-    names: list[list[OtherName]] = []
-    last: list[dict[str, Any] | None] = []  # what each reading wrote last
-
-    def ask(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
-        wrote = _asked(client, model_id, shown, messages)
-        if len(messages) == 1:  # another reading, and not one told what is wrong with it
-            names.append([])
-            last.append(None)
-        names[-1] += _names_in(wrote)
-        last[-1] = wrote
-        return wrote
-
-    found = _of_readings(ask, view, d, named, rules, headings or {}, read_rows, answers, kept)
-    found.also_called = names_found(d.word, own_words(d), names)
-    if found.held is None:
-        found.carried = _not_unchanged(len(rules), last)
-    return found
+    view = with_field_columns(snapshot)
+    return _of_readings(ask, view, d, named, rules, headings, read_rows, answers, kept)
 
 
 def _not_unchanged(rules: int, wrote: Sequence[dict[str, Any] | None]) -> list[int]:
@@ -1139,7 +1307,7 @@ def _names_in(wrote: dict[str, Any] | None) -> list[OtherName]:
 
 
 def _of_readings(
-    ask: Callable[[list[dict[str, Any]]], dict[str, Any] | None],
+    ask: _Asks,
     view: KnowledgeSnapshot,
     d: DocumentDefinition,
     named: Sequence[DocumentDefinition],
@@ -1564,13 +1732,18 @@ def _of_one_column(
     return each and not _read_apart(stated)
 
 
-def _read_apart(stated: Sequence[DocumentDefinition]) -> bool:
+def _read_apart(
+    stated: Sequence[DocumentDefinition], view: KnowledgeSnapshot | None = None
+) -> bool:
     """Whether documents that define a word in words of their own are no longer one: one was
-    read to nothing held, or to another figure than another of them."""
+    read to nothing held, or to another figure than another of them. With a `view`, whether they
+    are so as they are read now (_is_otherwise)."""
     of = {o.document_id for o in stated}
     if not any(o.calculation and of.intersection(o.calculation.otherwise) for o in stated):
         return False
-    return not _one_in_words(stated)
+    if _one_in_words(stated):
+        return False
+    return view is None or any(_is_otherwise(view, o, stated) for o in stated)
 
 
 def sentences(d: DocumentDefinition) -> list[DocumentDefinition]:
@@ -1637,20 +1810,23 @@ def _given(
     kept: KeptByCode = NONE_KEPT,
 ) -> dict[str, Any]:
     """What the model is given of a definition: its words, or each of its statements by its
-    number and the heading it stands under; the others it names; the rules by their number; of
-    each of those that `answers` a question, that question; and what of them code holds."""
+    number, with the heading they stand under; the others it names; the rules by their number, with
+    theirs; of each of those that `answers` a question, that question; and what of them code
+    holds."""
 
     def answering(what: str) -> dict[str, str]:
         return {"answers": answers[what]} if what in answers else {}
 
     told = sentences(d)
+    under = [{"at": at} if at else {} for at in headings_of(d, headings)]
     given: dict[str, Any] = {
         "word": d.word,
+        **(under[0] if len(told) == 1 else {}),
         "definition": own_words(d)
         if len(told) == 1
         else [
-            {"n": n} | ({"at": at} if (at := _under(s, headings)) else {}) | {"says": own_words(s)}
-            for n, s in enumerate(told, 1)
+            {"n": n} | at | {"says": own_words(s)}
+            for n, (s, at) in enumerate(zip(told, under, strict=True), 1)
         ],
         "others": [{"word": o.word, "definition": own_words(o)} | answering(o.word) for o in named],
     }
@@ -1659,7 +1835,8 @@ def _given(
     if rules:
         given["rules"] = [
             {"n": n, "says": r.says}
-            | ({"quote": r.quote} if r.quote else {})
+            | ({"quote": shown} if (shown := r.shown()) else {})
+            | ({"at": r.at} if r.at else {})
             | ({"document": r.of} if r.of else {})
             | ({"about": r.about} if r.about else {})
             | ({"kinds": r.kinds} if r.kinds else {})
@@ -1668,6 +1845,17 @@ def _given(
             for n, r in enumerate(rules, 1)
         ]
     return given
+
+
+def headings_of(d: DocumentDefinition, headings: Mapping[str, str]) -> list[str]:
+    """What each statement of a definition (`sentences`) stands under. One whose words are said in
+    several places, each of theirs: what is ruled of one of those is ruled of it."""
+    said = {id(p): _flat(own_words(p)) for p in d.parts}
+    found = []
+    for s in sentences(d):
+        alike = [_under(p, headings) for p in d.parts if said[id(p)] in said[id(s)]]
+        found.append("; ".join(dict.fromkeys(filter(None, alike))))
+    return found
 
 
 def _under(statement: DocumentDefinition, headings: Mapping[str, str]) -> str:
@@ -1689,7 +1877,7 @@ def _as_told(unread: NotRead, named: Sequence[DocumentDefinition]) -> str:
 
 
 def _once(
-    ask: Callable[[list[dict[str, Any]]], dict[str, Any] | None],
+    ask: _Asks,
     view: KnowledgeSnapshot,
     d: DocumentDefinition,
     named: Sequence[DocumentDefinition],
@@ -1720,7 +1908,7 @@ def _once(
     told: set[str] = set()
     answered: set[str] = set()
     while True:
-        wrote = ask(messages)
+        wrote = ask(messages, answered)
         if wrote is None:
             return ReadCalculation(why="unwritten")
         found = held_to_words(view, d, named, wrote, rules, headings, answered)
@@ -1926,6 +2114,7 @@ def held_to_words(
         return [Fault("form", f"it is not of the tool's form ({said})")]
     # A table by its name is that table, where one table alone has the name.
     record = _of_the_word(canonical_tables(record, written_ids(view)), d.word)
+    record = _of_the_rules(record, (d, *named), rules)
     written_with = {o.word: says(o) for o in named}
     if (said_in_all := says(d)) != says(d.parts[0]):
         written_with[document_id(d.document_id, d.word)] = said_in_all
@@ -2158,10 +2347,12 @@ def _told_anew(
     of its rows, with what of it does not hold; the clause itself, where no spec has it: a quarter
     or a year of a thing's rows, and rows of no date of their own. Where a thing is held to a
     number and the reading does not say that it is told anew, it is asked once: "three stays or
-    more" of a month is not so of a year."""
+    more" of a month is not so of a year. Not of one that says its days itself (_says_its_days):
+    asked of "three stays or more in the last 5 months", a reading that had them left them out."""
     said, limits = reading.record.anew, reading.limits
     if said is None:
-        told = dict.fromkeys(x.of.sql for x in limits if not (any_or_none(x) or x.of.ever))
+        open_ = [x for x in limits if not (any_or_none(x) or x.of.ever or _says_its_days(x))]
+        told = dict.fromkeys(x.of.sql for x in open_)
         if not told or _ANEW in answered:
             return None, []
         asked = (
@@ -2193,6 +2384,42 @@ def _told_anew(
     if dates is None:
         return clause, []
     return (None, faults) if faults else (Anew(said.each, dates), [])
+
+
+def _says_its_days(limit: Limit) -> bool:
+    """Whether what EACH tells of a thing says itself of which days its rows are: each aggregate
+    in it is of the rows from a day on, by a date of their own. A last day alone ("due by today")
+    leaves open how far back they go."""
+    rows = limit.of.figures()
+    return bool(rows) and all(any(_kept_from(c, m.table) for c in m.filters) for m in rows)
+
+
+def _kept_from(c: Condition | ConditionTree, table: str | None) -> bool:
+    """Whether a condition keeps the rows of a table from one day on: a day or a year written out,
+    or a day counted from the one a question is asked."""
+    if isinstance(c, Condition):
+        value = c.value[0] if isinstance(c.value, list) and c.value else c.value
+        if c.table != table or c.op not in (">=", ">", "=", "between"):
+            return False
+        part = split(c.column)
+        return part[1] is _WHOLE_YEAR if part else _DAY_WRITTEN.match(str(value)) is not None
+    if c.all_of:
+        return any(_kept_from(x, table) for x in c.all_of)
+    lasted = c.compared.expression.elapsed if c.compared is not None else None
+    if c.compared is None or lasted is None:
+        return False
+    # So long after the day at least, or so long before it at most.
+    for day, of, ops in (
+        (lasted.start, lasted.end, (">=", ">", "=")),
+        (lasted.end, lasted.start, ("<=", "<", "=")),
+    ):
+        if (day.today or day.day is not None) and c.compared.op in ops:
+            return {x.table for _, x in _walk(of) if isinstance(x, ColumnRef)} == {table}
+    return False
+
+
+# A day as a condition on a date writes it, and the part of a date that says which days alone.
+_DAY_WRITTEN, _WHOLE_YEAR = re.compile(r"\d{4}-\d{2}-\d{2}"), PARTS["year"]
 
 
 def _dates_of_each(
@@ -2336,6 +2563,35 @@ def _of_the_word(record: Record, word: str) -> Record:
     if only.unset or _of_the_rest(only) or _letters(only.name) != _letters(word):
         return record
     return record.model_copy(update={"kind": "condition", "condition": only.condition})
+
+
+def _of_the_rules(
+    record: Record, of: Sequence[DocumentDefinition], rules: Sequence[Rule]
+) -> Record:
+    """A record with each clause it leaves out as the words have it. A rule is shown from where its
+    paragraph begins (Rule.before), and who leaves one out copies the line it stands in, with the
+    bar of its table or what the paragraph is of, which are no words of the rule: the clause is
+    what it says of the rules there. One that says nothing of them is none: what stands before a
+    rule tells where that stands, and nothing is asked of it. Told back as no words of theirs, such
+    clauses were in one telling of four (2026-12-29)."""
+    from core.query.definition_choice import word_forms
+
+    theirs = [words for o in of for words in (own_words(o), *word_forms(o.word))]
+    left_out: list[LeftOut] = []
+    for clause in record.left_out:
+        shown = [r.shown() for r in rules if clause.quote in r.shown()]
+        if not shown or any(clause.quote in words for words in theirs):
+            left_out.append(clause)
+            continue
+        said: dict[str, None] = {}
+        for passage in shown:
+            start = passage.index(clause.quote)
+            for own in (r.quote or r.says for r in rules):
+                if (at := passage.find(own)) >= 0:
+                    until = min(start + len(clause.quote), at + len(own))
+                    said[passage[max(start, at) : until].strip()] = None
+        left_out += [clause.model_copy(update={"quote": x}) for x in said if _letters(x)]
+    return record.model_copy(update={"left_out": left_out})
 
 
 def _as_text(error: Any) -> bool:

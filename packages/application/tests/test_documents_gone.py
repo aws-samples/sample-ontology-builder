@@ -451,7 +451,8 @@ def test_a_term_adopted_from_a_page_that_was_replaced_is_read_beside_no_definiti
 
 
 def test_a_page_that_was_replaced_is_no_document_a_memo_changes(monkeypatch, service):  # noqa: F811
-    """What it defines is read again for no memo that rules of its word."""
+    """What it defines is read again for no memo that rules of its word, and is among the
+    definitions the project's people are shown no more."""
     world = World(monkeypatch, "en", service)
     head, first = prepared(service, {"how.md": "# How\n-"})
     analyzed(service, first)
@@ -465,9 +466,15 @@ def test_a_page_that_was_replaced_is_no_document_a_memo_changes(monkeypatch, ser
     world.documents.put_new(memo)
     ruled(world.reader, "memo", {world.off: "Bench"}, "A bench.")
     assert sorted(world.pipeline._changed_by(memo)) == sorted(["guide", page.id])
+
+    def defining() -> set[str]:
+        intake, shown = world.pipeline.expansion, world.pipeline._shown
+        return {d.document_id for d in intake.definitions("p", shown)}
+
+    assert defining() == {"guide", page.id}
     _, second = prepared(service, {"how.md": "# How\nother"}, head.id)
     analyzed(service, second)
-    assert world.pipeline._changed_by(memo) == ["guide"]
+    assert world.pipeline._changed_by(memo) == ["guide"] and defining() == {"guide"}
 
 
 # What a paper says of the figure in passing, ruling nothing of it.

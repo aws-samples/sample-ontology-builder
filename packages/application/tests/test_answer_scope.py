@@ -867,6 +867,30 @@ def test_an_answer_is_shown_while_its_reader_may_read_the_documents_it_was_read_
     assert answer_scope.within_scope(question, EVERYTHING, reads) is question
 
 
+def test_what_a_document_works_out_is_told_to_nobody_who_may_not_read_it_since():
+    """An answer says what the case in a document comes to by either way of counting. Of the
+    document taken from its reader, nothing is left of the answer; of a table, its rows are."""
+    from core.query.notes import note
+
+    told = note("figure.document_example_apart", word="Fee", by_rule="12.50", written="10.00")
+    question = answered(
+        f"SELECT sum(amount) AS n FROM {SALES}", document_definitions={"guide#w": "d"}, notes=[told]
+    ).model_copy(
+        update={"answered_within": AnsweredScope(tables=["dw.x", SALES], documents=[GUIDE])}
+    )
+
+    def served(*tables: str, documents: tuple[str, ...] = (GUIDE,)) -> Question:
+        scope = DataScope(tables=frozenset(tables), documents=frozenset(documents))
+        return answer_scope.within_scope(question, scope, LEGACY)
+
+    assert served(SALES, "dw.x").answer.notes == [told]
+    fewer = served(SALES)
+    assert fewer.answer.rows == [["4242"]] and fewer.answer.notes == []
+    gone = served(SALES, "dw.x", documents=())
+    assert gone.withheld == answer_scope.SOURCE and gone.answer is None
+    assert all(n not in x.model_dump_json() for x in (fewer, gone) for n in ("12.50", "10.00"))
+
+
 def test_a_comparison_made_with_more_documents_than_its_reader_reads_withholds_the_question():
     sql = f"SELECT sum(amount) AS n FROM {SALES}"
     question = answered(sql).model_copy(

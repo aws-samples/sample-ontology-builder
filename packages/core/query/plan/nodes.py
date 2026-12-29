@@ -392,6 +392,8 @@ class SemiJoin(Part):
     inside: BoundInside | None = None
     # Definition table rows_in.period: the other rows' own days (their `other` plan reads them).
     period: BoundPeriod | None = None
+    # Definition table rows_in.time: their conditions say their days, not the question's period.
+    days_said: bool = False
     # Definition table rows_in.having, rows_in.made: the subjects whose other rows come to so much.
     having: BoundHaving | BoundComing | None = None
     # The relationships `mine` and `theirs` are read by, where each is one of several (OneOf).

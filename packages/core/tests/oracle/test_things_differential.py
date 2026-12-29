@@ -48,6 +48,7 @@ SENT_BACK = {"rows_in.not_yet": "a day, a week or a month the data does not reac
 NOT_COVERED = {
     "gap.same_moment": "which of two rows of one moment is the one before",
     "over.uncovered_period": "an inner question of days the data does not reach",
+    "condition.unreachable": "a column of a thing the rows name by two columns, neither told",
 }
 # The least share of each case both sides answer and answer alike.
 LEAST = {case: 0.7 for case in (*THINGS_CASES, *TOLD_CASES)} | {"left": 0.0}

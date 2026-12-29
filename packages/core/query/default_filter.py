@@ -417,20 +417,6 @@ def _level_tables(snapshot: KnowledgeSnapshot, level: Any) -> set[str]:
     return found - {"", "over"}
 
 
-def _rows_ins(written: dict[str, Any]) -> list[dict[str, Any]]:
-    """Every rows_in of a spec written as JSON: the spec's, its figures', its breakdowns'
-    and its inner query's (and its figures')."""
-    found = list(written.get("rows_in") or [])
-    for m in written.get("measures") or []:
-        found += m.get("rows_in") or []
-    for d in written.get("dimensions") or []:
-        if d.get("rows_in"):
-            found.append(d["rows_in"])
-    if written.get("over"):
-        found += _rows_ins(written["over"])
-    return found
-
-
 def _is_rows_in(written: dict[str, Any]) -> bool:
     """Whether a part of a spec written as JSON is a RowsIn: no other has what its rows come to."""
     return "having" in written
@@ -448,8 +434,9 @@ def _asked(written: Any) -> list[dict[str, Any]]:
 
 def _rows_elsewhere(written: Any) -> list[dict[str, Any]]:
     """Every row elsewhere a spec written as JSON asks of (_asked), wherever it stands: each
-    rows_in (_rows_ins), and what a condition asks (ConditionTree.thing_rows), alone or among
-    others, of a figure, in a label or a case, of an inner query, of other rows elsewhere."""
+    rows_in, of the question, a figure, a breakdown or an inner query, and what a condition asks
+    (ConditionTree.thing_rows), alone or among others, of a figure, in a label or a case, of other
+    rows elsewhere."""
     return [x for r in _asked(written) for x in [r, *_rows_elsewhere([*r.values()])]]
 
 

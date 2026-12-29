@@ -19,8 +19,10 @@ from test_open_classes import answered, by, limit, record, spec, typical
 from test_query_semantics import snapshot
 from test_same_rows import measured
 
+from core.documents.model import ExampleApart
 from core.knowledge.document_definitions import (
     OF_ANOTHER,
+    CalculationLack,
     DocumentDefinition,
     ReadCalculation,
     SettledRelation,
@@ -32,6 +34,7 @@ from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query import definition_meaning
 from core.query import document_calculation as dc
+from core.query.calculation_review import questions
 from core.query.definition_choice import (
     document_terms,
     formulas_of,
@@ -39,6 +42,7 @@ from core.query.definition_choice import (
     with_document_held,
 )
 from core.query.definition_meaning import compared, forms_of, one_of_documents
+from core.query.definitions_read import read_with
 from core.query.document_held import document_id
 from core.query.held import HeldDefinition, held_in
 
@@ -119,6 +123,16 @@ def ruled(d: DocumentDefinition, guests: str) -> DocumentDefinition:
     held = json.loads(json.dumps(d.calculation.held))
     held["measures"][0]["filters"][0]["value"] = guests
     return d.model_copy(update={"calculation": d.calculation.model_copy(update={"held": held})})
+
+
+def parted(d: DocumentDefinition, *others: str) -> DocumentDefinition:
+    """The definition with what was found when it was read: those documents read its word
+    otherwise."""
+    found = d.calculation.model_copy(update={"otherwise": [*others]})
+    return d.model_copy(update={"calculation": found})
+
+
+NOT_HELD = ReadCalculation(why="open")
 
 
 def in_words(said: Said, words: str, of: str = "memo", **extra: Any) -> DocumentDefinition:
@@ -281,6 +295,122 @@ def test_one_sentence_in_two_documents_is_one_while_the_rules_of_both_leave_it_s
     [term] = view.terms
     assert (term.source, term.documents) == (f"document:{both[0].document_id}", [])
     assert list(held_in(view)) == [document_id("guide", said.word)] * (order == 1)
+
+
+@LANGUAGES
+@ORDERS
+@pytest.mark.parametrize("found", ["guide", "memo", "guide memo"])
+def test_two_found_apart_are_one_once_both_are_read_to_one_thing(said, order, found):
+    """2026-12-29: a handbook's figure was read while a memo's was another still. The memo's was
+    read after it, by the rules of both, to the same; the handbook's kept what was found of it
+    then, and a question by the word was given neither."""
+    ours, theirs = guide(said), memo(said, said.again)
+    ours = parted(ours, "memo") if "guide" in found else ours
+    theirs = parted(theirs, "guide") if "memo" in found else theirs
+    both = [ours, theirs][::order]
+    assert all(dc.as_read(HOTEL, d, both) is not None for d in both)
+    view = asked(said.ask, *both)
+    [term] = view.terms
+    assert term.documents == [d.document_id for d in both]
+    assert [*held_in(view)] == [document_id(both[0].document_id, said.word)]
+    assert noted(view, said.ask) == [", ".join(d.document_name for d in both)]
+    # Who may read one of them is told by that alone, as before.
+    for of in ("guide", "memo"):
+        theirs_alone = asked(said.ask, *both, reads=of)
+        assert [*held_in(theirs_alone)] == [document_id(of, said.word)]
+        assert theirs_alone.terms[0].documents == []
+
+
+@LANGUAGES
+@ORDERS
+def test_two_found_apart_are_neither_while_they_are(said, order):
+    """What the other holds now is another figure, or nothing: not read since, or left open. Of a
+    form only another release knows, nothing is known."""
+    ours = parted(guide(said), "memo")
+    unread = in_words(said, said.again)
+    of_another_form = memo(said, said.again)
+    of_another_form.calculation.held["kind"] = "a kind of later"
+    note = read_to(in_words(said, said.other, of="note"), average("3"))
+    for theirs in (
+        [memo(said, said.other, "3")],
+        [unread],
+        [unread.model_copy(update={"calculation": NOT_HELD})],
+        [of_another_form],
+        # It is one with the first of two that part from it, and not with the other.
+        [memo(said, said.again), note],
+    ):
+        found = parted(ours, *(d.document_id for d in theirs))
+        each = [found, *theirs][::order]
+        assert dc.as_read(HOTEL, found, each) is None
+        view = asked(said.ask, *each)
+        assert held_in(view) == {} and view.terms == []
+    # A document that defines the word by nothing now is no other one, and one that was not found
+    # to part from it is not asked here.
+    other_word = memo(said._replace(word=said.gap[0]), said.other, "3")
+    by_rule = memo(said, said.other, "3")
+    by_rule._by_rule = "another"
+    for theirs in ([], [other_word], [by_rule], [memo(said, said.again), note]):
+        assert dc.as_read(HOTEL, ours, [ours, *theirs][::order]) is not None
+
+
+@LANGUAGES
+@ORDERS
+@pytest.mark.parametrize(
+    ("second", "stands"),
+    [
+        # What it states a second time is read with the first, and kept there.
+        (ReadCalculation(why="read_together"), True),
+        (NOT_HELD, False),
+        (None, False),
+        ("3", False),
+    ],
+)
+def test_one_found_apart_is_one_once_all_the_other_states_is(said, order, second, stands):
+    ours, theirs = parted(guide(said), "memo"), memo(said, said.again)
+    more = in_words(said, said.other)
+    if second == "3":
+        more = read_to(more, average("3"))
+    else:
+        more = more.model_copy(update={"calculation": second})
+    assert (dc.as_read(HOTEL, ours, [ours, *[theirs, more][::order]]) is not None) is stands
+    # With what it was read to gone, what is left of it says nothing of what it is.
+    assert dc.as_read(HOTEL, ours, [ours, more]) is None
+
+
+def test_what_two_found_apart_are_now_is_told_once_for_what_it_is_told_from(monkeypatch):
+    """A question asks it of its words several times over, each time on a copy of the same
+    knowledge, and telling it computes both on rows."""
+    said = SAID["en"]
+    ours, theirs = parted(guide(said), "memo"), memo(said, said.again)
+    told: list[bool] = []
+    real = dc._one_figure
+
+    def counted(*of):
+        told.append(real(*of))
+        return told[-1]
+
+    monkeypatch.setattr(dc, "_one_figure", counted)
+    dc._told_of.cache_clear()
+    for terms in ([], [adopted(theirs)], []):
+        copy_ = HOTEL.model_copy(update={"terms": terms})
+        assert dc.as_read(copy_, ours.model_copy(deep=True), [theirs]) is not None
+    assert told == [True]
+    # Another reading of either, or another catalog, is told of anew.
+    assert dc.as_read(HOTEL, ours, [ruled(theirs, "3")]) is None
+    assert dc.as_read(HOTEL, ruled(ours, "3"), [theirs]) is None
+    assert told == [True, False, False]
+    [stays] = HOTEL.tables
+
+    def without(name: str) -> KnowledgeSnapshot:
+        fewer = [c for c in stays.columns if c.name != name]
+        return HOTEL.model_copy(update={"tables": [stays.model_copy(update={"columns": fewer})]})
+
+    assert dc.as_read(without("rebate"), ours, [theirs]) is not None and len(told) == 4
+    # Of one that shows none of what they are read on, as to who is kept to less, nothing is told.
+    assert dc.as_read(without("guests"), ours, [theirs]) is None
+    told.clear()
+    # What was found of no other is not asked.
+    assert dc.as_read(HOTEL, guide(said), [theirs]) is not None and told == []
 
 
 @LANGUAGES
@@ -584,11 +714,13 @@ def test_a_figure_made_of_the_word_is_read_with_it_as_its_documents_are(said, or
     assert dc.as_read(HOTEL, gap, [gap, same, ours]) is not None
     for now in ([ours], [same], [ours, other], [ours, same, memo(said, said.other, "3", of=1)]):
         assert dc.as_read(HOTEL, gap, [gap, *now]) is None
-    # Read again to another thing, or to nothing held, neither is sure of what the word is.
+    # Read again to another thing, or to nothing held, neither is sure of what the word is. Read
+    # to one thing after that, both are, whatever one was found to be before.
     for one_, two in ((ours, same), (same, ours)):
-        now = one_.calculation.model_copy(update={"otherwise": [two.document_id]})
-        parted = one_.model_copy(update={"calculation": now})
-        assert dc.as_read(HOTEL, gap, [gap, parted, two]) is None
+        now = parted(one_, two.document_id)
+        for then in (ruled(two, "3"), two.model_copy(update={"calculation": NOT_HELD})):
+            assert dc.as_read(HOTEL, gap, [gap, now, then][::order]) is None
+        assert dc.as_read(HOTEL, gap, [gap, now, two][::order]) is not None
     # A remark changes nothing of what was read, and one read as such at first may define it.
     alone = gap_of(said, ours)
     assert dc.as_read(HOTEL, alone, [alone, ours, beside][::order]) is not None
@@ -602,9 +734,134 @@ def test_a_word_written_alike_in_two_documents_is_one_whatever_was_read_of_it(sa
     [one], apart = dc.each_as_one([ours, copy_])
     assert apart == [] and one.word == said.word
     gap = gap_of(said, ours, copy_)
-    parted = ours.calculation.model_copy(update={"otherwise": ["memo"]})
-    now = ours.model_copy(update={"calculation": parted})
-    assert dc.as_read(HOTEL, gap, [gap, now, copy_]) is not None
+    assert dc.as_read(HOTEL, gap, [gap, parted(ours, "memo"), copy_]) is not None
+
+
+# ---- a word its document works out in numbers otherwise than it rules --------------------
+
+
+TWO_FIGURES = ExampleApart(by_rule="12.50", written="10.00")
+
+
+def worked_apart(d: DocumentDefinition) -> DocumentDefinition:
+    return d.model_copy(update={"example_apart": TWO_FIGURES})
+
+
+@LANGUAGES
+@ORDERS
+def test_nothing_is_computed_of_a_word_its_document_says_two_things_of(said, order):
+    """Its words are given, and which of the two is meant is its owner's to say."""
+    ours, same = guide(said), memo(said, said.again)
+    apart, gap = worked_apart(ours), gap_of(said, ours)
+    for one, stands in ((ours, True), (apart, False)):
+        view = asked(said.ask, one)
+        assert bool(held_in(view)) == stands
+        [term] = view.terms
+        assert said.guide in term.meaning and term.source == "document:guide"
+        # So with what is made of it, and with what another document says of the word.
+        assert bool(dc.as_read(HOTEL, one, [gap, one][::order])) == stands
+        assert bool(dc.as_read(HOTEL, gap, [gap, one][::order])) == stands
+        assert bool(held_in(asked(said.ask, *[one, same][::order]))) == stands
+        assert bool(forms_of(HOTEL, [one], [])) == stands
+
+
+@LANGUAGES
+def test_a_sentence_its_document_works_out_otherwise_counts_no_rows(said):
+    structure = {
+        "mapped": True, "table": "hotel.stays", "aggregation": "count",
+        "conditions": [where(">=", "2", "guests")],
+    }  # fmt: skip
+    d = definition(said.word, said.guide, usable=True, structure=structure)
+    for one, read in ((d, structure), (worked_apart(d), None)):
+        [given] = asked(said.ask, one)._document_definitions
+        assert (given.structure, given.usable, given.meaning) == (read, bool(read), said.guide)
+        assert given.example_apart == one.example_apart
+        assert bool(forms_of(HOTEL, [one], [])) == bool(read)
+
+
+def told_apart(view: KnowledgeSnapshot, question: str) -> list[dict]:
+    """What an answer to the question says of a word its document works out otherwise."""
+    said = used_definition_notes(view, question)
+    return [n.params for n in said if n.code == "figure.document_example_apart"]
+
+
+@LANGUAGES
+@ORDERS
+def test_an_answer_by_such_a_word_tells_what_the_document_s_own_case_comes_to(said, order):
+    """Whether or not the question was given what it says: passages that are not one are none."""
+    ours, theirs = guide(said), memo(said, said.other, "3")
+    beside = worked_apart(in_words(said, said.other, of="guide"))
+    page = beside.model_copy(update={"citations": ["document:guide#analysis-1/segment-9"]})
+    more = ExampleApart(by_rule="7", written="8")
+    others = theirs.model_copy(update={"example_apart": more})
+    another = page.model_copy(update={"example_apart": more})
+    told = {"word": said.word, "by_rule": "12.50", "written": "10.00"}
+    of_memo = told | {"by_rule": "7", "written": "8"}
+    for each, terms, two in (
+        ([ours], 1, []),
+        ([worked_apart(ours)], 1, [told]),
+        # Where its rule stands, or where the case does; and by both, once.
+        ([ours, beside], 1, [told]),
+        ([ours, page], 0, [told]),
+        ([worked_apart(ours), page], 0, [told]),
+        # Of two cases of one document, one says it.
+        ([worked_apart(ours), another], 0, [told, of_memo][::order][:1]),
+        # By another document alone, and by each of two: alike once.
+        ([ours, worked_apart(theirs)], 0, [told]),
+        ([worked_apart(ours), worked_apart(theirs)], 0, [told]),
+        ([worked_apart(ours), others], 0, [told, of_memo][::order]),
+    ):
+        view = asked(said.ask, *each[::order])
+        assert (len(view.terms), told_apart(view, said.ask)) == (terms, two), each
+        # Nothing of it is said to who asks of something else.
+        assert told_apart(view, "2026-12-29?") == []
+
+
+@LANGUAGES
+@ORDERS
+def test_an_answer_by_what_is_made_of_such_a_word_tells_it_too(said, order):
+    ours, (word, words) = guide(said), said.gap
+    gap = gap_of(said, ours)
+    ask = said.ask.replace(said.word if said.word in said.ask else said.word.lower(), word)
+    for each, two in (
+        ([gap, ours], []),
+        ([gap, worked_apart(ours)], [said.word]),
+        ([worked_apart(gap), ours], [word]),
+    ):
+        view = asked(ask, *each[::order])
+        assert words in view.terms[0].meaning
+        assert [told["word"] for told in told_apart(view, ask)] == two
+    # What is made of a word is no part of what the word is.
+    assert told_apart(asked(said.ask, *each[::order]), said.ask) == []
+
+
+@LANGUAGES
+def test_a_word_the_person_defined_is_theirs_whatever_its_document_works_out(said):
+    mine = TermKnowledge(
+        term=said.word, meaning="-", source="glossary", added_by="u",
+        added_at="2026-12-29T00:00:00Z",
+    )  # fmt: skip
+    view = apply_changes(snapshot([STAYS]), [TermAdd(term=mine)])
+    each = [worked_apart(guide(said))]
+    assert told_apart(asked(said.ask, *each), said.ask) != []
+    assert told_apart(asked(said.ask, *each, view=view), said.ask) == []
+
+
+@LANGUAGES
+def test_its_owner_is_asked_which_of_the_two_the_document_means(said):
+    """Whatever was read of it, or nothing: that comes before all else of it."""
+    ours, asks = guide(said), [{"kind": "example_apart", "by_rule": "12.50", "written": "10.00"}]
+    assert questions(HOTEL, ours) == []
+    left = CalculationLack(name=said.word, why="other", asks="?")
+    for read in (
+        ours.calculation,
+        None,
+        ReadCalculation(why="statements_apart", lacks=[left]),
+        ReadCalculation(why="open", lacks=[left]),
+    ):
+        d = ours.model_copy(update={"calculation": read})
+        assert questions(HOTEL, worked_apart(d)) == asks
+        assert {"kind": "missing", "ask": "?"} in questions(HOTEL, d) or not read or read.held
 
 
 # ---- a person who may read some of the documents ----------------------------------------
@@ -637,6 +894,33 @@ def test_a_person_is_told_by_the_documents_they_may_read_and_of_no_other(said):
     # Who may read both is told as anyone is.
     view = asked(said.ask, ours, memo(said, said.again), reads="guide memo")
     assert view.terms[0].documents == ["guide", "memo"]
+
+
+@LANGUAGES
+@ORDERS
+def test_what_a_document_works_out_is_no_one_s_who_may_not_read_it(said, order):
+    """Neither of its two numbers, nor that there are two: they are told as if it said nothing."""
+    ours, theirs = guide(said), worked_apart(memo(said, said.other, "3"))
+    both = [ours, theirs][::order]
+    for reads in ("guide", "memo", "guide memo"):
+        _, found = held_in_view(HOTEL, both, whole=False, reads=lambda d, of=reads: d in of.split())
+        assert sorted(d.document_id for d in found) == reads.split()
+        given = json.dumps([d.model_dump(mode="json") for d in found])
+        assert all((n in given) == ("memo" in reads) for n in ("12.50", "10.00", "example_apart"))
+    view, alone = asked(said.ask, *both, reads="guide"), asked(said.ask, ours)
+    assert held_in(view) == held_in(alone) != {}
+    assert shown(view, said.ask) == shown(alone, said.ask)
+    # Who may read both is given neither, for the two do not say one thing, and is told of the
+    # memo's; and so is who may read that alone.
+    assert held_in(asked(said.ask, *both)) == {}
+    for reads in ("", "guide memo", "memo"):
+        view = asked(said.ask, *both, reads=reads)
+        [told] = told_apart(view, said.ask)
+        assert (told["by_rule"], told["written"]) == ("12.50", "10.00")
+        assert all(n in shown(view, said.ask) for n in ("12.50", "10.00"))
+        # The answer is kept with the memo, and shown later to nobody who may not read it.
+        read = read_with(view, view._document_definitions, said.ask, "SELECT 1")
+        assert any(key.startswith("memo#") for key in read)
 
 
 def adopted(d: DocumentDefinition) -> TermKnowledge:

@@ -308,7 +308,7 @@ def test_what_may_be_read_two_ways_or_none_is_told_back(sql, told):
 @pytest.mark.parametrize(
     "sql",
     [
-        "DATE_DIFF('month', jobs.opened_at, jobs.finished_at) > 2",
+        "DATE_DIFF('week', DATE(jobs.opened_at), DATE(jobs.finished_at)) > 2",
         "jobs.finished_at <= jobs.opened_at + INTERVAL '2' MONTH",
         # A part of a moment is a column (test_written_parts), a week of one is none.
         "DATE_TRUNC('week', jobs.opened_at) = DATE_TRUNC('week', jobs.finished_at)",

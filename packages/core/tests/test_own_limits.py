@@ -753,14 +753,15 @@ def test_what_is_said_of_a_word_counted_otherwise_is_said_once():
     of_a, of_b = (
         [
             note(DOCUMENTS, word=w, document="d", definition="x"),
+            note("figure.document_example_apart", word=w, by_rule="7", written="8"),
             note("told.number_unheld", term=w, number="7", words="x"),
             note("told.value_unheld", term=w, value="v", words="x"),
             note("told.column_unread", term=w, column="c"),
         ]
         for w in ("a", "b")
     )
-    kept = [other, of_a[3], *of_b]
-    assert said_once([*of_a, *of_b], [other]) == ([of_a[3], *of_b], [other])
+    kept = [other, of_a[-1], *of_b]
+    assert said_once([*of_a, *of_b], [other]) == ([of_a[-1], *of_b], [other])
     assert said_once([other, *of_a, *of_b], []) == (kept, [])
     assert said_once(of_b, of_a) == (of_b, of_a)
-    assert said_once([other], [*of_a, *of_b]) == ([other], [of_a[3], *of_b])
+    assert said_once([other], [*of_a, *of_b]) == ([other], [of_a[-1], *of_b])

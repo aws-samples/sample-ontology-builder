@@ -12,11 +12,12 @@ from test_query_semantics import column, loaded, snapshot, table
 from trino_duckdb import to_duckdb
 
 from core.analysis.json_text import JsonField
+from core.documents.model import ExampleApart
 from core.knowledge.document_definitions import DocumentDefinition, for_questions, formulas
 from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.json_columns import with_field_columns
 from core.query.definition_choice import document_terms, with_document_held
-from core.query.document_held import document_id, minted
+from core.query.document_held import Minted, document_id, minted
 from core.query.held import held_in, reference, shown
 from core.query.plan import compile_plan
 from core.query.plan.held import placed
@@ -239,6 +240,16 @@ def test_a_name_that_is_another_definition_s_word_is_its_formula_composed():
 def test_a_composed_formula_not_minted_says_why(others, why):
     found = minted(KNOWN, SKEW, [SKEW, *others])
     assert found.held is None and found.why == why
+
+
+def test_a_formula_whose_document_works_it_out_otherwise_is_not_minted():
+    """Nor is what another formula makes of it: which figure is meant is its owner's to say."""
+    two = {"example_apart": ExampleApart(by_rule="4", written="5")}
+    depth, skew = DEPTH.model_copy(update=two), SKEW.model_copy(update=two)
+    assert minted(KNOWN, depth, [depth]) == Minted(None, "example_apart")
+    assert minted(KNOWN, SKEW, [SKEW, depth]) == Minted(None, "part_example_apart")
+    assert minted(KNOWN, skew, [skew, DEPTH]) == Minted(None, "example_apart")
+    assert minted(KNOWN, DEPTH, [skew, DEPTH]).held is not None
 
 
 def test_a_name_another_documents_rule_also_has_is_its_definitions():

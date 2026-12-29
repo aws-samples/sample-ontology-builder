@@ -194,6 +194,14 @@ class AttemptState:
         least = relationship(self.may_leave, self.snapshot)
         return left_out_alone(now, self.kept, least, self.unsaid)
 
+    def same_roles(self, again: QuerySpec) -> bool:
+        """Whether a reading taken in place of this one selects the relationships it does, where
+        its roles are locked: only one that does may run."""
+        if not self.roles_locked or self.written is None:
+            return True
+        mine = relationship(self.written, self.snapshot)
+        return all_kept(relationship(again, self.snapshot), mine)
+
     def correction(self) -> SpecFailure | None:
         if self.failed is not None and self.failed[0] is not None and self.written is not None:
             return as_written(self.failed[0], self.written), self.failed[1]

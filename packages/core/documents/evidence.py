@@ -77,6 +77,8 @@ class GivenRule(dict[str, str]):
     groups: bool = False
     # What it says of rows written twice, where code holds it (query/repeated_rows.Upheld).
     repeats: Sequence[Any] = ()
+    # What it says of rows in no figure, where code holds it (query/uncounted_rows.LeftOut).
+    uncounted: Sequence[Any] = ()
     # Its words in the project's other languages, as they were prepared
     # (kept_evidence.Said.texts): for the code to tell a word of the document's by, never
     # among what the writer reads.

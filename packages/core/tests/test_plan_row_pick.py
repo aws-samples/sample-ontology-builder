@@ -233,6 +233,15 @@ def test_a_table_of_no_key_is_cut_by_every_column_read_and_alike_rows_are_one():
     }
 
 
+def test_rows_none_of_whose_columns_is_read_are_one_tied_with_none():
+    """How many snapshots there are of a table of no key, asked as one of its rows: nothing tells
+    one of them from another. It failed on what to say of the ties."""
+    many = {"table": SNAPS, "aggregation": "count", "label": "snapshots"}
+    planned, got = answered(spec(many, top={"n": 1, "rows": True}), known=UNKEYED)
+    assert got == [(5,)] and planned.carried == ()
+    assert not any(code.startswith("top.") for code in said(planned))
+
+
 def test_a_table_of_no_key_reads_the_columns_a_parent_s_figure_leaves_by():
     """A figure of a parent's column reads it by the row's own column its join leaves from."""
     fee = {

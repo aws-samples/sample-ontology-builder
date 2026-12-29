@@ -308,6 +308,8 @@ export default {
     weight: { once: 'once per subject', each: 'once per link', clear: 'Withdraw rule' },
     repeatWeight:
       'If the same {{subject}} appears more than once for a given {{group}}, should the average count it once or once per link?',
+    exampleApart:
+      "The document's rule and its worked example compute '{{word}}' differently. By the rule, the example's numbers give {{by_rule}}, while the example says {{written}}. Which one is right?",
     metricsTitle: 'Compared with metrics',
     metricsLead:
       'This document’s definitions beside the data’s metrics of the same word, compared when the document was analyzed.',

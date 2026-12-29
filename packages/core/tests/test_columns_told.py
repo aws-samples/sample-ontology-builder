@@ -15,6 +15,7 @@ from core.knowledge.columns_told import (
     MOST_SAID,
     SHOWN,
     ColumnSaid,
+    as_told,
     columns_told,
     of_their_columns,
     told_in_view,
@@ -92,6 +93,22 @@ def test_what_a_manual_says_of_a_column_is_said_of_it_by_whoever_reads_it(langua
     # A number of the line the calculation has no use for is not asked of it.
     every = held_to_words(known, word, [], made("AVG(checks.nz_lv)"))
     assert isinstance(every, ReadCalculation) and every.held is not None
+
+
+def test_a_document_is_read_onto_the_codes_and_the_columns_as_the_documents_tell_them():
+    """The names of the codes and the lines of the columns, both; the knowledge itself is as it
+    was."""
+    whole, code = plant(), {"table": CHECKS, "column": "kd_cd", "value": "S", "label": "A strap"}
+    names = {"structure": {"mapped": True, "code_labels": [code]}}
+    held = [line("nz_lv", SAYS["en"]), line("Kinds", "S is a strap.", **names)]
+    for lines in (None, columns_told(whole, held)):
+        view = as_told(whole, held, lines)
+        kind = next(c for c in view.table(CHECKS).columns if c.name == "kd_cd")
+        assert {v: x.meaning for v, x in kind.value_labels.items()} == {"S": "A strap"}
+        assert view._document_columns == told(whole, *held)._document_columns
+    assert as_told(whole, held, {})._document_columns == {}
+    assert whole._document_columns == {} and whole._document_definitions == []
+    assert not any(c.value_labels for c in whole.table(CHECKS).columns)
 
 
 def test_a_line_says_nothing_of_another_column_nor_how_a_number_is_made():
