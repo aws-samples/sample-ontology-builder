@@ -27,6 +27,7 @@ from typing import Any
 import sqlglot
 from sqlglot import exp
 
+from core.query.ontop_depth import shallower
 from core.query.sparql import _algebra, _nodes, _variables
 
 _WHOLE = frozenset({exp.DataType.Type.BIGINT, exp.DataType.Type.INT})
@@ -40,6 +41,8 @@ def without_filled_averages(sparql: str, sql: str, head: str | None) -> tuple[st
     the SQL does not parse, fills none, or the SPARQL asks whether an average is bound."""
     try:
         tree = sqlglot.parse_one(sql, read="trino")
+    except RecursionError:
+        sql, tree = shallower(sql)
     except sqlglot.errors.ParseError:
         return sql, head
     fills = [f for f in tree.find_all(exp.Coalesce) if _fills(f) and _averaged(f.this)]

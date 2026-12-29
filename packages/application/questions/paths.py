@@ -18,7 +18,7 @@ from application.questions.translation_preparation import Preparation, begin
 from core.analysis.athena import QueryFailed, QueryResult
 from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
-from core.knowledge.ontop_rows import ExpandError, expand
+from core.knowledge.ontop_rows import ExpandError, TableAsk, expand
 from core.knowledge.sql import row_rules, without_hidden_rules
 from core.query import given_numbers
 from core.query.asked_outputs import (
@@ -40,6 +40,7 @@ from core.query.lean import Lean
 from core.query.like_named import sql_misread
 from core.query.notes import note, plain, texts
 from core.query.ontop_averages import without_filled_averages
+from core.query.ontop_depth import TooDeep, shallower
 from core.query.ontop_head import (
     PROJECTION_UNREAD,
     ProjectedResult,
@@ -77,6 +78,7 @@ from core.query.sparql import (
     ANSWERED_AFTER_SAID,
     PROJECTION_DROPPED,
     UNGROUPED,
+    SparqlAnswer,
     Unreadable,
     aggregates_through_unmapped,
     asked_periods,
@@ -432,9 +434,55 @@ def sparql_path(
             return PathAnswer(
                 status="failed", source=written.sparql, message=str(message)[:500], tokens=tokens
             )
-        # An average of no value is none, not the 0 Ontop writes for it.
+        # Even a translation the first parser read can exhaust the stack when
+        # its projections or row limit are checked. At most one local retry,
+        # always from the native SQL and original head, before any warehouse read.
+        started = False
+        scanned = 0
+
+        def read(*args: str) -> QueryResult:
+            nonlocal started, scanned
+            started = True
+            found = run_sql(snapshot)(*args)
+            scanned = found.scanned_bytes
+            return found
+
         sql, head = translated["sql"], translated.get("head")
+        for retry in (False, True):
+            try:
+                if retry:
+                    sql, _ = shallower(sql)
+                return checked_translation(
+                    question, snapshot, fitted, written, tokens, asked, sql, head, read
+                )
+            except TooDeep:
+                break
+            except RecursionError:
+                if started:
+                    break
+        # Preserve charges without logging a parser traceback or returning
+        # unchecked SQL. The next path can still answer the question.
+        return PathAnswer(
+            status="failed",
+            message="Ontop이 만든 SQL의 중첩이 너무 깊어 검증할 수 없습니다.",
+            failure_code="ontop.sql_depth",
+            tokens=tokens,
+            scanned_bytes=scanned,
+        )
+
+    def checked_translation(
+        question: str,
+        snapshot: KnowledgeSnapshot,
+        fitted: Any,
+        written: SparqlAnswer,
+        tokens: dict[str, int],
+        asked: dict[str, TableAsk],
+        sql: str,
+        head: str | None,
+        read: Callable[..., QueryResult],
+    ) -> PathAnswer:
         if sql:
+            # An average of no value is none, not the 0 Ontop writes for it.
             sql, head = without_filled_averages(written.sparql, sql, head)
             # A text's containment whatever its letters' case, as the compiler reads it.
             sql = insensitive_like(sql)
@@ -619,16 +667,16 @@ def sparql_path(
             )
             physical = physical_ids(snapshot)
             logical = {physical[t.lower()] for t in tables if t.lower() in physical}
-            if missed := unapplied_defaults(snapshot, question, logical, expanded.sql):
+            if defaults := unapplied_defaults(snapshot, question, logical, expanded.sql):
                 return PathAnswer(
                     status="not_answerable",
                     source=written.sparql,
                     sql=shown,
-                    message=required_conditions(snapshot, missed),
+                    message=required_conditions(snapshot, defaults),
                     failure_code=DEFAULT_UNAPPLIED,
                     tokens=tokens,
                 )
-            found = run_sql(snapshot)(where, expanded.sql, *([checked] if checked else []))
+            found = read(where, expanded.sql, *([checked] if checked else []))
             if (result_window is None or result_window.kind == "authored") and unproved_cut(
                 expanded.sql, len(found.rows), authored_sql=sql
             ):
