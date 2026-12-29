@@ -236,7 +236,7 @@ def compile_plan(
         # Its days are found once, on the answer path (relative_days.resolved).
         raise Unsupported("period.relative_unresolved")
     try:
-        # A dated partition key's day written as a condition is its period (key_days).
+        # The days its conditions say as a period does are its period (key_days).
         spec = as_period(snapshot, spec)
     except KeyConditionRefused as error:
         raise Unsupported(KEY_CONDITION, said=str(error)) from error

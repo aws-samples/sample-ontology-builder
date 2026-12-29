@@ -5907,7 +5907,8 @@ def _counted_by(w: World, asked: Any) -> tuple[str, str] | None:
     read += [metrics[m.divide_by] for m in [*figures, *read] if m.divide_by]
     dates = {(m.table, getattr(m, "time_column", None) or _time_column(w, m.table)) for m in read}
     if (on := asked.period.column) is not None:
-        dates = {(on.table, on.column), *((m.table, on.column) for m in read)}
+        dates = {(m.table, getattr(m, "time_column", None) or on.column) for m in read}
+        dates.add((on.table, on.column))
     elsewhere = [getattr(asked, name, None) for name in ("windows", "during", "funnel")]
     if len(dates) != 1 or any(elsewhere) or any(m.window for m in figures) or (on and on.via):
         return None

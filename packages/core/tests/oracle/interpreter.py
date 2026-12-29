@@ -6464,7 +6464,7 @@ def _kept_by_rows(
             theirs = [r.model_dump(mode="json", exclude_defaults=True) for r in d.rows_in]
             if d.condition is not None:
                 its = d.condition.model_dump(mode="json", exclude_defaults=True)
-                kept.append({"all_of": [its], "held": d.id})  # the definition's own (D4b)
+                kept.append(its | {"held": d.id})  # the definition's own (D4b)
                 _whose_days(d, [*theirs, *_asked_of_things(its)], said, days, otherwise)
             else:
                 _whose_days(d, theirs, said, days, otherwise)
@@ -6576,8 +6576,10 @@ def substituted(
                     raise uncovered("held.things_place", "what another definition is told by")
                 _whose_days(found, asked, value, days, otherwise)
                 whole = written(part, seen | {found.id})
+                if found.kind == "figure" or "held" in whole:
+                    return whole
                 # The definition's own condition of the rows, and none the question says (D4b, D57).
-                return whole if found.kind == "figure" else {"all_of": [whole], "held": found.id}
+                return ({"all_of": [whole]} if "column" in whole else whole) | {"held": found.id}
             return {k: written(v, seen) for k, v in value.items()}
         if isinstance(value, list):
             return [written(v, seen) for v in value]

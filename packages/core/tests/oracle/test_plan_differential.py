@@ -794,7 +794,8 @@ def test_what_happened_on_days_conditions_say_answers_as_the_interpreter_counts(
 def test_days_conditions_say_from_one_to_another_are_the_period_of_them(kind):
     """Definition table days.period (D4b), on the plan compiler: a question whose conditions say
     the days of a period, however they write them, is the question of that period: as the
-    interpreter counts it, and answered or refused as the period is, with the same said of it."""
+    interpreter counts it, and answered, refused or left to another path as the period is, with the
+    same said of it."""
 
     def told(out) -> tuple:
         rows = sorted(map(repr, out.actual)) if out.actual is not None else None
@@ -808,12 +809,13 @@ def test_days_conditions_say_from_one_to_another_are_the_period_of_them(kind):
         out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
         of_period = differ(ex.world.snapshot, asked, ex.world.rows)
         kinds[out.kind] += 1
-        if out.kind not in ("match", "refused_both", "uncovered", "unsupported"):
+        if out.kind not in ("match", "refused_both", "uncovered", "unsupported", "unplanned"):
             wrong.append((i, out.kind, out.undefined, out.detail[:200]))
         elif told(out) != told(of_period):
             wrong.append((i, "not as the period", told(out), told(of_period)))
     print("days as a period", kind, dict(kinds))
-    assert kinds["match"] >= n // 2 and kinds["unsupported"] <= n // 20, dict(kinds)
+    assert kinds["match"] >= n // 2, dict(kinds)
+    assert kinds["unsupported"] + kinds["unplanned"] <= n // 20, dict(kinds)
     assert not wrong, wrong[:5]
 
 

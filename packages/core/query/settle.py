@@ -385,9 +385,10 @@ def _in_the_period(period: Period, days: tuple[str, str] | None) -> bool:
 
 
 def _as_dated(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec | None:
-    """A question as the plan dates it: the day a condition of all of it holds a table's dated
-    partition to is its period, of every figure (key_days). None of one the plan refuses for such a
-    condition: it says how the day is written, and nothing is counted."""
+    """A question as the plan dates it: the days its conditions say as a period does, the day of a
+    table's dated partition among them, are its period, of every figure (key_days). None of one the
+    plan refuses for a condition on the partition: it says how the day is written, and nothing is
+    counted."""
     try:
         return as_period(snapshot, spec)
     except KeyConditionRefused:

@@ -265,16 +265,16 @@ def test_a_definition_of_each_things_rows_answers_as_the_interpreter_reads_it(ki
             wrong.append((i, out.kind, code, out.detail[:200]))
         if code == ELSEWHERE:
             with pytest.raises(Unsupported):
-                placed(ex.spec, held)
+                placed(ex.spec, held, snapshot=snapshot)
             continue
-        found = placed(ex.spec, held)
+        found = placed(ex.spec, held, snapshot=snapshot)
         if found.undated:
             assert found.spec == ex.spec and out.undefined == "held.rows_undated", i
             continue
         put = found.spec
         assert referenced(put) == referenced(collapsed(put)), i
         assert _in_any_order(collapsed(put)) == _in_any_order(ex.spec), i
-        assert placed(put, held).spec == put, i
+        assert placed(put, held, snapshot=snapshot).spec == put, i
     print(kind, dict(kinds), dict(codes))
     assert not wrong, wrong[:5]
     assert kinds["match"] >= n // 2, dict(kinds)
