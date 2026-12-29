@@ -5,8 +5,14 @@ that each subject has just one such row today cannot guarantee that about the ne
 When the sum's record is named independently, keep that record once if at least one
 related row meets *all* the conditions. Reuse rows_in after binding, so the path is already
 known and the conditions can also read that row's parents. No relationship is chosen here.
+
+The record is a row of the counted table, or a row that names one of it by its entire key.
+Whatever else the answer reads has to be one value of that record: its own, or one it reaches
+by the keys of other tables. Then the breakdown does not matter. The days, the years and the
+branches of the same records add up to the same whole.
 """
 
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 
 from core.knowledge.model import KnowledgeSnapshot
@@ -19,17 +25,18 @@ from core.query.plan.bound import (
     BoundCondition,
     BoundExpression,
     BoundJoin,
+    BoundMeasure,
     BoundNumber,
     BoundPredicate,
     BoundRowsIn,
     BoundSpec,
     BoundTable,
     SpecPath,
+    TimedMeasure,
 )
 from core.query.plan.conditions import _flat_at
-from core.query.plan.days_said import _when
 from core.query.plan.errors import PlanRefusal
-from core.query.plan.expression import condition_columns
+from core.query.plan.expression import columns_of, condition_columns
 from core.query.plan.resolve_tables import bound_column, other_identifier, table_rules
 from core.query.spec import QuerySpec
 
@@ -110,80 +117,111 @@ def _moved(c: BoundCondition, cut: int) -> BoundCondition | None:
     return None
 
 
-def _record(spec: BoundSpec, branch: Path, filtered: set[str]) -> bool:
-    """There is one sum across all parts. Its record can be the metric's own record or
-    an amount reached independently from a subject the question counts once by key."""
-    base = spec.tables[0]
-    counted = set()
-    amount = None
-    for m in spec.measures:
-        if any((m.filters, m.metric_filters, m.rows_in, m.window, m.between, m.gap)):
-            return False
-        if any((m.name, m.divided_by, m.count_all_inputs, m.once, m.overall, m.weighed, m.whole)):
-            return False
-        if m.agg == "count_distinct" and m.target is not None and not m.target.via:
-            counted.add(m.target.name)
-        elif m.agg != "sum":
-            return False
-        elif m.metric:
-            if m.target is None or m.target.via:
-                return False
-        elif isinstance(m.expression, BoundColumn):
-            amount = m.expression
-        else:
-            return False
-    if amount is None:
+# What reading the same record again, for each related row that passes, does not change.
+_SAME_AGAIN = frozenset({"count_distinct", "min", "max"})
+
+
+def _by_key(join: BoundJoin) -> bool:
+    """A row meets one other row at most, by that table's key and not by today's count of them."""
+    named = {p for _, p in join.pairs} | {c for c, _, _ in join.parent_conditions}
+    key = _key(join.parent)
+    return bool(key) and key <= named and join.evidence.parent_unique is True
+
+
+def _one_value(column: BoundColumn, record: Path) -> bool:
+    """Whether each record (`record`: the way to it from the counted table) has one value of a
+    column: its own, that of the row it names, or of one that either reaches by keys."""
+    after = len(record) if column.via[: len(record)] == record else 0
+    return all(map(_by_key, column.via[after:]))
+
+
+def _figures(spec: BoundSpec) -> tuple[BoundMeasure, ...]:
+    """The figures, and those they are divided by."""
+    return tuple(x for m in spec.measures for x in (m, m.divided_by) if x is not None)
+
+
+def _of_the_rows_joined(m: BoundMeasure) -> bool:
+    """Whether a figure follows how many rows are joined, as a count of them and an average do,
+    or reads what is not a value of the record: other rows of it, or days between two dates."""
+    if any((m.rows_in, m.window, m.between, m.gap)):
         return True
-    if len(_key(base)) != 1 or not _key(base) <= counted:
-        return False
-    if not amount.via_selected or len(amount.via) != 1 or not _plain(amount.via):
-        return False
-    edge = amount.via[0]
-    return (
-        len(branch) == 1
-        and edge.parent.id not in filtered
-        and edge.evidence.cardinality == "1:1"
-        and edge.evidence.parent_unique is True
-        and {left for left, _ in edge.pairs} == _key(base)
-        and bool(_key(edge.parent))
-    )
+    return m.agg != "sum" and m.agg not in _SAME_AGAIN
+
+
+def _amounts(m: BoundMeasure) -> tuple[BoundColumn, ...]:
+    """The columns that what a figure is of is read from."""
+    if m.expression is not None:
+        return tuple(columns_of(m.expression))
+    return () if m.target is None else (m.target,)
+
+
+def _reads(spec: BoundSpec) -> Iterator[BoundColumn]:
+    """The columns the answer reads of each record that can be another table's: the conditions of
+    a metric and its date are the counted table's own."""
+    for m in _figures(spec):
+        yield from _amounts(m)
+        yield from (x for c in m.filters for x in condition_columns(c))
+        if isinstance(m, TimedMeasure):
+            yield m.time
+    for d in spec.dimensions:
+        yield d.column
+        if d.name is not None:
+            yield d.name
+        if d.labels is not None:
+            yield from (x for c, _ in d.labels.branches for x in condition_columns(c))
+
+
+def _record(base: BoundTable, figures: Iterable[BoundMeasure]) -> Path | None:
+    """The way from the counted table to the records every sum adds up. It is () where they are
+    that table's own rows. It can be one relationship to a table whose rows each name one of them
+    by its entire key: however many name the same one, each of those is joined once. None where
+    the sums are of neither, or not all of the same records."""
+    sums = [_amounts(m) for m in figures if m.agg == "sum"]
+    if not all(sums):
+        return None  # A number alone, added for each row, counts the rows.
+    apart = [[c for c in amounts if not _one_value(c, ())] for amounts in sums]
+    if not any(apart):
+        return ()
+    ways = {c.via[:1] for columns in apart for c in columns}
+    if len(ways) > 1 or not all(apart):
+        return None
+    (record,) = ways
+    (edge,) = record
+    if not all(c.via_selected for columns in apart for c in columns) or not _plain(record):
+        return None
+    names_it = {left for left, _ in edge.pairs} == _key(base) and bool(_key(edge.parent))
+    single = edge.evidence.cardinality == "1:1" and edge.evidence.parent_unique is True
+    return record if names_it and single else None
 
 
 def _part(snapshot: KnowledgeSnapshot, spec: BoundSpec) -> tuple[BoundSpec, BoundJoin] | None:
     base = spec.tables[0]
-    if not _key(base) or any((base.partition_keys, spec.rows_in, spec.period)):
+    figures = _figures(spec)
+    if not _key(base) or base.partition_keys or any(map(_of_the_rows_joined, figures)):
+        return None
+    if any((spec.rows_in, spec.windows, spec.during, spec.near)) or not _by_its_values(spec):
+        return None
+    record = _record(base, figures)
+    if record is None or not all(_one_value(x, record) for x in _reads(spec)):
         return None
     columns = [(at, c, tuple(condition_columns(c))) for at, c in spec.filters]
-    branches = {_branch(base, x.via) for _, _, cols in columns for x in cols}
-    branches.discard(())
+    branches = {_branch(base, x.via) for _, _, cols in columns for x in cols} - {(), record}
     if len(branches) != 1:
         return None
     (branch,) = branches
-    filtered = {j.parent.id for _, _, cols in columns for x in cols for j in x.via}
-    if not _record(spec, branch, filtered):
-        return None
     cut = len(branch)
     kept: list[tuple[SpecPath, BoundCondition]] = []
     outer = []
     for at, c, cols in columns:
-        if any(_when(x, x.table) for x in cols):
-            return None
         if not any(x.via[:cut] == branch for x in cols):
             # Another independent join could still make the sum depend on its matches.
-            if any(x.via != branch[: len(x.via)] for x in cols):
+            if not all(_one_value(x, record) for x in cols):
                 return None
             outer.append((at, c))
             continue
         if any(x.via != cols[0].via or not _plain(x.via) for x in cols):
             return None
-        if any(
-            not _key(j.parent)
-            or not _key(j.parent) <= {p for _, p in j.pairs}
-            or j.evidence.parent_unique is not True
-            for j in cols[0].via[cut:]
-        ):
-            return None
-        if (moved := _moved(c, cut)) is None:
+        if not all(map(_by_key, cols[0].via[cut:])) or (moved := _moved(c, cut)) is None:
             return None
         kept.append((at, moved))
     subject = branch[-2].parent if cut > 1 else base
@@ -208,7 +246,8 @@ def _part(snapshot: KnowledgeSnapshot, spec: BoundSpec) -> tuple[BoundSpec, Boun
         mine=mine,
         theirs=theirs,
         present=True,
-        within="question",
+        # The relationship reads every row it reaches, whichever days the question is of.
+        within="ever",
         filters=(),
         kept=tuple(kept),
         rules=(),
@@ -233,58 +272,34 @@ def _named(asked: QuerySpec, join: BoundJoin) -> set[Reading]:
     }
 
 
-def _own_group(spec: BoundSpec) -> bool:
-    """The breakdown uses a column of the records being summed, independently of the test."""
-    if spec.parts or len(spec.tables) != 1 or len(spec.measures) != 1 or len(spec.dimensions) != 1:
-        return False
-    amount = spec.measures[0]
-    group = spec.dimensions[0]
-    column = group.column
-    if not amount.metric or column.via or column.table.id != amount.table.id:
-        return False
-    if group.name is not None or group.code_domain is not None or group.fill:
-        return False
-    if group.plain:
-        # Leave a withheld substitute to the ordinary identity check, at its original stage.
-        return row_identity_of(column.table.knowledge, column.name) is None
-    # A metric can choose a different date from the one asked for (single._bucket_column).
-    return (
-        group.grain == "month"
-        and group.axis
-        and group.observed
-        and column.type.lower() == "date"
-        and (amount.own_date is None or amount.own_date == column)
+def _by_its_values(spec: BoundSpec) -> bool:
+    """Whether the breakdown is by values rows hold. One by rows elsewhere is another test, and
+    a withheld substitute is left to the ordinary identity check, at its original stage."""
+    return not any(
+        d.rows_in is not None
+        or row_identity_of(d.column.table.knowledge, d.column.name) is not None
+        for d in spec.dimensions
     )
 
 
 def qualifying_rows(snapshot: KnowledgeSnapshot, asked: QuerySpec, spec: BoundSpec) -> BoundSpec:
-    """Every part of the same answer must use the same test on the same subject."""
-    if not spec.filters or sum(m.agg == "sum" for m in spec.measures) != 1:
-        return spec
-    if any((spec.inner, spec.period, spec.during, spec.near, spec.windows)):
-        return spec
-    if any((spec.rows_in, spec.derived, spec.compare, spec.labels, spec.axes, spec.shares)):
-        return spec
-    if spec.rows or spec.roster:
-        return spec
-    if any(p.dimensions for p in spec.parts) or (spec.dimensions and not _own_group(spec)):
+    """The question with its records qualified before they are added: in every part of the answer,
+    by the relationship its conditions name, or in none."""
+    asked_of = spec.parts or (spec,)
+    if spec.roster or not any(m.agg == "sum" for p in asked_of for m in _figures(p)):
         return spec
     parts: list[BoundSpec] = []
-    bridge = None
-    for p in spec.parts or (spec,):
+    for p in asked_of:
         moved = _part(snapshot, p)
         if moved is None:
             return spec
         part, join = moved
-        if bridge is None:
-            bridge = join
-            named = _named(asked, join)
         reached = {
             (at, x.table.id, x.name, tuple(j.id for j in x.via))
             for at, c in part.rows_in[0].kept
             for x in condition_columns(c)
         }
-        if bridge != join or named != reached:
+        if _named(asked, join) != reached:
             return spec
         parts.append(part)
     if not spec.parts:

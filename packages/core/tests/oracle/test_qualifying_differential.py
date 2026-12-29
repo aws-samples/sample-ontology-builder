@@ -2,14 +2,15 @@
 
 A job can have several qualifying checks and several equal fees. Generate missing
 references, zero or negative amounts, missing payments, null scores and duplicate
-local job names across sites. One check has to pass both tests.
+local job names across sites. One check has to pass both tests. The breakdowns mix
+units of a date, columns of the fee and of its job, and conditions on the sum.
 """
 
 import os
 import random
 import sys
 from collections import Counter
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,7 @@ from core.query.plan import compile_plan
 from core.query.spec import QuerySpec
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from test_plan_qualifying import CHECKS, FEES, JOBS, LIMITS, knowledge, selected
+from test_plan_qualifying import CHECKS, FEES, JOBS, LIMITS, LINK, TOTAL, knowledge, selected
 from test_query_semantics import _ran, column, loaded
 
 N = int(os.environ.get("KNORIA_ORACLE_EXAMPLES", "1000"))
@@ -149,3 +150,102 @@ def test_breakdown_of_qualified_fees():
         assert Counter(got) == Counter(target), (i, rows, got, target, compiled.sql)
         counts[monthly, pair, near] += 1
     print(f"Groups, seed {SEED}, {N} worlds, by month, composite key and repeat {dict(counts)}")
+
+
+UNITS = {
+    "day": lambda d: d,
+    "week": lambda d: d - timedelta(days=d.weekday()),
+    "month": lambda d: d.replace(day=1),
+    "year": lambda d: d.replace(month=1, day=1),
+}
+DAYS = [date(2024, 12, 29), date(2024, 12, 31), date(2025, 1, 1), date(2025, 1, 31), None]
+AMOUNT = {"column": {"table": FEES, "column": "amount"}}
+AGE = {"column": {"table": JOBS, "column": "age", "via": [LINK]}}
+
+
+def test_every_breakdown_adds_each_fee_once():
+    """Up to three breakdowns at once, of sums registered or not, some limited to days or kept by
+    what they come to."""
+    rng = random.Random(SEED)
+    counts = Counter()
+    sums = {
+        "metric": ({"metric": TOTAL.id}, lambda fee: fee["amount"]),
+        "column": (
+            {"table": FEES, "aggregation": "sum", "column": "amount"},
+            lambda fee: fee["amount"],
+        ),
+        "doubled": (
+            {
+                "table": FEES,
+                "aggregation": "sum",
+                "expression": {"left": AMOUNT, "op": "*", "right": {"number": 2}},
+            },
+            lambda fee: None if fee["amount"] is None else fee["amount"] * 2,
+        ),
+        "with the job's age": (
+            {
+                "table": FEES,
+                "aggregation": "sum",
+                "expression": {"left": AMOUNT, "op": "+", "right": AGE},
+            },
+            lambda fee: None if fee["amount"] is None else fee["amount"] + fee["age"],
+        ),
+    }
+    for i in range(N):
+        pair, near, signature = (rng.choice([False, True]) for _ in range(3))
+        known, rows = knowledge(pair=pair, near=near), draw(rng, pair)
+        known.table(FEES).columns += [
+            column("channel", "string", "code"),
+            column("booked", "date", "time"),
+        ]
+        threshold = rng.randint(0, 10)
+        asked = selected(pair=pair)
+        asked["filters"][2]["compared"]["value"] = threshold
+        if not signature:
+            del asked["filters"][1]
+        jobs = qualified_jobs(rows, threshold, signature)
+        ages = {tuple(key): age for *key, age in rows[JOBS]}
+        rows[FEES] = [
+            (*fee, rng.choice(["web", "app", None]), rng.choice(DAYS)) for fee in rows[FEES]
+        ]
+        fees = [
+            {"fee": rid, "age": ages[tuple(key)], "amount": amount, "channel": name, "booked": day}
+            for rid, *key, amount, name, day in rows[FEES]
+            if tuple(key) in jobs
+        ]
+        kind = rng.choice(list(sums))
+        spec, number = sums[kind]
+        asked["measures"] = [{**spec, "label": "Sum"}]
+        by = rng.sample(["channel", "fee", "age", "booked"], rng.randint(0, 3))
+        unit = rng.choice(list(UNITS))
+        shown = {name: {"table": FEES, "column": name, "label": name} for name in by}
+        if "age" in shown:
+            shown["age"].update(table=JOBS, via=[LINK])
+        if "booked" in shown:
+            shown["booked"]["time_grain"] = unit
+        asked["dimensions"] = list(shown.values())
+        if limited := rng.random() < 0.3:
+            days = {"start": "2024-12-31", "end": "2025-01-01", "quote": "2024-12-31~2025-01-01"}
+            asked["period"] = {**days, "column": {"table": FEES, "column": "booked"}}
+            fees = [f for f in fees if f["booked"] in DAYS[1:3]]
+        if kept := bool(by) and rng.random() < 0.3:
+            asked["compare"] = [{"measure": 0, "op": ">", "value": 7}]
+        groups = {} if by else {(): []}
+        for fee in fees:
+            day = fee["booked"] and UNITS[unit](fee["booked"])
+            groups.setdefault(tuple(day if name == "booked" else fee[name] for name in by), [])
+            groups[tuple(day if name == "booked" else fee[name] for name in by)].append(number(fee))
+        target = []
+        for group, numbers in groups.items():
+            values = [v for v in numbers if v is not None]
+            total = sum(values) if values else None if numbers else 0
+            if not kept or (total is not None and total > 7):
+                target.append((*group, total))
+        compiled = compile_plan(known, QuerySpec.model_validate(asked), rewrite=bool(i % 2))
+        assert "EXISTS" in compiled.sql, (i, compiled.sql)
+        with loaded(known, rows) as db:
+            db.execute("SET threads = 1")
+            got = [r[: len(by) + 1] for r in _ran(db, compiled.sql)]
+        assert Counter(got) == Counter(target), (i, rows, got, target, compiled.sql)
+        counts[len(by), kind, limited, kept] += 1
+    print(f"Breakdowns, seed {SEED}, {N} worlds, by their number and the sum {dict(counts)}")
