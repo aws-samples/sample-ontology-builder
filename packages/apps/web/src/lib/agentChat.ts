@@ -2,7 +2,7 @@ import i18n, { locale } from '../i18n';
 import { request } from './api';
 import { invocationsOf, invokeRuntime, runtimeSession } from './agentcore';
 import type { AnswerEvent, Following } from './answerStream';
-import type { LiveEvent, ProgressEvent } from './agentProgress';
+import { stepMs, type LiveEvent, type ProgressEvent } from './agentProgress';
 import type { components } from './api/schema.gen';
 import type { ClarificationBatchItem, ClarifyReply, Question } from './questions';
 import { beginResponseTiming } from './responseTiming';
@@ -166,12 +166,24 @@ type Stream = {
   observers: Set<Following>;
   state: AgentConnection;
   turn?: AgentTurn;
-  progress?: LiveEvent;
+  progress?: { event: ProgressEvent; receivedAt: number };
   ready: LiveEvent[];
   previews: LiveEvent[];
   narration: LiveEvent[];
 };
 const connected = new Map<string, Map<symbol | undefined, Stream>>();
+
+// A returning observer starts its local clock when it attaches. Advance the
+// original event once for this observer without changing what others received.
+function replayProgress({ event, receivedAt }: NonNullable<Stream['progress']>): ProgressEvent {
+  if (event.finished) return event;
+  const now = Date.now();
+  return {
+    ...event,
+    elapsed_ms: stepMs(event, receivedAt, now),
+    turn_elapsed_ms: event.turn_elapsed_ms + Math.max(0, now - receivedAt),
+  };
+}
 
 function attach(stream: Stream, following: Following) {
   if (stream.observers.has(following)) return;
@@ -181,7 +193,7 @@ function attach(stream: Stream, following: Following) {
   if (stream.turn) following.agent?.(stream.turn);
   for (const event of [
     ...stream.narration,
-    ...(stream.progress ? [stream.progress] : []),
+    ...(stream.progress ? [replayProgress(stream.progress)] : []),
     ...stream.ready,
     ...stream.previews,
   ])
@@ -244,7 +256,7 @@ export function resumeAgent(project: string, question: Question, following: Foll
         event.type === 'calculation_ready' ||
         event.type === 'narration'
       ) {
-        if (event.type === 'progress') stream.progress = event;
+        if (event.type === 'progress') stream.progress = { event, receivedAt: now };
         else if (event.type === 'narration') {
           if (
             !stream.narration.some((e) => e.type === 'narration' && e.sequence === event.sequence)

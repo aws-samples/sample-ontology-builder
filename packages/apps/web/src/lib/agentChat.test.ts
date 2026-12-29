@@ -320,3 +320,70 @@ test('a new access epoch opens a fresh stream instead of replaying the previous 
   }
   await Promise.all([firstDone, renewedDone, sharedDone, newClientDone]);
 });
+
+test('returning to a live response counts time since the last progress event only once', async () => {
+  let feed!: ReadableStreamDefaultController<Uint8Array>;
+  const fetch = vi.fn(
+    async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            feed = c;
+          },
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      ),
+  );
+  vi.stubGlobal('fetch', fetch);
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(125000);
+  const viewer = () => ({ live: vi.fn(), changed: vi.fn(), ended: vi.fn() });
+  const first = viewer();
+  const done = resumeAgent('clock', question, first);
+  const push = (e: unknown) =>
+    feed.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(e) + '\n\n'));
+  try {
+    await waitUntil(() => expect(fetch).toHaveBeenCalledOnce());
+    const step = {
+      type: 'progress',
+      turn_id: question.id,
+      step: 'read',
+      sequence: 1,
+      elapsed_ms: 1500,
+      turn_elapsed_ms: 10500,
+      finished: false,
+      finished_at: null,
+      history: [],
+    };
+    push(step);
+    await waitUntil(() => expect(first.live).toHaveBeenCalled());
+    const replay = (ms: number) => {
+      clock.mockReturnValue(ms);
+      const next = viewer();
+      void resumeAgent('clock', question, next);
+      return next.live.mock.calls[0][0];
+    };
+    expect(replay(155000)).toMatchObject({ elapsed_ms: 31500, turn_elapsed_ms: 40500 });
+    expect(replay(157000)).toMatchObject({ elapsed_ms: 33500, turn_elapsed_ms: 42500 });
+    expect(replay(120000)).toMatchObject(step);
+    expect(first.live.mock.calls[0][0]).toMatchObject(step);
+    const finished = {
+      ...step,
+      sequence: 2,
+      elapsed_ms: 35000,
+      turn_elapsed_ms: 44000,
+      finished: true,
+      finished_at: '2026-01-01T00:00:00Z',
+    };
+    push(finished);
+    await waitUntil(() =>
+      expect(first.live).toHaveBeenCalledWith(expect.objectContaining({ finished: true })),
+    );
+    expect(replay(190000)).toMatchObject(finished);
+    expect(fetch).toHaveBeenCalledOnce();
+  } finally {
+    clock.mockRestore();
+    push({ type: 'done' });
+    feed.close();
+    await done;
+  }
+});
