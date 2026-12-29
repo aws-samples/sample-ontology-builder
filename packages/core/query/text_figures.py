@@ -8,6 +8,7 @@ said to two decimals stands for whatever rounds to it.
 
 import ast
 import calendar
+import math
 import operator
 import re
 from bisect import bisect_left, bisect_right
@@ -83,8 +84,9 @@ class Number:
             among.append((self.value / 100, self.half / 100))
         elif self.value < 1 and not self.whole:
             among.append((self.value * 100, self.half * 100))
-        # What a double loses is no difference (2,038.19 kept as 2038.1900000000055).
-        return [(value, half * (1 + 1e-9) + abs(value) * 1e-9 + 1e-9) for value, half in among]
+        # Allow representation noise, measured in floating-point steps. A relative
+        # tolerance on the whole amount can silently forgive several wrong cents.
+        return [(value, half * (1 + 1e-9) + 4 * math.ulp(value) + 1e-9) for value, half in among]
 
     def says(self, value: float) -> bool:
         return any(abs(abs(value) - said) <= half for said, half in self.readings)

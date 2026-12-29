@@ -21,6 +21,7 @@ from application.questions.agent_context import compacted, gathered, size
 from application.questions.agent_models import AgentTurn
 from application.questions.agent_words import RESULT, tool_results, untrusted
 from application.questions.answer_grounding import AnswerSection, rendered
+from application.questions.comparison_amounts import comparison
 from core import prompts
 from core.query.said_figures import Doubt, Results, Table, table_rule
 
@@ -110,13 +111,27 @@ def results_read(
     tables: dict[str, Table] = {}
     cut: dict[str, Table | None] = {}
     asked, told = [question], []
+    comparisons = []
 
-    def take(result: Any) -> None:
+    def take(result: Any, comparable: bool = True) -> None:
         if not isinstance(result, dict) or result.get("status") == "grounded_answer":
             return
+        comparable = comparable and not any(
+            result.get(k)
+            for k in (
+                "withheld",
+                "unconfirmed",
+                "cancel_requested",
+                "tool_error",
+                "truncated",
+                "data_truncated",
+            )
+        )
+        if comparable and (pair := comparison(result)):
+            comparisons.append(pair)
         parts = result.get("part_results") or []
         for part in parts:
-            take(part)
+            take(part, comparable)
         table, id = table_of(result), str(result.get("question_id") or "")
         if id and len(result.get("rows") or []) < (result.get("rows_available") or 0):
             cut[id] = table
@@ -139,7 +154,7 @@ def results_read(
     for result in tool_results(messages):
         take(result)
     return (
-        Results(list(tables.values()), "\n".join(asked), "\n".join(told)),
+        Results(list(tables.values()), "\n".join(asked), "\n".join(told), comparisons),
         {id: table for id, table in cut.items() if id not in tables},
     )
 

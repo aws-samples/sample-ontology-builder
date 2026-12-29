@@ -31,6 +31,7 @@ import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import Decimal, localcontext
 from functools import cached_property
 from itertools import pairwise
 from typing import Any, Literal
@@ -272,6 +273,19 @@ def _read(text: str, tables: Sequence[Table]) -> list[_Unit]:
 
 
 @dataclass(frozen=True)
+class Difference:
+    base: Decimal
+    alternative: Decimal
+    declared: bool = False
+
+    @cached_property
+    def amount(self) -> Decimal:
+        with localcontext() as context:
+            context.prec = 80
+            return self.alternative - self.base
+
+
+@dataclass(frozen=True)
 class Results:
     """What the words' writer was given: the results they describe, what the person said
     (`asked`), and whatever else it read (`told`: definitions, SQL, notes, documents). A
@@ -280,6 +294,7 @@ class Results:
     tables: Sequence[Table] = ()
     asked: str = ""
     told: str = ""
+    comparisons: Sequence[Difference] = ()
 
     @cached_property
     def given(self) -> list[float]:
@@ -300,7 +315,7 @@ class Results:
         placed = {(each.start, each.said) for each in found}
         found += [
             each
-            for each in _held_by_nothing(read, tables, self.given)
+            for each in _held_by_nothing(read, tables, self.given, self.comparisons, text)
             if (each.start, each.said) not in placed
         ]
         return sorted(found, key=lambda each: each.start)
@@ -657,8 +672,133 @@ def _of_another_value(
 # --- A number nothing holds ---------------------------------------------------------------
 
 
+def _plain_amount(unit: _Unit, number: Number) -> Decimal | None:
+    value = _words(unit, number).replace(",", "")
+    if number.percent or not re.fullmatch(r"\d{1,39}(?:\.\d{1,38})?", value):
+        return None
+    prefix = unit.said[: number.start - unit.start]
+    if _NEGATIVE.search(prefix):
+        value = "-" + value
+    return Decimal(value)
+
+
+def _difference_in_context(
+    read: list[_Unit], at: int, number: Number, pairs: Sequence[Difference], text: str
+) -> bool:
+    """Only subtraction over the exact two displayed operands can span lines.
+    Do not extend ordinary arithmetic to numbers in other sentences or tables."""
+    unit = read[at]
+    if not pairs or "|" in unit.said or any(unit.rows):
+        return False
+    amount = _plain_amount(unit, number)
+    suffix = unit.said[number.end - unit.start :]
+    if amount is None or (
+        not _currency(unit, number)
+        and re.match(
+            r"(?:[A-Za-z]|\s*(?:[%\uff05건件]|(?:kg|km|lb|m|g|tons?|records?|units?|cases?)\b))",
+            suffix,
+            re.IGNORECASE,
+        )
+    ):
+        return False
+    for pair in pairs:
+        if amount not in (pair.amount, pair.amount.copy_negate()):
+            continue
+        if pair.declared:
+            # A named, recomputed difference may stand on its own. Any
+            # explicit units on the operands still have to agree with it.
+            currencies = {_currency(unit, number)}
+            for line in read[max(0, at - 3) : at + 4]:
+                for n in line.numbers:
+                    if _plain_amount(line, n) in (pair.base, pair.alternative):
+                        currencies.add(_currency(line, n))
+            if amount == pair.amount and len(currencies - {None}) <= 1:
+                return True
+            continue
+        # One explanatory sentence may separate the result from its two
+        # operands. Never cross a composed answer section or a Markdown table.
+        for before, after in ((max(0, at - 3), at), (at + 1, min(len(read), at + 4))):
+            shown: list[Decimal] = []
+            currencies = {_currency(unit, number)}
+            for line in read[before:after]:
+                if (
+                    "|" in line.said
+                    or any(line.rows)
+                    or "\x1e" in text[min(line.start, unit.start) : max(line.end, unit.end)]
+                ):
+                    shown.clear()
+                    currencies = {_currency(unit, number)}
+                    if before > at:
+                        break
+                    continue
+                for n in line.numbers:
+                    if (value := _plain_amount(line, n)) in (pair.base, pair.alternative):
+                        shown.append(value)
+                        currencies.add(_currency(line, n))
+            if len(currencies - {None}) > 1:
+                continue
+            if shown == [pair.base, pair.alternative] and amount == pair.amount:
+                return True
+            if shown == [pair.alternative, pair.base] and amount == pair.amount.copy_negate():
+                return True
+    return False
+
+
+# Only explicit, attached monetary units. Never assume an exchange rate between them.
+_CURRENCY = re.compile(r"\s*(USD|EUR|KRW|JPY|CNY|GBP|CAD|AUD|원|円|달러)(?![a-zA-Z])")
+_CODES = {"원": "KRW", "円": "JPY", "달러": "USD"}
+
+
+def _currency(unit: _Unit, number: Number) -> str | None:
+    suffix = _CURRENCY.match(unit.said, number.end - unit.start)
+    return _CODES.get(suffix[1], suffix[1]) if suffix else None
+
+
+def _compatible(number: Number, near: list[Number], currencies: dict[int, str]) -> list[Number]:
+    """A second currency in a sentence need not concern this particular calculation."""
+    if not currencies:
+        return near
+    if code := currencies.get(number.start):
+        return [n for n in near if currencies.get(n.start, code) == code]
+    return near if len(set(currencies.values())) <= 1 else []
+
+
+def _wrong_subtraction(unit: _Unit, number: Number) -> bool:
+    """An explicit plain-decimal equality has an order and a sign."""
+    if number.percent or len(unit.numbers) != 3 or "=" not in unit.said:
+        return False
+    i = unit.numbers.index(number)
+    if i < 2:
+        return False
+    a, b = unit.numbers[i - 2 : i]
+    if unit.said[a.end - unit.start : b.start - unit.start].strip() not in (
+        "-",
+        "\u2212",
+    ) or unit.said[b.end - unit.start : number.start - unit.start].strip() not in (
+        "=",
+        "=-",
+        "= -",
+        "=\u2212",
+        "= \u2212",
+    ):
+        return False
+    x, y, z = (_plain_amount(unit, n) for n in (a, b, number))
+    if x is None or y is None or z is None:
+        return False
+    # The minus before b is the binary operator.
+    with localcontext() as context:
+        context.prec = 80
+        return abs(x - y.copy_abs() - z) > Decimal("0.5") * Decimal(1).scaleb(
+            int(z.as_tuple().exponent)
+        )
+
+
 def _held_by_nothing(
-    read: list[_Unit], tables: Sequence[Table], given: list[float]
+    read: list[_Unit],
+    tables: Sequence[Table],
+    given: list[float],
+    pairs: Sequence[Difference],
+    text: str,
 ) -> Iterator[Doubt]:
     """A number no result, no count and nothing told bears, nor one step of arithmetic over
     those said with it: in the same words or those just before and after them."""
@@ -672,15 +812,22 @@ def _held_by_nothing(
     for at, unit in enumerate(read):
         if unit.verbatim:
             continue
+        currencies = {
+            n.start: code
+            for line in read[max(0, at - 1) : at + 2]
+            for n in line.numbers
+            if (code := _currency(line, n))
+        }
         near = [n for each in borne[max(0, at - 1) : at + 2] for n in each]
         rows = [(table, r) for table, each in zip(tables, unit.rows, strict=True) for r in each]
         for number in unit.numbers:
-            if (
+            if not _wrong_subtraction(unit, number) and (
                 number.small
                 or number in borne[at]
                 or _a_year(unit, number)
                 or any(number.says(n) for n in named_rows)
-                or _computed(number, near)
+                or _computed(number, _compatible(number, near, currencies))
+                or _difference_in_context(read, at, number, pairs, text)
                 or (number.percent and (_computed(number, counts) or _a_share(number, rows)))
             ):
                 continue
