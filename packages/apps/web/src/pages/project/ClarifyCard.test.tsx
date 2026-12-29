@@ -292,3 +292,31 @@ test('with nothing to choose there is only the answer to write, its hint in the 
     remember: false,
   });
 });
+
+test('a sole visible relationship still needs a choice and accepts a reply in words', async () => {
+  const onReply = vi.fn();
+  const question = {
+    ...asked,
+    answer: {
+      ...asked.answer,
+      clarification: {
+        kind: 'choice',
+        term: 'Area',
+        question: 'Which relationship?',
+        options: [{ label: 'Origin', description: '', meaning: 'Origin', refers: [] }],
+      },
+    },
+  } as unknown as Question;
+  render(<ClarifyCard question={question} canReply busy={false} onReply={onReply} />);
+  const [route, words] = screen.getAllByRole('radio');
+  expect(route).toHaveAttribute('aria-checked', 'false');
+  expect(words).toHaveAttribute('aria-checked', 'false');
+  const send = screen.getByRole('button', { name: i18n.t('project:clarify.answerAndAsk') });
+  expect(send).toBeDisabled();
+  await userEvent.click(words);
+  expect(screen.getByRole('textbox')).toBeVisible();
+  await userEvent.click(route);
+  expect(onReply).not.toHaveBeenCalled();
+  await userEvent.click(send);
+  expect(onReply).toHaveBeenCalledWith({ option: 0, remember: false });
+});

@@ -372,6 +372,10 @@ def _private_joins(snapshot: KnowledgeSnapshot) -> set[str]:
     return {j.id for j in snapshot.joins if not join_values_kept(snapshot._row_view, j)}
 
 
+class NoVisibleRoute(Exception):
+    """Multiple valid relationships, none of which this reader can confirm."""
+
+
 def offer(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -426,10 +430,11 @@ def offer(
         return None
     if private := _private_joins(snapshot):
         safe = [via for via in safe if private.isdisjoint(via)]
-        if len(safe) < 2:
-            # The relationship is still ambiguous. Ask in words, without offering a
-            # sole route or letting a later engine choose what the person meant.
-            safe = []
+        # Keep a single public option for the person to choose explicitly. If
+        # none survives, the caller must withhold the answer. None would mean
+        # that another engine can try its own reading of this relationship.
+        if not safe:
+            raise NoVisibleRoute
     options = []
     plain = [route_description(snapshot, via)[0] for via in safe]
     # Routes that read alike say the parent columns they meet, so no two look the same.

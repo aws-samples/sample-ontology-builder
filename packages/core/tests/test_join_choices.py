@@ -958,9 +958,20 @@ def test_private_join_choices_never_select_a_route_or_change_to_a_later_engine(a
     before = whole.model_dump_json()
     restricted = _keeps_states(whole, *allowed)
     found = ask(restricted, spec, not_chosen)
-    assert found.status == "needs_clarification" and not found.sql
-    assert found.clarification.question == original.clarification.question
-    assert found.clarification.options == []
+    assert not found.sql and not found.rows
+    if "NorthCounty" in allowed:
+        assert found.status == "needs_clarification" and found.fallthrough == []
+        assert found.clarification.question == original.clarification.question
+        [offered] = found.clarification.options
+        assert offered.join_path.via == [whole.joins[0].id]
+        chosen = apply(restricted, found.spec, offered.join_path)
+        assert chosen.dimensions[0].via == offered.join_path.via
+        assert not found.spec.dimensions[0].via
+    else:
+        assert found.status == "not_answerable" and found.clarification is None
+        assert found.spec is None and found.message
+        assert [f.code for f in found.fallthrough] == ["access.condition"]
+        assert "NorthCounty" not in found.model_dump_json()
     assert "SouthCounty" not in found.model_dump_json()
     assert whole.model_dump_json() == before
     assert len(restricted.joins) == 2
@@ -981,3 +992,19 @@ def test_a_third_hidden_relationship_does_not_suppress_two_allowed_choices():
     for option in result.clarification.options:
         chosen = apply(shown, result.spec, option.join_path)
         assert chosen.dimensions[0].via == option.join_path.via
+
+
+def test_a_visible_choice_after_a_private_twin_does_not_name_the_private_route_in_the_read():
+    whole, spec = _regional_choices("HiddenState", "VisibleState")
+    restricted = _keeps_states(whole, "VisibleState")
+    asked = ask(restricted, spec, lambda *_: pytest.fail("no choice made"))
+    [visible] = asked.clarification.options
+    assert visible.join_path.via == [whole.joins[1].id]
+    chosen = apply(restricted, asked.spec, visible.join_path)
+    _, _, rows = world()
+    rows["d.airports"] = [("A", "VisibleState"), ("B", "HiddenState"), ("C", "HiddenState")]
+    result = ask(restricted, chosen, on_duck(restricted, rows))
+    assert result.status == "answered" and result.read.joins
+    assert "HiddenState" not in result.model_dump_json()
+    assert result.spec.dimensions[0].via == visible.join_path.via
+    assert all(j.join in ("", whole.joins[1].id) for j in result.read.joins)

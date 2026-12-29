@@ -184,6 +184,17 @@ class Read(BaseModel):
     # The columns its rules leave rows out by, as SQL writes them (_ruled): never stored.
     _ruled: tuple[str, ...] = PrivateAttr(default=())
 
+    def with_join_ids(self, visible: set[str]) -> Read:
+        """A matched column pair can belong to multiple conditional paths. Never
+        expose an inferred private ID or guess another ID for the same pair."""
+        if all(not j.join or j.join in visible for j in self.joins):
+            return self
+        joins = [
+            j if not j.join or j.join in visible else j.model_copy(update={"join": ""})
+            for j in self.joins
+        ]
+        return self.model_copy(update={"joins": joins})
+
     def rule_columns(self) -> list[str]:
         """The columns its rules leave rows out by (database.table.column), each by every name
         its table is written by: none of a rule the person may not see."""

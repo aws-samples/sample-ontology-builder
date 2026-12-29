@@ -985,11 +985,15 @@ def _standing(answer: Answer, result: Answer) -> tuple[Answer, None]:
     return answer.model_copy(update=spent), None
 
 
+# A terminal refusal when no route in a genuine choice can be disclosed.
+ACCESS_CONDITION = "access.condition"
+
+
 def _ambiguous_path(
     result: Answer, snapshot: KnowledgeSnapshot, refusal: Refusal, said: str
 ) -> tuple[Answer, Fallthrough | None]:
     """A relationship's meaning cannot be chosen by retrying or writing different SQL."""
-    from core.query.join_choice import offer
+    from core.query.join_choice import NoVisibleRoute, offer
 
     result = result.model_copy(
         update={"sql": "", "rows": [], "columns": [], "column_types": [], "read": None}
@@ -1004,6 +1008,19 @@ def _ambiguous_path(
                 refusal.params,
                 replace_invalid=refusal.code == "path.invalid",
             )
+        except NoVisibleRoute:
+            # No reply can settle a hidden choice. Discard the draft, including
+            # its path names, and stop before document suggestions or fallback.
+            message = asked_sentence(ACCESS_CONDITION, options="")
+            blocked = Answer(
+                question=result.question,
+                status="not_answerable",
+                message=message,
+                knowledge_version=result.knowledge_version,
+                elapsed_ms=result.elapsed_ms,
+                tokens=result.tokens,
+            )
+            return blocked, _fell("not_answerable", message, code=ACCESS_CONDITION)
         except Exception as error:
             # Losing the choice UI must not allow another SQL path to guess a role.
             log.warning("answer.relationship_choices_failed %s", type(error).__name__)
@@ -6975,6 +6992,11 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         from core.query.display_outputs import requested
 
         found = _read_as(snapshot, _said_of_rows(given.model_copy(update=update)))
+        if snapshot._row_view is not None and found.read is not None and found.read.joins:
+            from core.query.row_values import join_values_kept
+
+            allowed = {j.id for j in snapshot.joins if join_values_kept(snapshot._row_view, j)}
+            found = found.model_copy(update={"read": found.read.with_join_ids(allowed)})
         if found.spec is None or not found.spec.outputs:
             return found
         words = [

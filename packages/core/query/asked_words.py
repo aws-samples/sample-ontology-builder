@@ -14,6 +14,18 @@ from core.languages import LANGUAGE_NAMES
 READER: ContextVar[str] = ContextVar("question_reader", default="ko")
 
 _SAID: dict[str, dict[str, str]] = {
+    "access.condition": {
+        "ko": (
+            "현재 접근 권한으로는 계산에 쓰인 조건을 모두 볼 수 없어 답변을 표시할 수 없습니다."
+        ),
+        "en": (
+            "This answer is hidden because your current access does not cover all the "
+            "conditions used in the calculation."
+        ),
+        "ja": (
+            "現在のアクセス権では計算に使われた条件の一部を閲覧できないため、回答を表示できません。"
+        ),
+    },
     "join": {
         "ko": "'{word}'을(를) 어떤 관계를 기준으로 계산할까요?",
         "en": "Which relationship should be used to calculate '{word}'?",

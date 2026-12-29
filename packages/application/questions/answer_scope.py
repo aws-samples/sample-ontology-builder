@@ -46,7 +46,7 @@ from application.projects.access import reads_within
 from application.questions.question_store import AnsweredScope, OntopRun, Question, as_served
 from core.knowledge.identifiers import column_parts, physical_ids
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.answer import Answer
+from core.query.answer import ACCESS_CONDITION, Answer
 from core.query.column_schema import read_schema
 from core.query.definitions_read import UNVERIFIABLE, field_sources_current
 from core.query.execution_trace import fingerprint
@@ -55,7 +55,7 @@ from core.query.names_said import explicit_code
 from core.query.notes import Note
 from core.query.path import Fallthrough
 from core.query.row_scope import row_view, rows_stored, unheld
-from core.query.row_values import values_kept
+from core.query.row_values import join_values_kept, values_kept
 from core.query.spec import Condition
 from core.query.sql_reads import _origin
 from core.sqltree import made_by_with
@@ -63,7 +63,7 @@ from core.sqltree import made_by_with
 # Why an answer is not shown: its reader's scope no longer covers what it read.
 NARROWED = "access.narrowed"
 # An otherwise readable calculation includes a condition the reader cannot see.
-CONDITION = "access.condition"
+CONDITION = ACCESS_CONDITION
 # Or a document it was read with is not theirs to open.
 SOURCE = "source.access"
 
@@ -239,6 +239,7 @@ class _Predicates:
     columns: dict[str, set[str]]
     allowed: dict[str, frozenset[str]]
     guarded: set[tuple[str, str]]
+    visible_joins: set[str]
     display: Callable[[], KnowledgeSnapshot | None]
 
     @cached_property
@@ -297,7 +298,8 @@ def _predicate_catalog(
             )
             return None
 
-    return _Predicates(known, columns, allowed, guarded, display)
+    visible_joins = {j.id for j in snapshot.joins if join_values_kept(held, j)}
+    return _Predicates(known, columns, allowed, guarded, visible_joins, display)
 
 
 def _predicates(names: Relations, scope: DataScope) -> _Predicates | None:
@@ -525,6 +527,13 @@ def _withheld(question: Question, scope: DataScope, names: Relations) -> str:
     check_rows = bool(scope.rows) if said else _says(question)
     if check_rows and not _made_within(question, scope):
         return NARROWED
+    if (
+        scope.rows
+        and question.answer
+        and question.answer.status == "not_answerable"
+        and any(f.code == CONDITION for f in question.answer.fallthrough)
+    ):
+        return CONDITION
     if scope.rows and question.answer and (choice := question.answer.clarification):
         paths = [option.join_path for option in choice.options if option.join_path]
         if paths:
@@ -1341,6 +1350,13 @@ def within_scope(question: Question, scope: DataScope, names: Relations) -> Ques
         from application.questions.membership_scope import projected as membership_projected
 
         answer = membership_projected(question.answer, scope)
+        if scope.rows and answer.read and answer.read.joins:
+            # Old answers can name a different, private relationship inferred
+            # from the same columns, even with a safe SQL statement.
+            policy = _predicates(names, scope)
+            read = answer.read.with_join_ids(policy.visible_joins if policy else set())
+            if read is not answer.read:
+                answer = answer.model_copy(update={"read": read})
         if answer is not question.answer:
             question = _projected(question, scope, {"answer": answer})
     held: dict[str, object] = {}

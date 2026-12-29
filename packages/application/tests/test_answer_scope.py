@@ -925,3 +925,26 @@ def test_a_scope_kept_says_the_documents_granted_and_never_what_a_collection_hel
     for whole in (AnsweredScope.of(EVERYTHING), WITHIN["not kept"]):
         assert whole.documents is None and "documents" not in whole.model_dump_json()
     assert AnsweredScope.of(EVERYTHING).as_scope() == EVERYTHING
+
+
+def test_no_visible_relationship_is_withheld_and_inferred_join_ids_require_current_evidence():
+    from core.query.read import Read, ReadJoin
+    from core.query.row_scope import RowScope
+
+    scope = DataScope(rows=(RowScope(table=SALES, column="area", values=frozenset({"north"})),))
+    q = said_without_sql(scope)
+    q.answer.fallthrough = [
+        Fallthrough(engine="queryspec", kind="not_answerable", reason="", code="access.condition")
+    ]
+    hidden = within_scope(q, scope)
+    assert hidden.withheld == "access.condition" and hidden.answer is None
+    # A prior answer can name an inaccessible route by ID alongside the correct columns.
+    q.answer.fallthrough = []
+    q.answer.read = Read(
+        knowledge_version=1,
+        tables=[],
+        joins=[ReadJoin(child="dw.items.key", parent="dw.sales.key", join="private-region")],
+    )
+    safe = within_scope(q, scope)
+    assert safe.answer.read.joins == [ReadJoin(child="dw.items.key", parent="dw.sales.key")]
+    assert within_scope(q, EVERYTHING).answer.read.joins[0].join == "private-region"
