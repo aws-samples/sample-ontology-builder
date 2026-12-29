@@ -38,12 +38,13 @@ from collections import Counter
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, localcontext
-from functools import cached_property
+from functools import cached_property, lru_cache
 from itertools import combinations, groupby, pairwise
 from typing import Any, Literal, NamedTuple
 
 from core.query.caption_scope import (
     Heading,
+    apart,
     folded,
     heading_of,
     of_others,
@@ -319,8 +320,12 @@ def _read(text: str, tables: Sequence[Table]) -> list[_Unit]:
 
 # A number behind the letters of its cell ("USD1", "Q1"), which `numbers` takes for a word's.
 _LETTERED = re.compile(r"(\D*[A-Za-z_])(\d{1,15})(\D*)")
-# A quarter, a half or a week, said without its year.
+# A quarter, a half or a week, said without its year; and what a column of dates is called by
+# what they are counted in: a number under it is a date.
 _PART_OF_YEAR = re.compile(r"Q[1-4]|H[12]|W[1-5]?\d", re.IGNORECASE)
+_DATES = re.compile(
+    "(?:년|월|일|주)차?|연도|년도|분기|시|年度?|月|日|時|四半期|週目?|year|quarter|month|week|day|hour"
+)
 
 
 def _marked(read: list[_Unit], tables: Sequence[Table], known: str) -> list[_Unit]:
@@ -341,11 +346,11 @@ def _marked(read: list[_Unit], tables: Sequence[Table], known: str) -> list[_Uni
             continue
         behind = {u.start: list(u.numbers) for u in units_in_block}
         for at in nobodys:
-            for unit, number in _lettered([(u, cells[at]) for u, cells in lines], at):
-                word = re.compile(rf"(?<!\w){re.escape(folded(_words(unit, number)))}(?!\w)")
-                if not word.search(known) and not any(
-                    word.search(folded(text)) for table in tables for text in table.words
-                ):
+            lettered = list(_lettered([(u, cells[at]) for u, cells in lines], at))
+            texts = [known, *(folded(text) for t in tables for text in t.words)] if lettered else ()
+            for unit, number in lettered:
+                word = folded(_words(unit, number))
+                if not any(_has_word(text, word) for text in texts):
                     behind[unit.start].append(number)
         found += [
             replace(
@@ -359,6 +364,20 @@ def _marked(read: list[_Unit], tables: Sequence[Table], known: str) -> list[_Uni
     return found
 
 
+def _has_word(text: str, word: str) -> bool:
+    return word in text and bool(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text))
+
+
+@lru_cache(maxsize=64)
+def _said_beside(name: str, known: str) -> frozenset[str]:
+    """The numbers a text says beside a name ("목표 5건", "5 is the goal")."""
+    found = []
+    for m in re.finditer(re.escape(name), known) if name else ():
+        found += re.findall(r"(\d[\d.,]*)\D{0,9}$", known[max(0, m.start() - 24) : m.start()])
+        found += re.findall(r"^\D{0,9}(\d[\d.,]*)", known[m.end() : m.end() + 24])
+    return frozenset(each.rstrip(".,") for each in found)
+
+
 def _nobodys(
     headings: tuple[str, ...],
     lines: Sequence[tuple[_Unit, tuple[str, ...]]],
@@ -366,14 +385,15 @@ def _nobodys(
     known: str,
 ) -> frozenset[int]:
     """The columns of a result's table that no result has: not by name, not by what most of
-    their cells are, nor by a number `known` has beside their heading ("목표 5건"); and no
-    places either. None of a table with no column of a result's, nor a column whose cells say
-    more than a figure each."""
+    their cells are, nor by a number `known` has beside their heading ("목표 5건"); and that
+    are no places and no dates. None of a table with no column of a result's, nor a column
+    whose cells say more than a figure each."""
     names = {folded(str(name)) for table in tables for name in table.columns}
     theirs = {
         at
         for at, heading in enumerate(headings)
-        if folded(heading) in names or any(heading in table.words for table in tables)
+        if any(apart(folded(heading), name) is not None for name in names)
+        or any(heading in table.words for table in tables)
     }
     if len(theirs) == len(headings):
         return frozenset()
@@ -383,13 +403,12 @@ def _nobodys(
     found = set()
     for at in set(range(len(headings))) - theirs if theirs else ():
         written = [cells[at] for _, cells in lines]
-        if says_places(headings[at]) and all(
-            place(cell) for cell in written if any(map(str.isdigit, cell))
+        if _DATES.fullmatch(folded(headings[at])) or (
+            says_places(headings[at])
+            and all(place(cell) for cell in written if any(map(str.isdigit, cell)))
         ):
             continue
-        heading, figure = re.escape(folded(headings[at])), r"(\d[\d.,]*\d|\d)"
-        beside = rf"{heading}\D{{0,9}}{figure}|(?<!\d){figure}\D{{0,9}}{heading}"
-        given = {said for pair in re.findall(beside, known) for said in pair}
+        given = _said_beside(folded(headings[at]), known)
         held = [
             not _by_itself(unit, n, cells[at])
             or _words(unit, n).rstrip(" %") in given
@@ -412,28 +431,48 @@ def _by_itself(unit: _Unit, number: Number, cell: str) -> bool:
 def _is_there(
     unit: _Unit, number: Number, theirs: Collection[int], tables: Sequence[Table]
 ) -> bool:
-    """Whether a number is a figure of its line's row: the one the words name, or the one that
-    has the most of the line's other figures (`theirs`: the columns a result has), or any where
-    neither is said."""
+    """Whether a number is of its line's row: the one the words name, or of those that have
+    what they name; or the one that has the most of the line's other figures (`theirs`: the
+    columns a result has); or any where the line says neither."""
     beside = [n for n in unit.numbers if n is not number and _cell_at(unit, n) in theirs]
-    for table, named_rows in zip(tables, unit.rows, strict=True):
-        rows = set(named_rows)
-        if not any(unit.rows):
+    for table, own, names in zip(tables, unit.rows, unit.names, strict=True):
+        rows = set(range(len(table.rows)))
+        if any(unit.rows):
+            rows = set(own)
+        elif any(unit.names):
+            rows = (
+                rows.intersection(*(table.rows_of[name] for *_, name in names)) if names else set()
+            )
+        elif beside:
             times = Counter(row for n in beside for row in table.holding(n))
             rows = {row for row, many in times.items() if many == max(times.values())}
-            rows = rows if beside else set(range(len(table.rows)))
         if table.holding(number).intersection(rows):
             return True
+        # A month apart from its year is in the row's text.
+        whole = re.compile(rf"(?<!\d)0*{number.value:.0f}(?!\d)")
+        if len(rows) == 1 and number.whole:
+            [row] = rows
+            if any(whole.search(str(table.rows[row][i])) for i in table.names):
+                return True
     return False
 
 
-def _how_many(unit: _Unit, number: Number, tables: Sequence[Table]) -> bool:
-    """Whether a number is how many rows have what the words name, or what part of them all."""
+def _comes_to(unit: _Unit, number: Number, tables: Sequence[Table]) -> bool:
+    """Whether a number is what the rows come to that have what the words name, or all of them
+    where a line names none and is no row's: how many they are, what part of them all, or the
+    sum or the average of a column."""
+    beside = [n for n in unit.numbers if _cell_at(unit, n) not in unit.nobodys]
     for table, names in zip(tables, unit.names, strict=True):
-        if table.whole and names:
-            many = len(set.intersection(*(table.rows_of[name] for *_, name in names)))
-            if number.says(many / len(table.rows) * 100 if number.percent else many):
-                return True
+        if not table.whole or (not names and any(table.holding(n) for n in beside)):
+            continue
+        every = set(range(len(table.rows)))
+        rows = every.intersection(*(table.rows_of[name] for *_, name in names))
+        found = [len(rows) / len(every) * 100 if number.percent else float(len(rows))]
+        for column in table.values.values():
+            if held := [column[row] for row in rows if row in column]:
+                found += [sum(held), sum(held) / len(held)]
+        if any(map(number.says, found)):
+            return True
     return False
 
 
@@ -800,8 +839,8 @@ def _in_its_place(unit: _Unit, number: Number, row: int) -> bool:
     heading = unit.headings[_cell_at(unit, number)] if unit.headings else ""
     if not alone:
         heading = next(iter(re.findall(r"[(\uff08]([^()\uff08\uff09]+)[)\uff09]$", heading)), "")
-    said = place(written)
-    return said is not None and said.number == row + 1 and says_places(heading)
+    said, dated = place(written), _DATES.fullmatch(folded(heading))
+    return said is not None and said.number == row + 1 and bool(dated or says_places(heading))
 
 
 class _RowCheck(NamedTuple):
@@ -1537,7 +1576,7 @@ def _held_by_nothing(
                 known = (
                     number.start in worked
                     or _a_year(unit, number)
-                    or _how_many(unit, number, tables)
+                    or _comes_to(unit, number, tables)
                 )
             if not known:
                 words = _words(unit, number)

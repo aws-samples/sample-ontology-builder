@@ -210,6 +210,18 @@ def test_places_go_by_the_figure_their_heading_names(heading, places, read):
     assert not read_back(table, [heading, *columns, "Rank"], both, "", False).lines
 
 
+def test_a_medal_before_its_own_number_is_a_part_of_the_place():
+    head = ["Rank", "Depot", "Value", "Visits"]
+    table = Table(head[1:], VALUES)
+    medals = ["\U0001f947 1", "\U0001f948 2", "\U0001f949 3", "4"]
+    lines = [[place, *row] for place, row in zip(medals, VALUES, strict=True)]
+    assert read_back(table, head, lines, "", False).lines == {0, 1, 2, 3}
+    assert not doubted(head, lines, [table])
+    for wrong in ("\U0001f948 1", "\U0001f947 11", "\U0001f947 1%"):
+        assert not read_back(table, head, [[wrong, *VALUES[0]], *lines[1:]], "", False).lines
+        assert doubted(head, [[wrong, *VALUES[0]], *lines[1:]], [table]) == {0}, wrong
+
+
 def test_two_figures_a_heading_may_mean_are_neither():
     columns = ["Depot", "Net value", "Gross value"]
     table = Table(columns, VALUES)
@@ -334,9 +346,47 @@ def test_a_small_number_the_person_gave_is_known_by_its_heading():
     assert beside("Goal", goal, asked=asked.replace("goal of 5", "goal for every order of 5"))
 
 
-def test_a_year_beside_an_id_is_a_date():
-    assert not beside("Year", ["2026"] * len(ORDERS.rows))
-    assert beside("Year", ["12"] * len(ORDERS.rows)) == every(ORDERS.rows)
+MONTHS = Table(
+    ["month start", "Depot", "Value"],
+    [
+        [f"2026-{k + 4:02}-01", name, str(9000 - 37 * k * k)]
+        for k, name in enumerate(("Cedar", "Birch", "Willow", "Rowan", "Alder", "Hazel"))
+    ],
+    question="The best Depot of each month and its Value",
+)
+
+
+@pytest.mark.parametrize(
+    ("heading", "doubts"),
+    [
+        *((each, False) for each in ("월", "연도", "분기", "주차", "일", "月", "週目", "四半期")),
+        *((each, False) for each in ("Month", "week", "Quarter", "Year", "DAY", "hour")),
+        *((each, True) for each in ("개월", "월세", "Months", "Weekly", "Fee", "Holiday")),
+    ],
+)
+def test_a_number_under_what_dates_are_counted_in_is_a_date(heading, doubts):
+    """Beside a name it is left alone, as before, where it runs with the rows."""
+    rows = [[str(k), *row[1:]] for k, row in enumerate(MONTHS.rows, 1)]
+    assert bool(doubted([heading, "Depot", "Value"], rows, [MONTHS])) is doubts
+    small = [str(k) for k in (6, 3, 9, 4, 10, 7, 8)]
+    assert bool(beside(heading, small)) is doubts
+    assert not beside(heading, ["2026"] * len(small))
+
+
+def test_a_date_taken_apart_is_in_the_row_s_own_text():
+    head = ["Started in", "Value"]
+    table = Table(["month start", "Value"], [[row[0], row[2]] for row in MONTHS.rows])
+    rows = [[str(k), row[2]] for k, row in enumerate(MONTHS.rows, 4)]
+    assert not doubted(head, rows, [table])
+    assert doubted(head, [[str(int(k) + 3), v] for k, v in rows], [table]) >= {0, 1, 2, 3}
+
+
+def test_a_heading_that_is_a_part_of_a_column_s_name_is_that_column_s():
+    table = Table(["Order no", "Gross value"], [row[:2] for row in ORDERS.rows])
+    small = [str(k) for k in (6, 3, 9, 4, 10, 7, 8)]
+    rows = [[*row, k] for row, k in zip(table.rows, small, strict=True)]
+    assert not doubted(["Order no", "Gross value", "Gross"], rows, [table])
+    assert doubted(["Order no", "Gross value", "Gros"], rows, [table]) == every(rows)
 
 
 def test_two_results_of_the_same_ids_are_set_side_by_side():
@@ -353,26 +403,45 @@ def test_two_results_of_the_same_ids_are_set_side_by_side():
     assert doubted(head, turned, [ORDERS, more]) == every(rows)
 
 
+PLACED = Table(
+    ["Order", "Depot", "Value"],
+    [
+        [f"N{k:03}", name, str(900 - 11 * k)]
+        for k, name in enumerate(
+            ["Cedar"] * 3 + ["Birch"] * 5 + ["Willow"] * 2 + ["Rowan"] * 4,
+        )
+    ],
+    question="Orders with their Depot and Value",
+)
+
+
 def test_how_many_rows_a_name_has_is_known():
-    names = ["Cedar"] * 3 + ["Birch"] * 5 + ["Willow"] * 2 + ["Rowan"] * 4
-    table = Table(
-        ["Order", "Depot", "Value"],
-        [[f"N{k:03}", name, str(900 - 11 * k)] for k, name in enumerate(names)],
-        question="Orders with their Depot and Value",
-    )
     head = ["Depot", "Orders placed"]
     rows = [["Cedar", "3"], ["Birch", "5"], ["Willow", "2"], ["Rowan", "4"]]
-    assert not doubted(head, rows, [table])
-    assert doubted(head, [["Cedar", "4"], *rows[1:]], [table]) == {0}
-    # So is what part of them all it is, where the rows of each value are counted.
-    counts = [{"column": "Depot", "counts": {name: int(many) for name, many in rows}}]
-    counted = replace(table, counts=counts)
-    parts = [[name, many, f"{int(many) / 14 * 100:.0f}%"] for name, many in rows]
-    assert not doubted([*head, "Part"], parts, [counted])
-    assert doubted([*head, "Part"], [[*parts[0][:2], "36%"], *parts[1:]], [counted]) == {0}
+    assert not doubted(head, rows, [PLACED])
+    assert not doubted(head, [*rows, ["All", "14"]], [PLACED])
+    assert doubted(head, [["Cedar", "4"], *rows[1:]], [PLACED]) == {0}
     # Of a result cut short nobody knows.
-    cut = Table(table.columns, table.rows, whole=False)
-    assert doubted(head, rows, [cut]) == {0, 1, 2, 3}
+    assert doubted(head, rows, [replace(PLACED, whole=False)]) == {0, 1, 2, 3}
+
+
+def test_what_the_rows_of_a_name_come_to_is_known_where_they_are_counted():
+    names = {name: [int(r[2]) for r in PLACED.rows if r[1] == name] for *_, name, _ in PLACED.rows}
+    counts = [{"column": "Depot", "counts": {name: len(each) for name, each in names.items()}}]
+    table = replace(PLACED, counts=counts)
+    rows = [
+        [name, str(len(each)), f"{len(each) / 14 * 100:.0f}%", f"{sum(each):,}",
+         f"{sum(each) / len(each):.1f}"]
+        for name, each in names.items()
+    ]  # fmt: skip
+    head = ["Depot", "Orders placed", "Part", "Together", "Each"]
+    every_value = [int(row[2]) for row in PLACED.rows]
+    total = ["All", "14", "100%", f"{sum(every_value):,}", f"{sum(every_value) / 14:.1f}"]
+    assert not doubted(head, [*rows, total], [table])
+    for column in range(1, 5):
+        wrong = [row[:] for row in rows]
+        wrong[0][column] = rows[1][column]
+        assert doubted(head, [*wrong, total], [table]) == {0}, head[column]
 
 
 # --- What is no figure of a column's own --------------------------------------------------
@@ -425,8 +494,8 @@ def test_a_remark_beside_an_id_is_no_figure():
 def test_a_table_that_is_of_no_result_is_left_as_it_was():
     rows = [["Depots late", "3"], ["Depots due", "4"], ["Orders", "7"]]
     assert not doubted(["What", "How many"], rows, [ORDERS])
-    # Once a column of it is the result's, its other column is asked about.
-    assert doubted(["Order", "How many"], rows, [ORDERS]) == {0, 1, 2}
+    # Once a column of it is the result's, its other column is asked about (seven there are).
+    assert doubted(["Order", "How many"], rows, [ORDERS]) == {0, 1}
 
 
 def lettered(cells, heading="Fee", **results):

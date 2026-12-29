@@ -39,6 +39,9 @@ MOST_ROWS = 200
 _PLACE = re.compile(r"(#|no\.?|第|제)? ?(\d{1,6}) ?(\.|st|nd|rd|th|위|등|번째?|位|番目?)?")
 _ENDINGS = frozenset({"st", "nd", "rd", "th"})
 _SHARED = re.compile(r"공동|동률|동점|同率|タイ|\btied?\b")
+_MEDAL = re.compile(
+    "\U0001f947(?=\\s*1(?!\\d))|\U0001f948(?=\\s*2(?!\\d))|\U0001f949(?=\\s*3(?!\\d))"
+)
 # What a column of places is called: a rank, or the count of its lines. A short list, which can
 # only be too short: under a heading that is not here a number is no place, and is asked about
 # again as any that nothing holds.
@@ -255,7 +258,7 @@ class Place(NamedTuple):
 
 def place(cell: str) -> Place | None:
     """The place a cell says; None when it says anything else."""
-    text = _plain(cell)
+    text = _MEDAL.sub("", _plain(cell))
     alone = _SHARED.sub("", text)
     said = _PLACE.fullmatch(alone.strip(" ()"))
     if said is None:
