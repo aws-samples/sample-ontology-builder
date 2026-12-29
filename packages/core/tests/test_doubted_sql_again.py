@@ -124,7 +124,9 @@ def test_an_answer_the_review_would_refuse_is_written_again_with_the_doubt():
     one, two = model.reviewed
     assert one["question"] == two["question"] and one["sql"] != two["sql"]
     # One path the person watches, read again within it; both writings and reviews billed.
-    assert paths == ["queryspec", "direct"] and steps[-3:] == ["review", "retry", "review"]
+    assert paths == ["queryspec", "direct"]
+    attempt = ["direct_write", "direct_run", "review"]
+    assert steps == ["interpret", *attempt, "retry", *attempt]
     assert found.tokens == {"input": 5, "output": 5, "cached": 0, "written": 0}
 
 
