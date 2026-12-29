@@ -929,8 +929,12 @@ test('certified results appear above persistent progress and before the final re
           (window as unknown as { resultContinuity: { removed: number } }).resultContinuity.removed,
       ),
     ).toBe(0);
+    // The finished turn reports the same figures above its reply, and folds the cards under it.
+    const report = page.locator('.stored-report');
+    await expect(report.locator('.report-counts dd')).toHaveText(['30', '12']);
+    await expect(page.locator('.agent-results')).toBeHidden();
     const prose = await page.locator('.agent-answer-tail .agent-prose').boundingBox();
-    const results = await page.locator('.agent-results').boundingBox();
+    const results = await report.boundingBox();
     const log = page.locator('button.current-stage-settled').first();
     expect(prose!.y).toBeGreaterThan(results!.y + results!.height);
     // The settled line comes last, under the reply it led to.
@@ -2266,7 +2270,9 @@ for (const width of [1440, 390]) {
       await expect(summary).toContainText('요청한 항목을 확인하고 있습니다');
       await expect(summary).not.toContainText('선택한 항목');
       await c.finish([c.child, { ...second, status: 'answered', answer: c.child.answer }]);
-      await expect(summary).toContainText('요청한 조회가 완료되었습니다');
+      // The reply now shows both results: the line over the composer has nothing to add.
+      await expect(page.locator('.stored-report .stored-report-result')).toHaveCount(2);
+      await expect(summary).toHaveCount(0);
     } finally {
       await c.clean();
     }
@@ -2940,7 +2946,9 @@ for (const width of [390, 1440]) {
       const toggle = page.getByRole('button', { name: /계산 결과 2개와 근거/ });
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       const thread = page.locator('.question-thread');
-      await expect(thread.getByRole('table')).toHaveCount(1);
+      // Both calculated tables, then the reply with the one table it wrote of the two.
+      await expect(thread.locator('.stored-report').getByRole('table')).toHaveCount(2);
+      await expect(thread.getByRole('table')).toHaveCount(3);
       await expect(thread.locator('.agent-answer-tail')).toContainText('3.789');
       await expect(thread.getByText('두 매장 자료를 확인하겠습니다.')).not.toBeVisible();
       await expect(page.locator('.question-composer .conversation-progress')).toHaveCount(0);
@@ -2949,7 +2957,7 @@ for (const width of [390, 1440]) {
       expect(await thread.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       await page.screenshot({ path: info.outputPath('compact.png'), animations: 'disabled' });
       await toggle.press('Enter');
-      await expect(thread.getByRole('table')).toHaveCount(3);
+      await expect(thread.getByRole('table')).toHaveCount(5);
       const docs = thread.getByRole('button', { name: /문서 근거/ });
       await docs.click();
       const dialog = page.getByRole('dialog');
@@ -2957,7 +2965,7 @@ for (const width of [390, 1440]) {
       await page.keyboard.press('Escape');
       await expect(docs).toBeFocused();
       await toggle.click();
-      await expect(thread.getByRole('table')).toHaveCount(1);
+      await expect(thread.getByRole('table')).toHaveCount(3);
     } finally {
       await c.clean();
     }
@@ -2993,11 +3001,11 @@ for (const width of [390, 1440]) {
         const counts = {
           ...c.child,
           id: 'shipments',
-          question: '센터별 출고 수',
+          question: '센터별 출고 건수',
           answer: {
             ...c.child.answer,
-            question: '센터별 출고 수',
-            columns: ['센터', '출고 수'],
+            question: '센터별 출고 건수',
+            columns: ['센터', '출고 건수'],
             rows: [
               ['북부', '17'],
               ['남부', '21'],
@@ -3005,15 +3013,31 @@ for (const width of [390, 1440]) {
             column_types: ['varchar', 'bigint'],
           },
         };
-        await c.progress({ question_ids: [ranks.id, counts.id] });
+        const shifts = {
+          ...c.child,
+          id: 'shifts',
+          question: '센터별 시간대 출고',
+          answer: {
+            ...c.child.answer,
+            question: '센터별 시간대 출고',
+            columns: ['센터', '오전', '오후', '야간', '평균 시간'],
+            rows: [
+              ['북부', '4', '8', '5', '3.25'],
+              ['남부', '6', '9', '6', '2.75'],
+            ],
+            column_types: ['varchar', 'bigint', 'bigint', 'bigint', 'double'],
+          },
+        };
+        await c.progress({ question_ids: [ranks.id, counts.id, shifts.id] });
+        // Each result is written once: the report can draw from the reply's own blocks.
         await c.finish(
-          [ranks, counts],
+          [ranks, counts, shifts],
           [
             '북부와 남부의 순위가 바뀌었습니다.',
-            '## 센터별 출고 수',
+            '## 센터별 출고 건수',
             '- 북부: 17건\n- 남부: 21건',
-            '## 점수',
-            '|센터|평일 순위|주말 순위|평일|주말|\n|---|---|---|---|---|\n|북부|1|12|9.405|3.120|\n|남부|8|3|7.330|6.024|',
+            '## 시간대별 출고',
+            '|센터|오전|오후|야간|평균 시간|\n|---|---|---|---|---|\n|북부|4|8|5|3.25|\n|남부|6|9|6|2.75|',
             '## 순위 비교',
             '|센터|평일 (순위)|주말 (순위)|\n|---|---|---|\n|북부|9.405 (1위)|3.120 (12위)|\n|남부|7.330 (8위)|6.024 (3위)|',
           ].join('\n\n'),
@@ -3024,10 +3048,11 @@ for (const width of [390, 1440]) {
           const first = report.locator('.report-table-compact details').first();
           await first.locator('summary').press('Space');
           await expect(first.locator('dl')).toBeVisible();
-          await expect(first).toContainText('3.120');
+          await expect(first.locator('dl')).toContainText('8');
+          await expect(first).toContainText('3.25');
         } else {
           await expect(report.locator('.report-table-original')).toBeVisible();
-          await expect(report.locator('.report-table-original')).toContainText('3.120');
+          await expect(report.locator('.report-table-original')).toContainText('3.25');
         }
         const pair = report.getByRole('button', { name: /북부.*9\.405.*1위.*3\.120.*12위/ });
         await pair.first().press('Enter');
@@ -3050,4 +3075,74 @@ for (const width of [390, 1440]) {
       }
     },
   );
+
+  test(`a result the reply writes in two tables is shown as calculated, with the whole reply, at ${width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: 940 });
+    const c = await conversation(page, '센터별 출고 수와 서비스 점수 순위를 비교해 주세요.');
+    try {
+      const ranks = {
+        ...c.child,
+        question: '센터별 순위',
+        answer: {
+          ...c.child.answer,
+          question: '센터별 순위',
+          columns: ['센터', '평일', '평일 순위', '주말', '주말 순위'],
+          rows: [
+            ['북부', '9.405', '1', '3.12', '12'],
+            ['남부', '7.33', '8', '6.024', '3'],
+          ],
+          column_types: ['varchar', 'double', 'bigint', 'double', 'bigint'],
+        },
+      };
+      const counts = {
+        ...c.child,
+        id: 'shipments',
+        question: '센터별 출고 수',
+        answer: {
+          ...c.child.answer,
+          question: '센터별 출고 수',
+          columns: ['센터', '출고 수'],
+          rows: [
+            ['북부', '17'],
+            ['남부', '21'],
+          ],
+          column_types: ['varchar', 'bigint'],
+        },
+      };
+      await c.progress({ question_ids: [ranks.id, counts.id] });
+      await c.finish(
+        [ranks, counts],
+        [
+          '북부와 남부의 순위가 바뀌었습니다.',
+          '## 센터별 출고 수',
+          '- 북부: 17건\n- 남부: 21건',
+          '## 점수',
+          '|센터|평일 순위|주말 순위|평일|주말|\n|---|---|---|---|---|\n|북부|1|12|9.405|3.120|\n|남부|8|3|7.330|6.024|',
+          '## 순위 비교',
+          '|센터|평일 (순위)|주말 (순위)|\n|---|---|---|\n|북부|9.405 (1위)|3.120 (12위)|\n|남부|7.330 (8위)|6.024 (3위)|',
+        ].join('\n\n'),
+      );
+      // Which table stands for the result is open: no picture is drawn from either.
+      const report = page.locator('.stored-report');
+      await expect(report.getByRole('row')).toHaveText([
+        /센터.*평일.*평일 순위.*주말.*주말 순위/,
+        /북부.*9\.405.*1.*3\.12.*12/,
+        /남부.*7\.33.*8.*6\.024.*3/,
+        /센터.*출고 수/,
+        /북부.*17/,
+        /남부.*21/,
+      ]);
+      await expect(page.locator('.report-bars, .rank-comparison')).toHaveCount(0);
+      const reply = page.locator('.agent-answer-tail');
+      for (const said of ['북부: 17건', '9.405 (1위)', '3.120 (12위)'])
+        await expect(reply).toContainText(said);
+      const thread = page.locator('.question-thread');
+      expect(await thread.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await page.screenshot({ path: info.outputPath('both.png'), animations: 'disabled' });
+    } finally {
+      await c.clean();
+    }
+  });
 }
