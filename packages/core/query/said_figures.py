@@ -22,19 +22,24 @@ of a value that is another value's, and a number nothing holds: no cell, no coun
 nothing the person, the definitions or the SQL say, and nothing one step of arithmetic gives
 from those said (a sum, a share, a change). A table is held to the one result it is of, and a
 line of it read back whole from there (written_tables) is right, however its writer put it.
+A small number is said of anything ("both stores"), but not of the rows in a column that no
+result has: there it is their place, where the heading says so, or what arithmetic gives of
+every line alike, or a doubt as any other.
 
 A doubt is not a verdict: the words are looked at again with the result's facts beside them
 (application.questions.agent_figures), and a description with no doubt costs nothing. What
-cannot be read is no doubt: a name the words translate, a date, a number within a word.
+cannot be read is no doubt: a name the words translate, a date, a number within a word but in
+such a column.
 """
 
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections import Counter
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, localcontext
 from functools import cached_property
-from itertools import groupby, pairwise
+from itertools import combinations, groupby, pairwise
 from typing import Any, Literal, NamedTuple
 
 from core.query.caption_scope import (
@@ -59,7 +64,7 @@ from core.query.text_figures import (
     units,
     worked,
 )
-from core.query.written_tables import read_back
+from core.query.written_tables import columns_of, place, read_back, says_places
 
 Kind = Literal["chosen", "tied", "paired", "counted", "unfounded"]
 # The kinds of doubt about a figure itself, not about why its row is named.
@@ -235,6 +240,9 @@ class _Unit:
     rows: list[list[int]]
     headings: tuple[str, ...] = ()
     verbatim: bool = False
+    # Of a line of a result's table: the columns no result has, if any, and where it starts.
+    nobodys: frozenset[int] = frozenset()
+    top: int = 0
 
 
 def _pointed(names: Sequence[tuple[int, int, str]], table: Table) -> list[int]:
@@ -309,6 +317,144 @@ def _read(text: str, tables: Sequence[Table]) -> list[_Unit]:
     return found
 
 
+# A number behind the letters of its cell ("USD1", "Q1"), which `numbers` takes for a word's.
+_LETTERED = re.compile(r"(\D*[A-Za-z_])(\d{1,15})(\D*)")
+# A quarter, a half or a week, said without its year.
+_PART_OF_YEAR = re.compile(r"Q[1-4]|H[12]|W[1-5]?\d", re.IGNORECASE)
+
+
+def _marked(read: list[_Unit], tables: Sequence[Table], known: str) -> list[_Unit]:
+    """`read`, the lines of each table told which of its columns are nobody's (_nobodys). There
+    a number behind the same letters in every line is said of the rows as any other is, unless
+    the results or `known`, all else the writer read, have the cell as it stands."""
+    found: list[_Unit] = []
+    for headings, block in groupby(read, key=lambda u: u.headings):
+        units_in_block = list(block)
+        lines = [
+            (u, cells)
+            for u in units_in_block
+            if headings and not table_rule(u.said) and len(cells := _cells(u.said)) == len(headings)
+        ]
+        nobodys = _nobodys(headings, lines, tables, known) if lines else frozenset()
+        if not nobodys:
+            found += units_in_block
+            continue
+        behind = {u.start: list(u.numbers) for u in units_in_block}
+        for at in nobodys:
+            for unit, number in _lettered([(u, cells[at]) for u, cells in lines], at):
+                word = re.compile(rf"(?<!\w){re.escape(folded(_words(unit, number)))}(?!\w)")
+                if not word.search(known) and not any(
+                    word.search(folded(text)) for table in tables for text in table.words
+                ):
+                    behind[unit.start].append(number)
+        found += [
+            replace(
+                u,
+                numbers=sorted(behind[u.start], key=lambda n: n.start),
+                nobodys=nobodys,
+                top=units_in_block[0].start,
+            )
+            for u in units_in_block
+        ]
+    return found
+
+
+def _nobodys(
+    headings: tuple[str, ...],
+    lines: Sequence[tuple[_Unit, tuple[str, ...]]],
+    tables: Sequence[Table],
+    known: str,
+) -> frozenset[int]:
+    """The columns of a result's table that no result has: not by name, not by what most of
+    their cells are, nor by a number `known` has beside their heading ("목표 5건"); and no
+    places either. None of a table with no column of a result's, nor a column whose cells say
+    more than a figure each."""
+    names = {folded(str(name)) for table in tables for name in table.columns}
+    theirs = {
+        at
+        for at, heading in enumerate(headings)
+        if folded(heading) in names or any(heading in table.words for table in tables)
+    }
+    if len(theirs) == len(headings):
+        return frozenset()
+    for table in tables:
+        if all(len(row) == len(table.columns) for row in table.rows):
+            theirs |= columns_of(table, headings, [cells for _, cells in lines], "").keys()
+    found = set()
+    for at in set(range(len(headings))) - theirs if theirs else ():
+        written = [cells[at] for _, cells in lines]
+        if says_places(headings[at]) and all(
+            place(cell) for cell in written if any(map(str.isdigit, cell))
+        ):
+            continue
+        heading, figure = re.escape(folded(headings[at])), r"(\d[\d.,]*\d|\d)"
+        beside = rf"{heading}\D{{0,9}}{figure}|(?<!\d){figure}\D{{0,9}}{heading}"
+        given = {said for pair in re.findall(beside, known) for said in pair}
+        held = [
+            not _by_itself(unit, n, cells[at])
+            or _words(unit, n).rstrip(" %") in given
+            or _is_there(unit, n, theirs, tables)
+            for unit, cells in lines
+            for n in unit.numbers
+            if _cell_at(unit, n) == at
+        ]
+        if sum(held) * 2 <= len(held):
+            found.add(at)
+    return frozenset(found)
+
+
+def _by_itself(unit: _Unit, number: Number, cell: str) -> bool:
+    """Whether a cell is a figure: a number and no more than a unit."""
+    words = re.findall(r"[^\W\d_]+", cell)
+    return _around(unit, number)[1] and len(words) <= 1 and len("".join(words)) <= A_UNIT
+
+
+def _is_there(
+    unit: _Unit, number: Number, theirs: Collection[int], tables: Sequence[Table]
+) -> bool:
+    """Whether a number is a figure of its line's row: the one the words name, or the one that
+    has the most of the line's other figures (`theirs`: the columns a result has), or any where
+    neither is said."""
+    beside = [n for n in unit.numbers if n is not number and _cell_at(unit, n) in theirs]
+    for table, named_rows in zip(tables, unit.rows, strict=True):
+        rows = set(named_rows)
+        if not any(unit.rows):
+            times = Counter(row for n in beside for row in table.holding(n))
+            rows = {row for row, many in times.items() if many == max(times.values())}
+            rows = rows if beside else set(range(len(table.rows)))
+        if table.holding(number).intersection(rows):
+            return True
+    return False
+
+
+def _how_many(unit: _Unit, number: Number, tables: Sequence[Table]) -> bool:
+    """Whether a number is how many rows have what the words name, or what part of them all."""
+    for table, names in zip(tables, unit.names, strict=True):
+        if table.whole and names:
+            many = len(set.intersection(*(table.rows_of[name] for *_, name in names)))
+            if number.says(many / len(table.rows) * 100 if number.percent else many):
+                return True
+    return False
+
+
+def _lettered(lines: Sequence[tuple[_Unit, str]], at: int) -> Iterator[tuple[_Unit, Number]]:
+    """The numbers of a column that stand behind letters, the same in every line. `lines`:
+    each with its cell `at`."""
+    said = [(unit, m) for unit, cell in lines if (m := _LETTERED.fullmatch(cell))]
+    if (
+        len(said) * 2 <= len(lines)
+        or len({(m[1], m[3]) for _, m in said}) > 1
+        or len({m[2] for _, m in said}) == 1
+        or all(_PART_OF_YEAR.fullmatch(m[0]) for _, m in said)
+    ):
+        return
+    for unit, m in said:
+        cells = [0, *(k.end() for k in _PIPE.finditer(unit.said))]
+        start = unit.said.index(m[0], cells[at + unit.said.lstrip().startswith("|")]) + unit.start
+        value = float(m[2])
+        yield unit, Number(start, start + len(m[0]), value, 0.5, value)
+
+
 @dataclass(frozen=True)
 class Difference:
     base: Decimal
@@ -337,13 +483,17 @@ class Results:
     def given(self) -> list[float]:
         return sizes(f"{self.asked}\n{self.told}")
 
+    @cached_property
+    def known(self) -> str:
+        return folded(f"{self.asked}\n{self.told}")
+
     def doubts(self, text: str) -> list[Doubt]:
         """What `text` says of the results that they do not bear out (module doc), in the
         order it says them."""
         tables = [table for table in self.tables if table.rows]
         if not tables or not text.strip():
             return []
-        read = _read(text, tables)
+        read = _marked(_read(text, tables), tables, self.known)
         cited = _citations(read, tables, text, self.section_sources)
         written = _written(read, tables, cited, text)
         found = [
@@ -597,10 +747,8 @@ def _roles(unit: _Unit, tables: Sequence[Table]) -> dict[Number, set[tuple[int, 
         for i, name in enumerate(table.columns)
     }
     by_cell: dict[int, list[Number]] = {}
-    first = int(unit.said.lstrip().startswith("|"))
     for n in unit.numbers:
-        cell = len(_PIPE.findall(unit.said, 0, n.start - unit.start)) - first
-        by_cell.setdefault(cell, []).append(n)
+        by_cell.setdefault(_cell_at(unit, n), []).append(n)
     roles = {}
     for cell, figures in by_cell.items():
         heading = folded(unit.headings[cell])
@@ -623,6 +771,37 @@ def _roles(unit: _Unit, tables: Sequence[Table]) -> dict[Number, set[tuple[int, 
             for number in figures[:1] if pair else figures:
                 roles[number] = direct
     return roles
+
+
+def _cell_at(unit: _Unit, number: Number) -> int:
+    """Which cell of its line a number stands in."""
+    first = int(unit.said.lstrip().startswith("|"))
+    return len(_PIPE.findall(unit.said, 0, number.start - unit.start)) - first
+
+
+def _around(unit: _Unit, number: Number) -> tuple[str, bool]:
+    """What a number is written with in its cell, and whether it is the cell's only thing: a
+    name of the results' may stand beside it, or another number."""
+    pipes = [unit.start + m.start() for m in _PIPE.finditer(unit.said)]
+    start = max((at + 1 for at in pipes if at < number.start), default=unit.start)
+    end = min((at for at in pipes if at >= number.end), default=unit.end)
+    beside = [(a, b) for each in unit.names for a, b, _ in each if start <= a and b <= end]
+    beside += [(n.start, n.end) for n in unit.numbers if n is not number and start <= n.start < end]
+    left = max((b for _, b in beside if b <= number.start), default=start)
+    right = min((a for a, _ in beside if a >= number.end), default=end)
+    return unit.said[left - unit.start : right - unit.start].strip(" \t*`()[]"), not beside
+
+
+def _in_its_place(unit: _Unit, number: Number, row: int) -> bool:
+    """Whether a number is the row's place in the order given: written as one is, where the
+    heading says that places are. A figure nobody gave may run 1, 2, 3 as well ("1%", or 1
+    under 할인율). Beside a name or a figure, what the heading has in brackets says what it is."""
+    written, alone = _around(unit, number)
+    heading = unit.headings[_cell_at(unit, number)] if unit.headings else ""
+    if not alone:
+        heading = next(iter(re.findall(r"[(\uff08]([^()\uff08\uff09]+)[)\uff09]$", heading)), "")
+    said = place(written)
+    return said is not None and said.number == row + 1 and says_places(heading)
 
 
 class _RowCheck(NamedTuple):
@@ -678,7 +857,7 @@ def _row_checks(unit: _Unit, tables: Sequence[Table]) -> list[_RowCheck]:
                 ):
                     missing += 1
         available = {i: col[row] for i, col in table.values.items() if row in col}
-        place = True
+        first = True  # no place read in this line yet
         wrong = []
         # Reserve the cells a heading names before matching figures without a heading.
         for n in sorted(unit.numbers, key=lambda n: (n not in roles, n.half)):
@@ -689,8 +868,8 @@ def _row_checks(unit: _Unit, tables: Sequence[Table]) -> list[_RowCheck]:
             )
             if (column := next(matches, None)) is not None:
                 del available[column]
-            elif n not in roles and place and matches_value(n, row + 1):
-                place = False
+            elif n not in roles and first and _in_its_place(unit, n, row):
+                first = False
             else:
                 wrong.append(n)
         return missing, wrong
@@ -723,12 +902,7 @@ def _beside(unit: _Unit, tables: Sequence[Table], cited: set[int]) -> bool:
     if len(unit.headings) != 3 or len(unit.numbers) != 2:
         return False
     left, right = unit.numbers
-    if any(
-        len(_PIPE.findall(unit.said, 0, n.start - unit.start))
-        - int(unit.said.lstrip().startswith("|"))
-        != i
-        for i, n in enumerate((left, right), 1)
-    ):
+    if [_cell_at(unit, n) for n in (left, right)] != [1, 2]:
         return False
     cells = _cells(unit.said)
     if len(cells) != 3:
@@ -1025,11 +1199,26 @@ def _proved(
         or not doubted.intersection(u.start for u in lines)
         or not (of := _source(written, tables, sum(any(u.rows) for u in lines), asked))
         or any(of_others(each, tables[of.source], tables, asked) for each in written.over)
+        or _of_other_rows(written, of.source, tables[of.source])
     ):
         return set()
     cells = [_cells(u.said) for u in lines]
     back = read_back(tables[of.source], written.headings, cells, written.caption, of.counted)
     return {lines[n].start for n in back.lines} if back.told else set()
+
+
+def _of_other_rows(written: _WrittenTable, source: int, table: Table) -> bool:
+    """Whether a heading above the lines says what the result holds and none of their rows
+    has, another region's name over a region's; or, where rows are left out, what several rows
+    have and not all of these."""
+    shown = {row for unit in written.lines for row in unit.rows[source]}
+    for heading in (*([written.title.said] if written.title else []), *written.over):
+        held = [table.rows_of[name] for *_, name in named(heading, table.words)]
+        others = shown.difference(*held)
+        a_part = len(shown) < len(table.rows) and any(len(rows) > 1 for rows in held)
+        if held and others and (a_part or others == shown):
+            return True
+    return False
 
 
 def _in_tables(found: list[_WrittenTable], tables: Sequence[Table]) -> Iterator[Doubt]:
@@ -1320,6 +1509,7 @@ def _held_by_nothing(
         Number(start=0, end=0, value=n, half=0.5, plain=n) for table in tables for n in table.totals
     ]
     borne = [[n for n in unit.numbers if _borne(n, tables, given)] for unit in read]
+    worked = _worked_out(read, borne, tables)
     for at, unit in enumerate(read):
         if unit.verbatim:
             continue
@@ -1331,8 +1521,10 @@ def _held_by_nothing(
         }
         near = [n for each in borne[max(0, at - 1) : at + 2] for n in each]
         rows = [(table, r) for table, each in zip(tables, unit.rows, strict=True) for r in each]
+        # Of a line that names its row _in_tables has asked already.
+        nobodys = frozenset() if rows else unit.nobodys
         for number in unit.numbers:
-            if not _wrong_subtraction(unit, number) and (
+            known = not _wrong_subtraction(unit, number) and (
                 number.small
                 or number in borne[at]
                 or _a_year(unit, number)
@@ -1340,10 +1532,61 @@ def _held_by_nothing(
                 or _computed(number, _compatible(number, near, currencies))
                 or _difference_in_context(read, at, number, pairs, text)
                 or (number.percent and (_computed(number, counts) or _a_share(number, rows)))
-            ):
-                continue
-            words = _words(unit, number)
-            yield Doubt(unit.start, unit.end, "unfounded", words, {"number": words})
+            )
+            if known and nobodys and _cell_at(unit, number) in nobodys:
+                known = (
+                    number.start in worked
+                    or _a_year(unit, number)
+                    or _how_many(unit, number, tables)
+                )
+            if not known:
+                words = _words(unit, number)
+                yield Doubt(unit.start, unit.end, "unfounded", words, {"number": words})
+
+
+def _worked_out(read: list[_Unit], borne: list[list[Number]], tables: Sequence[Table]) -> set[int]:
+    """Where the numbers stand, of columns nobody has, that arithmetic gives in one way for
+    most of their column: from the same two cells of the line and those beside it, as a share
+    of a column's sum, a sum of the line's own, or one that grows downwards. In any other way
+    a few numbers give a small one by chance."""
+    totals = [sum(column.values()) for t in tables if t.whole for column in t.values.values()]
+    columns: dict[tuple[int, int], list[tuple[int, Number]]] = {}
+    for at, unit in enumerate(read):
+        for n in unit.numbers if unit.nobodys else ():
+            if (cell := _cell_at(unit, n)) in unit.nobodys:
+                columns.setdefault((unit.top, cell), []).append((at, n))
+    found: set[int] = set()
+    for (top, cell), numbers_of in columns.items():
+        if all(any(read[at].rows) for at, _ in numbers_of):
+            continue
+        ways: dict[Any, set[int]] = {}
+        for at, n in numbers_of:
+            near = {
+                (k - at, _cell_at(read[k], m)): m
+                for k in range(at - 1, min(at + 2, len(read)))
+                if read[k].top == top
+                for m in borne[k]
+                if _cell_at(read[k], m) not in read[k].nobodys
+            }
+            own = [(where, m) for where, m in near.items() if not where[0]]
+            above = sum(m.value for m in read[at - 1].numbers if _cell_at(read[at - 1], m) == cell)
+            said = [pair for pair in combinations(near, 2) if _computed(n, [near[k] for k in pair])]
+            said += [("down", where) for where, m in own if n.says(above + m.value)]
+            said += [
+                ("share", where, k)
+                for where, m in own
+                for k, total in enumerate(totals)
+                if n.percent and total and n.says(m.value / total * 100)
+            ]
+            said += [
+                ("across", i, k)
+                for i, k in combinations(range(len(own)), 2)
+                if k > i + 1 and n.says(sum(m.value for _, m in own[i : k + 1]))
+            ]
+            for way in said:
+                ways.setdefault(way, set()).add(n.start)
+        found |= {n for each in ways.values() if len(each) * 2 > len(numbers_of) for n in each}
+    return found
 
 
 def _known(number: Number, tables: Sequence[Table], given: list[float]) -> bool:

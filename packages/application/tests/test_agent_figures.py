@@ -27,6 +27,7 @@ from application.questions.answer_grounding import references
 from application.questions.question_store import AnsweredScope
 from core.query.firewall import EVERYTHING
 from core.query.said_figures import Results, Table
+from core.tests.test_nobodys_columns import FIGURES, SAY, Regions, markdown
 from core.tests.test_said_figures import ABOVE, BELOW, COLUMNS, ROWS
 
 RIGHT = f"판매자는 81명이고, above {ABOVE}명, below {BELOW}명입니다."
@@ -465,6 +466,63 @@ def test_only_a_row_of_a_table_leaves_dots_and_the_rest_is_as_it_was():
     said = turn(f"{empty}{RIGHT}\n\n{WRONG}")
     held(said, [(MENDED, "")])
     assert said.text == f"{empty}{RIGHT}\n\n{MENDED}"
+
+
+def rows_left(said, head, rows, title=None, cites=("a",), tables=None, asked=None):
+    """How many of a table's rows a person sees in the end, its writer adding nothing when asked
+    again; and whether it was asked."""
+    tables = tables or said.tables
+    lines = markdown([head, ["---"] * len(head), *rows])
+    words = turn("\n".join([f"**{title or said.region}**", "", *lines]))
+    writer = Writer(None)
+    results = Results(
+        tables,
+        asked=asked or " / ".join(t.question for t in tables),
+        section_sources=(frozenset(cites),),
+    )
+    asyncio.run(hold(words, results, writer))
+    shown = words.text.split("\n")
+    return sum(line in shown for line in lines[2:]), len(writer.requests)
+
+
+@pytest.mark.parametrize("many", [4, 14])
+@pytest.mark.parametrize("language", SAY)
+def test_a_column_nobody_gave_is_not_shown_and_the_places_of_the_rows_are(language, many):
+    said = Regions(language, many)
+    rank, *others = said.words["places"]
+    whole = said.written(rank, "{}")
+    for cites, tables in (
+        (("a",), None),
+        (("a", "b"), None),
+        ((), None),
+        (("a",), said.tables[:1]),
+    ):
+        assert rows_left(said, *whole, cites=cites, tables=tables) == (many, 0)
+    for heading in others:
+        assert rows_left(said, *said.written(heading, "{}")) == (many, 0)
+    for at in (0, 3):
+        for heading in said.words["nobody's"]:
+            for form in ("{}", said.words["points"], *FIGURES):
+                assert rows_left(said, *said.written(heading, form, at)) == (0, 1), (heading, form)
+        for form in (said.words["points"], *FIGURES):
+            assert rows_left(said, *said.written(rank, form, at)) == (0, 1), form
+
+
+@pytest.mark.parametrize("many", [4, 14])
+@pytest.mark.parametrize("language", SAY)
+def test_only_the_wrong_row_of_a_table_with_places_goes(language, many):
+    said = Regions(language, many)
+    head, rows = said.written(said.words["places"][0], "{}")
+    for n, column, cell in ((2, 0, "33"), (2, 0, "4"), (1, 2, "92,010.37"), (3, 3, "38")):
+        wrong = [row[:] for row in rows]
+        wrong[n][column] = cell
+        assert rows_left(said, head, wrong) == (many - 1, 1), cell
+    turned = [head[0], head[1], head[3], head[2]]
+    assert rows_left(said, turned, rows) == (0, 1)
+    # Nor does the other region's name above them, or its result cited, leave any.
+    for title, cites in ((said.other, ("a",)), (said.other, ("a", "b")), (None, ("b",)),
+                         (said.other, ("b",)), (said.other, ())):  # fmt: skip
+        assert rows_left(said, head, rows, title=title, cites=cites) == (0, 1), (title, cites)
 
 
 def test_a_sql_cut_short_is_not_read():

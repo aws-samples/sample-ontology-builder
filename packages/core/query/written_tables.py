@@ -5,7 +5,9 @@ shortens a heading, numbers the rows, adds a line that sums them. Compared as te
 table is not the result's any more, and right lines went with the wrong ones (2026-12-29: of
 a sorted table with a total, the total alone stayed). So each line is read back by itself:
 every cell is what its heading's column holds in one stored row, at the digits it is written
-to, or that row's place among all of them, counted again.
+to, or that row's place among all of them, counted again. Numbers that run 1, 2, 3 are places
+only when they are written as places are, under a heading that says so or says nothing: a
+discount nobody gave of 1%, 2%, 3% runs like them.
 
 A line that is not read back is not called wrong here. It is not proved, and whoever doubted
 it goes on doubting it: a heading in words of the writer's own, a unit neither the cell nor
@@ -13,6 +15,7 @@ its column names, a figure the writer worked out, rows left out unsaid.
 """
 
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
@@ -20,7 +23,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from core.query.caption_scope import apart, folded, phrase_in, unit_of
 from core.query.result_facts import empty
-from core.query.text_figures import MONEY, amount, currency
+from core.query.text_figures import MONEY, MONTHS, amount, calendar_spans, currency
 
 if TYPE_CHECKING:
     from core.query.said_figures import Table
@@ -30,6 +33,20 @@ _WORD = re.compile(r"[a-z]*\$|[₩€£¥%]|\d+(?:\.\d+)?(?:\s?%)?|[^\W\d_]+")
 _LEFT_OUT = re.compile(r"[\s:-]*(?:…|⋮|⋯|\.\.)[\s.…⋮⋯:-]*")
 # A line under no name the result holds is tried on every row, of so many at most.
 MOST_ROWS = 200
+# A place: a number by itself or with the mark that counts places ("1.", "#1", "1위", "第1位",
+# "1st"), whatever word says it is shared. A sign, a percent sign, a currency or any other unit
+# makes a figure of it.
+_PLACE = re.compile(r"(#|no\.?|第|제)? ?(\d{1,6}) ?(\.|st|nd|rd|th|위|등|번째?|位|番目?)?")
+_ENDINGS = frozenset({"st", "nd", "rd", "th"})
+_SHARED = re.compile(r"공동|동률|동점|同率|タイ|\btied?\b")
+# What a column of places is called: a rank, or the count of its lines. A short list, which can
+# only be too short: under a heading that is not here a number is no place, and is asked about
+# again as any that nothing holds.
+_RANKS = ("순위", "랭킹", "등수", "석차", "rank", "ranking", "順位", "ランキング", "ランク")
+_PLACES = (*_RANKS, "번호", "순번", "연번", "no", "place", "position", "番号", "連番", "順番")
+_BY = ("by", "기준")
+# A sign in a heading that may say what nothing here reads ("순위 ▲").
+_UNREAD = re.compile(r"[^\w\s$₩€£¥%.,:()-]")
 
 
 class ReadBack(NamedTuple):
@@ -58,14 +75,17 @@ def read_back(
         or any(len(row) != len(table.columns) for row in table.rows)
     ):
         return NOTHING
-    of = _columns(table, headings, lines, caption)
+    of = columns_of(table, headings, lines, caption)
     proved, meant = _rows(table, headings, lines, of)
     figures = [i for i in of.values() if i in table.values]
     if unknown := set(range(len(headings))) - of.keys():
-        if unknown != {0} or _numbered(headings[0]):
+        # The one column that may be nobody's: the rows' places.
+        at, *others = unknown
+        by = _ranked_by(headings[at], table)
+        if others or by is None:
             return NOTHING
-        # The one column that may be nobody's: the rows' places, before them.
-        proved &= _in_their_places(table, figures, {n: lines[n][0] for n in meant}, meant)
+        cells = {n: lines[n][at] for n in meant}
+        proved &= _in_their_places(table, by or figures, cells, meant)
     shown = set(meant.values())
     left = set(range(len(table.rows))) - shown
     told = (
@@ -76,7 +96,7 @@ def read_back(
     return ReadBack(frozenset(proved), told)
 
 
-def _columns(
+def columns_of(
     table: Table, headings: Sequence[str], lines: Sequence[Sequence[str]], caption: str
 ) -> dict[int, int]:
     """Which of the result's columns each heading is, those of none aside: by its name, or
@@ -185,6 +205,66 @@ def _rows(
     return {n for n in whole if times[meant[n]] == 1}, meant
 
 
+def says_places(heading: str) -> bool:
+    """Whether a heading says that places stand under it, whatever else it says ("10월 순위"),
+    or says nothing at all."""
+    said = _plain(heading)
+    return _only_places(said) or any(apart(rank, said) is not None for rank in _RANKS)
+
+
+def _plain(text: str) -> str:
+    return folded(unicodedata.normalize("NFKC", text))
+
+
+def _only_places(said: str) -> bool:
+    return re.sub(r"[\s#.:()]+", " ", said).strip() in {"", *_PLACES}
+
+
+def _ranked_by(heading: str, table: Table) -> tuple[int, ...] | None:
+    """The figure the places under a heading go by, as it says ("매출 순위"); none when it says
+    no more than that they are places, or of which date its question has. None when it says
+    what is not read here."""
+    said = _plain(heading)
+    if _only_places(said):
+        return ()
+    names = {i: " ".join(_WORD.findall(folded(str(table.columns[i])))) for i in table.values}
+    for rank in _RANKS:
+        rest = apart(rank, said)
+        if not rest or _UNREAD.search(rest):
+            continue
+        beside = " ".join(word for word in _WORD.findall(rest) if word not in _BY)
+        fits = [i for i, name in names.items() if name == beside] or [
+            i for i, name in names.items() if apart(beside, name) is not None
+        ]
+        if len(fits) == 1:
+            return (fits[0],)
+        undated = rest
+        for a, b in reversed(calendar_spans(rest)):
+            undated = undated[:a] + undated[b:]
+        dated = beside in MONTHS or not _WORD.search(undated)
+        if not fits and dated and phrase_in(rest, table.question):
+            return ()
+    return None
+
+
+class Place(NamedTuple):
+    number: int
+    written: str  # how it is written: 1, 1., #1, 1위
+    shared: bool  # whether it says that other rows have it too
+
+
+def place(cell: str) -> Place | None:
+    """The place a cell says; None when it says anything else."""
+    text = _plain(cell)
+    alone = _SHARED.sub("", text)
+    said = _PLACE.fullmatch(alone.strip(" ()"))
+    if said is None:
+        return None
+    before, number, after = said.groups(default="")
+    ending = "th" if after in _ENDINGS else after
+    return Place(int(number), f"{before}1{ending}", alone != text)
+
+
 def _in_their_places(
     table: Table, figures: Sequence[int], cells: Mapping[int, str], meant: Mapping[int, int]
 ) -> set[int]:
@@ -192,10 +272,10 @@ def _in_their_places(
     beside it: the highest first, or the lowest where the result itself is in that order. By
     which of two figures that differ, its order says. None are, unless more than half are:
     the others only happen to stand where they are numbered."""
-    numbered = {n: re.fullmatch(r"(\D*)(\d{1,6})(\D*)", cell) for n, cell in cells.items()}
-    if len({m and (m[1], m[3]) for m in numbered.values()}) != 1:
+    written = {n: place(cell) for n, cell in cells.items()}
+    if len({each and each.written for each in written.values()}) != 1:
         return set()
-    said = {n: int(m[2]) for n, m in numbered.items() if m}
+    said = {n: each for n, each in written.items() if each}
     ordered: list[set[int]] = []
     by: dict[int, list[set[int]]] = {}
     for i in figures:
@@ -213,23 +293,27 @@ def _in_their_places(
 
 
 def _placed(
-    said: Mapping[int, int], meant: Mapping[int, int], order: Sequence[Decimal], up: bool
+    said: Mapping[int, Place], meant: Mapping[int, int], order: Sequence[Decimal], up: bool
 ) -> set[int]:
     """The lines whose number is their row's place in one way of counting for all of them:
     equal values share a place, with the next one after them all or right behind; or take
-    one each."""
+    one each. One said to be shared is one that equal values share."""
     ties = Counter(order)
     first, at = {}, 1
     for value in sorted(ties, reverse=not up):
         first[value] = at
         at += ties[value]
     dense = {value: k for k, value in enumerate(sorted(ties, reverse=not up), 1)}
-    held = {n: order[meant[n]] for n in said}
-    times = Counter(said.values())
+    held = {n: v for n, each in said.items() if ties[v := order[meant[n]]] > each.shared}
+    times = Counter(each.number for each in said.values())
     return max(
-        {n for n, v in held.items() if said[n] == first[v]},
-        {n for n, v in held.items() if said[n] == dense[v]},
-        {n for n, v in held.items() if 0 <= said[n] - first[v] < ties[v] and times[said[n]] == 1},
+        {n for n, v in held.items() if said[n].number == first[v]},
+        {n for n, v in held.items() if said[n].number == dense[v]},
+        {
+            n
+            for n, v in held.items()
+            if 0 <= said[n].number - first[v] < ties[v] and times[said[n].number] == 1
+        },
         key=len,
     )
 
