@@ -96,6 +96,7 @@ from core.query.sparql_kinds import NEVER_COMPUTED, as_held, never_computed
 from core.query.text_match import insensitive_like
 from core.query.told_parts import Unheld, formulas_asked, in_hand, sparql_repair, sql_unheld
 from core.query.unrequired_properties import made_optional
+from core.query.withheld_defaults import Unreached, held_sql
 from core.stopping import Stopped, answered_after
 from core.stopping import check as check_stopped
 
@@ -678,8 +679,21 @@ def sparql_path(
                     failure_code=DEFAULT_UNAPPLIED,
                     tokens=tokens,
                 )
+            try:
+                # A default filter the person may not read is added to what runs alone
+                # (query/withheld_defaults).
+                runs = held_sql(snapshot, question, logical, expanded.sql)
+            except Unreached as error:
+                return PathAnswer(
+                    status="not_answerable",
+                    source=written.sparql,
+                    sql=shown,
+                    message=note(error.args[0]).text,
+                    failure_code=DEFAULT_UNAPPLIED,
+                    tokens=tokens,
+                )
             path_progress.doing("ontop_run")
-            found = read(where, expanded.sql, *([checked] if checked else []))
+            found = read(where, runs, *([checked] if checked else []))
             if (result_window is None or result_window.kind == "authored") and unproved_cut(
                 expanded.sql, len(found.rows), authored_sql=sql
             ):
@@ -738,7 +752,7 @@ def sparql_path(
             )
         period_notes = [note(code, **dict(params)) for code, params in expanded.notes]
         source_id = next((table.source_id for table in snapshot.tables if table.id == where), None)
-        return PathAnswer(
+        answered = PathAnswer(
             status="answered",
             source=written.sparql,
             sql=shown,
@@ -770,5 +784,7 @@ def sparql_path(
             tokens=tokens,
             scanned_bytes=found.scanned_bytes,
         )
+        answered._ran = runs if runs != expanded.sql else ""
+        return answered
 
     return run

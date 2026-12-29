@@ -50,6 +50,7 @@ from core.query.row_values import (
     values_kept,
 )
 from core.query.sql_reads import Condition, Range, conditions_of, joins_of, ranges_of
+from core.query.withheld_defaults import withheld
 from core.sqltree import made_by_with
 
 # Statements that change something, wherever they appear in the tree.
@@ -1167,6 +1168,8 @@ def visible(
     seen._row_view = held
     seen._columns_kept = kept_names
     seen._metrics_decided = metrics_decided(snapshot)
+    if not for_display:
+        seen._withheld_defaults = withheld(snapshot, seen)
     # One person's view: nothing measured on it is shared (value_probe's kept answers).
     seen._scoped = True
     return seen

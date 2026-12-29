@@ -2317,6 +2317,7 @@ class QuestionRunner(TermLearning, NewestData):
                 kept = got.model_copy(
                     update={"sql": later_sql(got.sql), "column_schema": got.column_schema}
                 )
+                kept._ran = later_sql(got._ran) if got._ran else ""
                 if (again := got._again) is not None:
                     kept._again = lambda doubt: capped(again(doubt))
                 return kept

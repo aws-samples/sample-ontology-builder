@@ -52,6 +52,7 @@ from core.query.result_window import canonical_sql_hash
 from core.query.row_cap import at_most
 from core.query.scan_estimate import upper_bound
 from core.query.tooluse import decoded
+from core.query.withheld_defaults import Unreached, held_sql, to_writer
 
 log = logging.getLogger(__name__)
 
@@ -207,6 +208,15 @@ def admitted(
     base = known[min(t for t in physical if t.lower() in known).lower()]
     ensure_sql_available(snapshot, sql, snapshot.table(base).source_id)
     return sql, base, logical
+
+
+def _held(snapshot: KnowledgeSnapshot, question: str, tables: set[str], sql: str) -> str:
+    """SQL past the gates as it runs: of the rows the final SQL counts, where a default filter
+    that its person may not read says which (withheld_defaults), and never told to its writer."""
+    try:
+        return held_sql(snapshot, question, tables, sql)
+    except Unreached as error:
+        raise Refused(to_writer(snapshot, tables)) from error
 
 
 _BESIDE = "not taken: the final SQL was recorded in the same turn"
@@ -375,6 +385,7 @@ class Explorer:
             if closed:
                 raise Refused(_CLOSED)
             sql, base, tables = admitted(self.snapshot, self.question, asked.sql)
+            runs = _held(self.snapshot, self.question, tables, sql)
             key = canonical_sql_hash(sql)
             if key in self._seen:
                 raise Refused(f"the same SQL as look {self._seen[key]}: read its result above")
@@ -391,7 +402,7 @@ class Explorer:
             return f"look {looked.number} was not run: {looked.reason}"
         self._seen[key] = looked.number
         looked.sql, looked.tables, looked.status = sql, sorted(tables), "failed"
-        return _Job(call["toolUseId"], looked, at_most(sql, self.limits.rows + 1), base)
+        return _Job(call["toolUseId"], looked, at_most(runs, self.limits.rows + 1), base)
 
     def _share(self) -> int | None:
         """What the looks may still scan of the question's bytes."""
@@ -575,9 +586,9 @@ def held_now(
         found, scanned = Held(said=premise.said.strip(), check=premise.check), 0
         with span("premise") as record:
             try:
-                sql, base, _ = admitted(snapshot, question, premise.check, defaults=False)
+                sql, base, tables = admitted(snapshot, question, premise.check, defaults=False)
                 found.check = sql
-                got = run(base, at_most(sql, 2), **options)
+                got = run(base, at_most(_held(snapshot, question, tables, sql), 2), **options)
                 scanned = got.scanned_bytes
                 cells = [v for row in got.rows for v in row]
                 value = str(cells[0]).strip().lower() if len(cells) == 1 else ""

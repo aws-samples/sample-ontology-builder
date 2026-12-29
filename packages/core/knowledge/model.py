@@ -1267,6 +1267,9 @@ class KnowledgeSnapshot(Persisted):
     # (query/row_scope.RowView): what their view leaves out may be what a rule is of. Never
     # stored or sent.
     _row_view: Any = PrivateAttr(default=None)
+    # The default filters that person may not read, as code alone holds their questions to them
+    # (query/withheld_defaults.Withheld). In no prompt, note or answer. Never stored or sent.
+    _withheld_defaults: tuple[Any, ...] = PrivateAttr(default=())
     # What the columns kept from that person are called, and which of them tell rows apart
     # (knowledge/document_definitions.ColumnsKept): a document's words may name one. Never
     # stored or sent.

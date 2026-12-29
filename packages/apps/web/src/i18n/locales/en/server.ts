@@ -900,6 +900,8 @@ export default {
     'Only the person who started the conversation or the project owner can rename it.',
   'SQL로 답한 질문만 기준 질문으로 남깁니다.':
     'Only a question answered with SQL is kept as a reference question.',
+  '다시 확인할 값이 없는 답은 기준 질문으로 남기지 않습니다.':
+    'An answer with no value to check again is not kept as a reference question.',
   '검토한 후보나 지식 버전이 바뀌었습니다.':
     'The reviewed candidate or knowledge version has changed.',
   '후보 버전은 다른 변경과 함께 검토하지 않습니다.':

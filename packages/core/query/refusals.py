@@ -705,6 +705,11 @@ SPEC = {
     ),
     "records.population_unverified": "요청한 기록 범위를 유지하는 조회를 확정하지 못했습니다.",
     "records.source_required": "요청한 기록의 기준을 확정하지 못했습니다.",
+    # A default filter that the person asking may not read (query/withheld_defaults.py).
+    "scope.default_withheld_unreached": (
+        "프로젝트에서 정한 기본 조건을 이 질문의 수치마다 걸 수 없어, 걸지 않은 채로는 답하지 "
+        "않았습니다. 그 이유에는 볼 권한이 없는 내용이 있어 자세히 표시하지 않습니다."
+    ),
     # A reading of locked roles read again to mend another part of it, into other
     # relationships than it selected (answer._relationship_unkept).
     "spec.relationship_unkept": (

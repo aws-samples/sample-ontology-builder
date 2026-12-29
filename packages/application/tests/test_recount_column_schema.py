@@ -116,6 +116,17 @@ def test_the_preserved_ontop_layout_records_only_hashes_linking_original_and_rec
     assert SQL not in json.dumps(trace) and SOURCE not in json.dumps(trace)
 
 
+def test_sql_that_ran_with_more_than_it_shows_is_run_so_again():
+    """A default filter its asker may not read (query/withheld_defaults)."""
+    given = original()
+    given._ran = SQL.replace("WHERE", "WHERE vendor_id = 'v1' AND")
+    assert given._ran != SQL
+    counted, calls, _ = recount(given)
+    assert counted is not None and calls == [("shop.orders", counted.ran)]
+    assert counted.ran.replace("vendor_id = 'v1' AND ", "") == counted.sql
+    assert "vendor_id = 'v1'" not in counted.sql and "2025-09-22" in counted.sql
+
+
 @pytest.mark.parametrize(
     ("updates", "columns"),
     [

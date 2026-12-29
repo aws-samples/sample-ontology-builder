@@ -778,7 +778,11 @@ def without_placed(
     for all regions?", which counted one region and said that it had not. A default whose column
     a figure holds by a condition of its own ("the share of Seoul"), one the code does not place
     there, is left as it is, and so is one on a table that nothing else of the spec reads: its
-    writer placed it. `but`: terms left as they are."""
+    writer placed it. `but`: terms left as they are. One the person may not read has no condition
+    in it, and is not named (query/withheld_defaults)."""
+    from core.query.withheld_defaults import without
+
+    spec = without(spec)
     filters = placed_refs(snapshot, spec)
     for term in {t.term: t for t, _ in filters if t.term not in but}.values():
         bare = without_default(spec, term)
@@ -836,7 +840,10 @@ def with_default_filters(
     """`spec` with each default filter's condition added on the tables it refers to that
     the spec reads, for a question naming no value of that column (the module's rule);
     the terms whose condition it holds in `defaulted`. A spec naming none is as it was;
-    what it lifted, lifted_notes says. `widened`: _decided."""
+    what it lifted, lifted_notes says. `widened`: _decided. One counted with a default its person
+    may not read still is (query/withheld_defaults)."""
+    from core.query.withheld_defaults import names
+
     applied: list[str] = []
     asked = spec
     for term, ref, holds in _decided(snapshot, asked, question or "", widened):
@@ -849,7 +856,7 @@ def with_default_filters(
         term.term
         for term, _ in placed_refs(snapshot, spec.model_copy(update={"defaulted": applied}))
     }
-    defaulted = [t for t in dict.fromkeys(applied) if t in placed]
+    defaulted = [*(t for t in dict.fromkeys(applied) if t in placed), *names(spec)]
     if defaulted == spec.defaulted:
         return spec
     return spec.model_copy(update={"defaulted": defaulted})
@@ -881,8 +888,20 @@ def default_filter_notes(
     """What an answer of `spec` says of the default filters it was counted with: each
     term's column and values, on the tables it read (scope.default_filter); `code`
     scope.default_filter_unapplied: of a spec the plan could not count with them, what
-    was not applied."""
-    return _noted(snapshot, placed_refs(snapshot, spec), code) if spec.defaulted else []
+    was not applied. Of one the person may not read, only that there is one
+    (query/withheld_defaults)."""
+    from core.query import withheld_defaults
+
+    if not spec.defaulted:
+        return []
+    of_theirs = {
+        "scope.default_filter": withheld_defaults.APPLIED,
+        "scope.default_filter_unreached": withheld_defaults.UNREACHED,
+    }.get(code, withheld_defaults.UNAPPLIED)
+    return [
+        *_noted(snapshot, placed_refs(snapshot, spec), code),
+        *withheld_defaults.notes(spec, of_theirs),
+    ]
 
 
 def _noted(

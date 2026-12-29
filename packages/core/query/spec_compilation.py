@@ -100,6 +100,8 @@ def after_compile(
         assert made.refusal is not None
         result.spec = spec
         unreached = default_filter_notes(state.snapshot, spec, "scope.default_filter_unreached")
+        # One the person may not read is refused in its own words (query/withheld_defaults).
+        unreached = [n for n in unreached if n.text != made.said]
         reason = " ".join([made.said, *(n.text for n in unreached)])
         refused_answer = result.model_copy(
             update={"message": reason, "refusal": made.refusal, "notes": unreached}

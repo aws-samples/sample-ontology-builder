@@ -101,10 +101,13 @@ def shared_name_notes(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
     run_sql: Callable[[str, str], Any] | None,
+    held: QuerySpec | None = None,
 ) -> list[Note]:
     """The notes saying a name the spec filters by is held by several rows of its table
     (filter.shared_name): their keys, all counted. Read with one bounded query a name,
-    through the table's row rules; none when it cannot be read."""
+    through the table's row rules; none when it cannot be read. `held`: the spec with every
+    condition its rows were counted with, where the person is not told one
+    (query/withheld_defaults)."""
     if run_sql is None:
         return []
     from core.query.row_policy import protect_row_policies
@@ -126,17 +129,17 @@ def shared_name_notes(
             for f in spec.filters
         ):
             continue
-        held = [
+        kept = [
             _rendered(table, f)
-            for f in spec.filters
+            for f in (held or spec).filters
             if isinstance(f, Condition) and f.table == c.table
         ]
-        if any(h is None for h in held):
+        if any(h is None for h in kept):
             continue
         sql = (
             f'SELECT CAST({ident(key)} AS VARCHAR) AS "key" '
             f"FROM {ident(table.database)}.{ident(table.name)} "
-            f"WHERE {' AND '.join(h for h in held if h)} LIMIT {SHARED_READ}"
+            f"WHERE {' AND '.join(h for h in kept if h)} LIMIT {SHARED_READ}"
         )
         try:
             rows = run_sql(c.table, protect_row_policies(snapshot, sql)).rows

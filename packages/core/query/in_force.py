@@ -141,6 +141,7 @@ def _counted(
     from before it, with how many, of how many rows it reads."""
     from core.query.plan import answer_rows, compile_plan
     from core.query.row_policy import certified_sql
+    from core.query.withheld_defaults import beside
 
     level = _of_rows(spec)
     figures = [(d, m) for d in those for m in _read_for(level, d)]
@@ -154,7 +155,7 @@ def _counted(
     try:
         compiled = compile_plan(
             with_field_columns(snapshot),
-            _counting(level, spec.combined, [m for _, m in counted], since),
+            beside(_counting(level, spec.combined, [m for _, m in counted], since), spec),
             today_is=today_is,
         )
         table = compiled.base_table

@@ -662,8 +662,9 @@ def _bound(
 
 
 def hidden_rule_reads(snapshot: KnowledgeSnapshot) -> dict[str, tuple[str, set[str]]]:
-    """Table -> (its source, the columns the row rules read that the person may not see):
-    what a compiled query may read for its rules alone."""
+    """Table -> (its source, the columns the row rules read that the person may not see, and those
+    of a default filter of the project's that they may not: query/withheld_defaults): what a
+    compiled query may read for its rules alone."""
     reads: dict[str, tuple[str, set[str]]] = {}
 
     def of(table: TableKnowledge) -> set[str]:
@@ -693,6 +694,9 @@ def hidden_rule_reads(snapshot: KnowledgeSnapshot) -> dict[str, tuple[str, set[s
                     parent |= set(tables[join.parent_table].latest_partition)
             for marked in i.marks:
                 of(marked).update(c.name for c in entity_rules(marked))
+    for held in snapshot._withheld_defaults:
+        for table_id, column in held.columns:
+            of(snapshot.table(table_id)).add(column.name)
     return reads
 
 

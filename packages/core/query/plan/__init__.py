@@ -5,9 +5,11 @@ by invariant comments is preserved in scripts/gold_inputs/compiler_semantics.ko.
 The single-table plan also supports derived measures, calendar windows and group ranks.
 """
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field, fields, replace
 from datetime import date
+from functools import partial
 from typing import Any
 
 from core.knowledge.labels import table_label
@@ -59,6 +61,7 @@ from core.query.plan.qualifying import qualifying_rows
 from core.query.plan.render import derive_notes, describe, explain_text
 from core.query.plan.repeats import counted_once
 from core.query.plan.resolve import resolve
+from core.query.plan.resolve_tables import DATA_UNMET
 from core.query.plan.rewrite import share_scans
 from core.query.plan.single import identity_of, plan_single
 from core.query.snapshot_taken import Taken, said_of, taken_columns
@@ -66,6 +69,8 @@ from core.query.spec import QuerySpec
 from core.query.sticky import readings_said
 from core.query.stored_values import stored_said
 from core.sqltree import render
+
+log = logging.getLogger(__name__)
 
 __all__ = [
     "LOCAL_ZONE",
@@ -205,7 +210,45 @@ def compile_plan(
     """`today_is`: the calendar's today (default: today in LOCAL_ZONE); `question`: the
     words a stated period's quote must be in; `rewrite`: off, the plan as it was made
     (every rewrite is checked with it on and off). What the SQL will scan is estimated
-    on the answer path, of the SQL (query/scan_estimate)."""
+    on the answer path, of the SQL (query/scan_estimate). One counted with a default filter that
+    its person may not read (query/withheld_defaults) runs with the default's condition, and is
+    shown and said as without it."""
+    from core.knowledge.identifiers import canonical_tables
+    from core.query import withheld_defaults
+
+    compiled = partial(
+        _compiled,
+        today_is=today_is,
+        question=question,
+        rewrite=rewrite,
+        sense_read=sense_read,
+    )
+    if not withheld_defaults.names(spec):
+        return compiled(snapshot, spec)
+    shown = compiled(snapshot, withheld_defaults.without(spec))
+    try:
+        held = withheld_defaults.with_conditions(
+            snapshot, canonical_tables(spec, snapshot.table_aliases)
+        )
+        return shown if held is None else withheld_defaults.as_run(shown, compiled(*held))
+    except Exception as error:
+        if isinstance(error, ResolveError) and error.code in DATA_UNMET:
+            raise  # measured of joins they see: no other reading, nor another path, answers it
+        # Why is of the condition that is not theirs to read: neither said nor kept.
+        log.warning("default.withheld_unreached error=%s", type(error).__name__)
+    raise ResolveError(withheld_defaults.UNREACHED)
+
+
+def _compiled(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    *,
+    today_is: date | None,
+    question: str | None,
+    rewrite: bool,
+    sense_read: Sequence[int],
+) -> PlanCompiled:
+    """The spec as it stands, compiled (compile_plan)."""
     from core.knowledge.identifiers import canonical_tables
 
     written = spec  # its figures read as the answer reads them (readings.py)
