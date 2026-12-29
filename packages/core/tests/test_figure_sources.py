@@ -393,3 +393,143 @@ def test_do_not_infer_a_changed_operator_without_the_same_field_and_single_bound
         [a, b], asked=a.question + " / " + b.question, section_sources=(frozenset({"a"}),)
     )
     assert not result.doubts(title + "\n\n" + show(a))
+
+
+def _measurements():
+    return (
+        source(["1234.56", "-765.49", "453.905"], reference="a", question="temperature < 30"),
+        replace(HIGH, reference="b", question="temperature >= 90"),
+    )
+
+
+def _report(a, b, refs=("a",)):
+    return Results(
+        [a, b], asked=a.question + " / " + b.question, section_sources=(frozenset(refs),)
+    )
+
+
+@pytest.mark.parametrize(
+    "amounts",
+    [
+        ["1,234.56", "-765.49", "453.905"],
+        ["1,235", "-765", "454"],
+        ["1,234.6", "-765.5", "453.9"],
+        ["1,234.56", "-765.49", "453.91"],
+    ],
+)
+def test_displayed_rows_keep_their_own_values_in_any_order(amounts):
+    a, b = _measurements()
+    title = "**Group 1 - temperature < 30**"
+    for order in permutations(source(amounts).rows):
+        written = title + "\n\n" + show(replace(a, rows=order))
+        for tables in permutations([a, b]):
+            assert not _report(*tables).doubts(written)
+
+
+@pytest.mark.parametrize(
+    "title", ["temperature > 30", "temperature >= 30", "temperature >= 90", "other field < 30"]
+)
+def test_presented_rows_do_not_certify_an_unverified_caption(title):
+    a, b = _measurements()
+    written = title + "\n\n" + show(source(["1235", "-765", "454"]))
+    for tables in permutations([a, b]):
+        held = {written[d.start : d.end] for d in _report(*tables).doubts(written)}
+        assert set(written.splitlines()[-3:]) <= held
+
+
+@pytest.mark.parametrize("refs", [(), ("missing",), ("a", "missing"), ("a", "b"), ("b",)])
+def test_a_presentation_needs_one_declared_and_resolved_reference(refs):
+    a, b = _measurements()
+    written = "Group 1 - temperature < 30\n\n" + show(source(["1235", "-765", "454"]))
+    assert any(
+        written[d.start : d.end].startswith("|") for d in _report(a, b, refs).doubts(written)
+    )
+
+
+def test_a_different_cell_or_source_cannot_settle_a_presentation():
+    a, b = _measurements()
+    title = "Group 1 - temperature < 30\n\n"
+    valid = title + show(source(["1,235", "-765", "454"]))
+    for wrong in (
+        valid.replace("1,235", "1,234"),
+        valid.replace("-765", "765"),
+        valid.replace("454", "45.4%"),
+        valid.replace("1,235", "$1,235"),
+        valid.replace("1,235", "01,235"),
+        valid.replace("1,235", "12,35"),
+        valid.replace("1,235", "1,235.0"),
+        valid.replace("454", "781"),
+        valid.replace("454", "1,235").replace("Cedar | 1,235", "Cedar | 454"),
+        valid.replace("Willow | 454", "Cedar | 1,235"),
+        valid.replace("Willow", "Birch"),
+        valid.replace("Amount", "Unrelated"),
+        valid.rsplit("\n", 1)[0],
+        valid + "\n| Total | 924 |",
+        title + show(b),
+    ):
+        assert any(wrong[d.start : d.end].startswith("|") for d in _report(a, b).doubts(wrong))
+    for left, right in (
+        (replace(a, whole=False), b),
+        (replace(a, question=""), replace(b, question="temperature >= 30")),
+        (a, replace(b, reference="a")),
+    ):
+        assert any(
+            valid[d.start : d.end].startswith("|") for d in _report(left, right).doubts(valid)
+        )
+
+
+def test_wrong_grouped_amount_with_all_the_right_digits_except_one_is_not_a_copy():
+    a, b = _measurements()
+    text = "Group 1 - temperature < 30\n\n" + show(a).replace("1234.56", "1,234.55")
+    held = {text[d.start : d.end] for d in _report(a, b).doubts(text)}
+    assert set(text.splitlines()[-3:]) <= held
+
+
+def test_round_each_column_against_its_own_row_without_a_float_detour():
+    a, b = _measurements()
+    both = [
+        replace(
+            t, columns=[*t.columns, "Other"], rows=[[*r, "1000000000000000.014"] for r in t.rows]
+        )
+        for t in (a, b)
+    ]
+    body = (
+        "Group 1 - temperature < 30\n\n| Line | Amount | Other |\n|---|---|---|\n"
+        "| Birch | -765 | 1000000000000000.01 |\n"
+        "| Willow | 454 | 1000000000000000.01 |\n"
+        "| Cedar | 1235 | 1000000000000000.01 |"
+    )
+    r = _report(*both)
+    assert not r.doubts(body)
+    for wrong in (
+        body.replace("000.01", "000.02", 1),
+        body.replace("-765 | 1000000000000000.01", "1000000000000000.01 | -765"),
+    ):
+        assert any(wrong[d.start : d.end].startswith("|") for d in r.doubts(wrong))
+
+
+def test_displayed_rows_can_use_equivalent_signs_but_need_a_unique_condition():
+    a, b = _measurements()
+    a = replace(a, question="temperature <= 30")
+    written = "temperature ≤ 30\n\n" + show(source(["1,235", "-765", "454"]))
+    assert not _report(a, b).doubts(written)
+    also = replace(b, question="other warehouses where temperature <= 30")
+    assert any(written[d.start : d.end].startswith("|") for d in _report(a, also).doubts(written))
+
+
+@pytest.mark.parametrize(
+    ("title", "question"),
+    [
+        ("30", "temperature < 30"),
+        ("temperature < 30", "temperature < 30%"),
+        ("temperature < 30", "temperature < 30 and weight > 41"),
+        ("temperature < 30", "temperature < -30"),
+        ("temperature 30", "temperature != 30"),
+        ("temperature != 30", "temperature = 30"),
+    ],
+)
+def test_a_bound_alone_or_a_changed_condition_cannot_release_rows(title, question):
+    a, b = _measurements()
+    written = "Group 1 - " + title + "\n\n" + show(source(["1,235", "-765", "454"]))
+    result = _report(replace(a, question=question), b)
+    assert any(written[d.start : d.end].startswith("|") for d in result.doubts(written))

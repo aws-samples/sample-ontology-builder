@@ -31,7 +31,7 @@ import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from decimal import Decimal, localcontext
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from functools import cached_property
 from itertools import groupby, pairwise
 from typing import Any, Literal, NamedTuple
@@ -443,6 +443,7 @@ def _of_another_row(
     a table or beside its name alone, any."""
     cuts = [m.start() for m in re.finditer("\n\x1e\n", text)]
     cited: dict[int, set[int]] = {}
+    single: set[int] = set()
     if len(section_sources) == len(cuts) + 1:
         sources = [
             {i for i, t in enumerate(tables) if t.reference and t.reference in refs}
@@ -452,7 +453,10 @@ def _of_another_row(
             section = bisect_left(cuts, u.start)
             if section_sources[section] and any(t.reference for t in tables):
                 cited[u.start] = sources[section]
-    yield from _written_tables(read, tables, cited, text)
+                # An unknown second reference must not turn a mixed citation into a sole one.
+                if len(section_sources[section]) == len(sources[section]) == 1:
+                    single.add(u.start)
+    yield from _written_tables(read, tables, cited, single, text)
     for unit in read:
         if unit.headings or unit.said.lstrip().startswith("|"):
             continue
@@ -824,8 +828,62 @@ def _complete_copy(table: Table, headings: tuple[str, ...], block: Sequence[_Uni
     return True
 
 
-def _opposed_caption(caption: str, source: int, tables: Sequence[Table]) -> bool:
-    """Test only explicit conditions. A list number never selects a source."""
+def _displayed_decimal(cell: str, raw: str) -> bool:
+    """Prove an ordinary decimal display at its stated precision, without float tolerance."""
+    if (
+        len(raw) > 80
+        or len(cell) > 110
+        or not re.fullmatch(r"-?(?:0|[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*)(?:\.[0-9]+)?", cell)
+    ):
+        return False
+    shown = cell.replace(",", "")
+    if shown == raw:
+        return True
+    if not re.fullmatch(r"-?(?:0|[1-9][0-9]*)\.[0-9]+", raw):
+        return False
+    places = len(shown.partition(".")[2])
+    if places >= len(raw.partition(".")[2]):
+        return False
+    with localcontext() as context:
+        context.rounding = ROUND_HALF_UP
+        return format(Decimal(raw), f".{places}f") == shown
+
+
+def _presented_rows(
+    table: Table, source: int, headings: tuple[str, ...], block: Sequence[_Unit]
+) -> bool:
+    """Every cited row must appear once, even after sorting or rounding.
+    Require a unique text key on every line and compare each cell in its original column."""
+    if (
+        not table.whole
+        or not table.question
+        or headings != tuple(table.columns)
+        or len(set(map(_label, headings))) != len(headings)
+        or len(block) != len(table.rows) + 1
+        or not table_rule(block[0].said)
+        or len(_cells(block[0].said)) != len(headings)
+    ):
+        return False
+    seen: set[int] = set()
+    for line in block[1:]:
+        pointed = line.rows[source]
+        if len(pointed) != 1 or pointed[0] in seen:
+            return False
+        seen.add(pointed[0])
+        row = table.rows[pointed[0]]
+        cells = _cells(line.said)
+        if len(cells) != len(headings) or len(row) != len(cells):
+            return False
+        for i, (cell, value) in enumerate(zip(cells, row, strict=True)):
+            if value is None:
+                return False
+            raw = str(value).strip()
+            if cell != raw and (i not in table.values or not _displayed_decimal(cell, raw)):
+                return False
+    return True
+
+
+def _without_ordinal(caption: str, tables: Sequence[Table]) -> str:
     for separator in (") ", " - ", " \u2013 ", " \u2014 "):
         prefix, sep, rest = caption.partition(separator)
         parts = prefix.split()
@@ -836,11 +894,38 @@ def _opposed_caption(caption: str, source: int, tables: Sequence[Table]) -> bool
             and 1 <= int(parts[-1]) <= len(tables)
             and all(p.isalpha() for p in parts[:-1])
         ):
-            caption = rest
-            named = _caption_sources(caption, tables)
-            if named:
-                return source not in named
-            break
+            return rest
+    return caption
+
+
+def _confirms_source(caption: str, source: int, tables: Sequence[Table]) -> bool:
+    """Require the same field, bounds and operators in exactly one cited question."""
+
+    def normalize(words: str) -> str:
+        return words.replace("≤", "<=").replace("≥", ">=")
+
+    condition = normalize(_without_ordinal(caption, tables))
+    if not any(c.isalpha() for c in condition) or not any(c.isdecimal() for c in condition):
+        return False
+    # A matching prefix alone might drop a percent sign or a second bound.
+    limits = r"\d+(?:\.\d+)?|[<>]=?|[+%!=≠\u2212-]"
+    question = normalize(tables[source].question)
+    if re.findall(limits, question) != re.findall(limits, condition):
+        return False
+    return all(
+        _scope_in(condition, normalize(table.question)) == (i == source)
+        for i, table in enumerate(tables)
+    )
+
+
+def _opposed_caption(caption: str, source: int, tables: Sequence[Table]) -> bool:
+    """Test only explicit conditions. A list number never selects a source."""
+    rest = _without_ordinal(caption, tables)
+    if rest != caption:
+        caption = rest
+        named = _caption_sources(caption, tables)
+        if named:
+            return source not in named
     # Change just one explicit inequality, keeping the field and signed
     # bound fixed. Neither translate comparison words nor guess among filters.
     question = tables[source].question.replace("≤", "<=").replace("≥", ">=")
@@ -870,6 +955,7 @@ def _written_tables(
     read: list[_Unit],
     tables: Sequence[Table],
     citations: dict[int, set[int]],
+    single: set[int],
     text: str,
 ) -> Iterator[Doubt]:
     """Check a Markdown table as a unit. Never choose a new source for each cell."""
@@ -934,6 +1020,14 @@ def _written_tables(
                 for j, other in enumerate(tables)
             )
         )
+        # Reordering and rounding can settle a number only when the caption
+        # independently identifies the same source. A list number cannot.
+        if uncertain and lines[0].start in single:
+            source = next(iter(cited))
+            if _confirms_source(caption, source, tables) and _presented_rows(
+                tables[source], source, headings, units_in_block
+            ):
+                uncertain = False
         conflict = (
             uncertain
             or (lines[0].start in citations and not cited)
