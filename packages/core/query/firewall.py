@@ -47,6 +47,7 @@ from core.query.row_values import (
     metric_kept,
     rows_kept,
     terms_kept,
+    values_kept,
 )
 from core.query.sql_reads import Condition, Range, conditions_of, joins_of, ranges_of
 from core.sqltree import made_by_with
@@ -770,6 +771,9 @@ def visible(
         d
         for d in snapshot.code_domains
         if ok(d.table, d.code_column, d.label_column, *(c for c, _ in d.conditions))
+        # Its id and the columns referring to it also name the filter. Redacting only
+        # the values or dropping the condition would give the column a different dictionary.
+        and (held is None or all(values_kept(held.names, d.table, c, [v]) for c, v in d.conditions))
     ]
     domain_ids = {d.id for d in domains}
     joins = [

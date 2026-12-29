@@ -221,3 +221,39 @@ def test_compact_requests_and_retries_keep_real_join_ids_when_snapshot_order_cha
             "arrival_airport",
             "departure_airport",
         }
+
+
+def test_a_dictionary_filtered_on_an_unreadable_value_is_absent_with_its_references():
+    from core.knowledge.model import CodeDomain
+    from core.query.direct import catalog as direct_catalog
+
+    whole = knowledge()
+    table = whole.tables[1]
+    domain = CodeDomain(
+        id=f"{table.id}:state=SouthCounty",
+        table=table.id,
+        code_column="id",
+        label_column="kind",
+        conditions=[("kind", "airport"), ("state", "SouthCounty")],
+    )
+    whole.code_domains = [domain]
+    whole.tables[0].columns[0].code_domain = domain.id
+    whole.tables[0].columns[0].role = "code"
+    other = whole.model_dump_json()
+    for allowed in ("NorthCounty", "SouthCounty"):
+        scope = DataScope(
+            rows=(RowScope(table=table.id, column="state", values=frozenset({allowed})),)
+        )
+        for displaying in (True, False):
+            seen = visible(whole, scope, for_display=displaying)
+            expected = allowed == "SouthCounty"
+            assert bool(seen.code_domains) == expected
+            assert seen.tables[0].columns[0].code_domain == (domain.id if expected else None)
+            if expected:
+                assert seen.code_domains[0].conditions == domain.conditions
+            else:
+                assert "SouthCounty" not in seen.model_dump_json()
+                assert "SouthCounty" not in json.dumps(catalog(seen))
+                assert "SouthCounty" not in json.dumps(direct_catalog(seen))
+                assert "SouthCounty" not in json.dumps(fitted_catalog(seen).blocks())
+    assert whole.model_dump_json() == other

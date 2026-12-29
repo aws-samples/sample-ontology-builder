@@ -29,6 +29,7 @@ from core.query.plan.resolve import read_beside
 from core.query.plan.resolve_tables import candidate_paths, join_path, nearest
 from core.query.plan.same_rows import as_read
 from core.query.plan_only import Reads, as_they_went
+from core.query.row_values import join_values_kept
 from core.query.spec import (
     Between,
     Clarification,
@@ -364,6 +365,13 @@ def _at(value: Any, places: Sequence[str]) -> Any:
     return value
 
 
+def _private_joins(snapshot: KnowledgeSnapshot) -> set[str]:
+    """A relationship's id itself can name the values that distinguish its parent rows."""
+    if snapshot._row_view is None:
+        return set()
+    return {j.id for j in snapshot.joins if not join_values_kept(snapshot._row_view, j)}
+
+
 def offer(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -416,6 +424,12 @@ def offer(
         safe.append(via)
     if len(safe) < 2:
         return None
+    if private := _private_joins(snapshot):
+        safe = [via for via in safe if private.isdisjoint(via)]
+        if len(safe) < 2:
+            # The relationship is still ambiguous. Ask in words, without offering a
+            # sole route or letting a later engine choose what the person meant.
+            safe = []
     options = []
     plain = [route_description(snapshot, via)[0] for via in safe]
     # Routes that read alike say the parent columns they meet, so no two look the same.
@@ -453,7 +467,11 @@ def apply(snapshot: KnowledgeSnapshot, spec: QuerySpec, choice: JoinPathChoice) 
     """The relationship chosen, for the offered field and what it was asked of with it
     (`_asked_with`), and valid in today's knowledge. One of a definition's is the way to the things
     it is about: all it reads is of those."""
-    if not choice.via or signature(snapshot, choice.via) != choice.signature:
+    if (
+        not choice.via
+        or not _private_joins(snapshot).isdisjoint(choice.via)
+        or signature(snapshot, choice.via) != choice.signature
+    ):
         raise ValueError("relationship choice changed")
     join_path(snapshot, choice.start, choice.table, via=choice.via)
     found = dict(references(spec)).get(choice.field)

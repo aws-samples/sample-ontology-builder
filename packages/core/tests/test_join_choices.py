@@ -922,3 +922,62 @@ def test_a_follow_up_is_told_of_no_condition_its_writer_was_not_shown():
     found, writer = follows(before, new, said, known=known)
     assert found.status == "answered" and len(writer.asked) == 2
     assert f"앞 답은 같은 표의 {CLIENTS}.country(Country)은 via" in writer.told[0]
+
+
+def _regional_choices(*states):
+    from core.knowledge.twin_joins import distinct_joins
+
+    whole, spec, _ = world()
+    join = whole.joins[0]
+    whole.joins = distinct_joins(
+        [join.model_copy(update={"parent_conditions": [("state", state)]}) for state in states],
+        whole.tables,
+    )
+    return whole, spec
+
+
+def _keeps_states(whole, *states):
+    from core.query.firewall import DataScope, visible
+    from core.query.row_scope import RowScope
+
+    rows = RowScope(table="d.airports", column="state", values=frozenset(states))
+    return visible(whole, DataScope(rows=(rows,)))
+
+
+@pytest.mark.parametrize("allowed", [["NorthCounty"], ["OtherCounty"]])
+def test_private_join_choices_never_select_a_route_or_change_to_a_later_engine(allowed):
+    whole, spec = _regional_choices("NorthCounty", "SouthCounty")
+    via = whole.joins[-1].id
+    assert "SouthCounty" in via
+
+    def not_chosen(*_):
+        pytest.fail("the question has not picked a relationship")
+
+    original = ask(whole, spec, not_chosen)
+    assert len(original.clarification.options) == 2
+    before = whole.model_dump_json()
+    restricted = _keeps_states(whole, *allowed)
+    found = ask(restricted, spec, not_chosen)
+    assert found.status == "needs_clarification" and not found.sql
+    assert found.clarification.question == original.clarification.question
+    assert found.clarification.options == []
+    assert "SouthCounty" not in found.model_dump_json()
+    assert whole.model_dump_json() == before
+    assert len(restricted.joins) == 2
+    hidden = next(o for o in original.clarification.options if via in o.join_path.via)
+    with pytest.raises(ValueError, match="relationship choice changed"):
+        apply(restricted, original.spec, hidden.join_path)
+
+
+def test_a_third_hidden_relationship_does_not_suppress_two_allowed_choices():
+    whole, spec = _regional_choices("NorthCounty", "EastCounty", "SouthCounty")
+    shown = _keeps_states(whole, "NorthCounty", "EastCounty")
+    result = ask(shown, spec, lambda *_: pytest.fail("no choice made"))
+    assert result.status == "needs_clarification"
+    assert "SouthCounty" not in result.model_dump_json()
+    assert {tuple(o.join_path.via) for o in result.clarification.options} == {
+        (join.id,) for join in whole.joins[:2]
+    }
+    for option in result.clarification.options:
+        chosen = apply(shown, result.spec, option.join_path)
+        assert chosen.dimensions[0].via == option.join_path.via
