@@ -681,6 +681,12 @@ def test_a_place_is_one_number_written_alike(places, read):
         # The highest of one is the lowest of the other: by the one it falls in, or neither.
         ([(90, 1), (80, 2), (70, 4), (20, 5), (10, 9)], "12345", {0, 1, 2, 3, 4}),
         ([(90, 1), (80, 2), (70, 4), (20, 5), (10, 9)], "54321", set()),
+        ([(1, 90), (2, 80), (4, 70), (5, 20), (9, 10)], "54321", set()),
+        # Equal values of the one share a place that no two of the other do.
+        ([(90, 1), (90, 2), (90, 4), (90, 5), (10, 9)], "11115", {0, 1, 2, 3, 4}),
+        # It is in the lowest's order of both, or one of them has the same value in every row.
+        ([(10, 1), (20, 2), (70, 4), (80, 5), (90, 9)], "54321", {0, 1, 2, 3, 4}),
+        ([(5, 1), (5, 2), (5, 4), (5, 5), (5, 9)], "54312", {0, 1, 2}),
         # It is in the order of neither, and both say the same place, or do not.
         ([(20, 5), (90, 9), (80, 8), (10, 1), (70, 7)], "41253", {0, 1, 2, 3, 4}),
         ([(20, 1), (90, 9), (80, 8), (10, 5), (70, 7)], "41253", {1, 2, 4}),
