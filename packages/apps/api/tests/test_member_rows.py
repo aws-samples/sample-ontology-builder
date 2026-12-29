@@ -279,7 +279,7 @@ def test_a_join_kept_for_row_enforcement_is_not_a_disclosure_in_knowledge(
 def test_a_member_cannot_read_private_matches_in_stored_sql_even_without_returned_rows(
     app, client, project_id, as_user
 ):
-    from application.questions.answer_scope import NARROWED
+    from application.questions.answer_scope import CONDITION
     from application.questions.question_store import AnsweredScope, Conversation, Question
     from core.query.answer import Answer
 
@@ -346,6 +346,6 @@ def test_a_member_cannot_read_private_matches_in_stored_sql_even_without_returne
         if permitted:
             assert one["answer"]["sql"] == sql and "13839" in str(all_in_conversation)
         else:
-            assert one["withheld"] == NARROWED
+            assert one["withheld"] == CONDITION
             assert "13839" not in str([one, all_in_conversation])
         assert state.questions.get(project_id, "q1").answer.sql == sql

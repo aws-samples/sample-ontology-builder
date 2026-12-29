@@ -1428,6 +1428,12 @@ test('a table of two keys and three figures keeps its names whole, each figure w
   expect(shares).toEqual(['1.0000', '1.0000', '0.0500', '0.0500']);
 });
 
+test('a hidden condition does not imply a change to the reader’s permissions', () => {
+  render(<AnswerCard question={question({ answer: null, withheld: 'access.condition' })} />);
+  expect(screen.getByText(/계산에 쓰인 조건/)).toBeInTheDocument();
+  expect(screen.queryByText(/데이터 범위가 바뀌어/)).not.toBeInTheDocument();
+});
+
 test('an answer withheld from its reader is the question and why, in the reader language', async () => {
   const withheld = question({ answer: null, withheld: 'access.narrowed' });
   const { rerender, container } = render(

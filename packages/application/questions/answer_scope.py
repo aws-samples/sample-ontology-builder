@@ -28,9 +28,11 @@ question routes, the conversation's history, the answerer's stream, the steward'
 opening on a question, the turns a follow-up is read in the light of.
 """
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import cached_property
 from threading import Lock
 
 import sqlglot
@@ -46,16 +48,19 @@ from core.query.answer import Answer
 from core.query.column_schema import read_schema
 from core.query.definitions_read import UNVERIFIABLE, field_sources_current
 from core.query.execution_trace import fingerprint
-from core.query.firewall import EVERYTHING, DataScope, Refused, _check_bound
+from core.query.firewall import EVERYTHING, DataScope, Refused, _check_bound, visible
 from core.query.notes import Note
 from core.query.path import Fallthrough
 from core.query.row_scope import row_view, rows_stored, unheld
 from core.query.row_values import values_kept
+from core.query.spec import Condition
 from core.query.sql_reads import _origin
 from core.sqltree import made_by_with
 
 # Why an answer is not shown: its reader's scope no longer covers what it read.
 NARROWED = "access.narrowed"
+# An otherwise readable calculation includes a condition the reader cannot see.
+CONDITION = "access.condition"
 # Or a document it was read with is not theirs to open.
 SOURCE = "source.access"
 
@@ -119,6 +124,7 @@ class _Catalog:
     """One knowledge reading for both physical names and the row values a reader sees."""
 
     read: Callable[[], tuple[KnowledgeSnapshot | None, Relations]]
+    predicates: Callable[[DataScope], _Predicates | None]
 
     def __call__(self, name: str) -> str | None:
         return self.read()[1](name)
@@ -155,7 +161,19 @@ def lazily(load: Callable[[], KnowledgeSnapshot | None]) -> Relations:
                     found.append((snapshot, _names(snapshot)))
         return found[0]
 
-    return _Catalog(resolve)
+    # A batch can show many statements from one immutable snapshot. Cache
+    # the column index and the row policy only, never a question or a verdict.
+    last: tuple[DataScope, _Predicates | None] | None = None
+    row_lock = Lock()
+
+    def predicates(scope: DataScope) -> _Predicates | None:
+        nonlocal last
+        with row_lock:
+            if last is None or last[0] is not scope:
+                last = (scope, _predicate_catalog(resolve()[0], scope))
+            return last[1]
+
+    return _Catalog(resolve, predicates)
 
 
 def _read_by(sql: str) -> tuple[set[str], set[str], exp.Expr] | None:
@@ -208,21 +226,39 @@ def _matched_values(column: exp.Column) -> list[str]:
     return values
 
 
-def _row_values_shown(statement: exp.Expr, scope: DataScope, names: Relations) -> bool:
-    """A join can name a private parent value in its SQL even with no rows.
-    Trace literals to their actual columns, including through aliases. Check
-    ruled columns even after a relationship has been removed.
-    """
-    if not any(_matched_values(c) for c in statement.find_all(exp.Column)):
-        return True
-    while isinstance(names, QuestionReads):
-        names = names.names
-    if not isinstance(names, _Catalog) or (snapshot := names.read()[0]) is None:
-        return False
+@dataclass(frozen=True)
+class _Predicates:
+    known: dict[str, str]
+    columns: dict[str, set[str]]
+    allowed: dict[str, frozenset[str]]
+    guarded: set[tuple[str, str]]
+    display: Callable[[], KnowledgeSnapshot]
+
+    @cached_property
+    def shown(self) -> KnowledgeSnapshot:
+        return self.display()
+
+    @cached_property
+    def defaults(self) -> set[tuple[str, str]]:
+        # Apply document, table and column permissions before considering
+        # a shared default. It is public only for that precise field.
+        return {
+            (f"{ref.table}.{ref.column.lower()}", value)
+            for term in self.shown.terms
+            if term.default_filter
+            for ref in term.refers
+            if ref.table and ref.column
+            for value in ref.values
+        }
+
+
+def _predicate_catalog(snapshot: KnowledgeSnapshot | None, scope: DataScope) -> _Predicates | None:
+    if snapshot is None:
+        return None
     rows = scope.translated(snapshot.table_aliases).rows
     held = row_view(snapshot, rows)
-    if held is None or unheld(snapshot, rows) or not isinstance(statement, exp.Query):
-        return False
+    if held is None or unheld(snapshot, rows):
+        return None
     allowed = {f"{t}.{c.lower()}": vs for (t, c), vs in held.names.kept.items()}
     # Keep ordinary detail lookups on row identifiers. Only the private values
     # a relationship supplies on those columns are guarded here.
@@ -234,8 +270,57 @@ def _row_values_shown(statement: exp.Expr, scope: DataScope, names: Relations) -
     }
     known = physical_ids(snapshot)
     columns = {t.id: {c.name.lower() for c in t.columns} for t in snapshot.tables}
+    return _Predicates(
+        known, columns, allowed, guarded, lambda: visible(snapshot, scope, for_display=True)
+    )
+
+
+def _predicates(names: Relations, scope: DataScope) -> _Predicates | None:
+    while isinstance(names, QuestionReads):
+        names = names.names
+    return names.predicates(scope) if isinstance(names, _Catalog) else None
+
+
+def _asked_filters(question: Question) -> set[tuple[str, str]]:
+    """A literal explicitly requested for a field of this calculation. Neither
+    the agent's subquestion nor an earlier example speaks for the person."""
+    answer = question.answer
+    if not answer or not answer.spec:
+        return set()
+    words = (
+        question.person_words
+        if question.agent_turn_id
+        else ("" if question.parent_id else question.question)
+    )
+    asked: set[tuple[str, str]] = set()
+    for f in answer.spec.filters:
+        if not isinstance(f, Condition) or f.op not in ("=", "in"):
+            continue
+        for value in f.value if isinstance(f.value, list) else [f.value]:
+            if value.strip() and re.search(
+                r"(?<![\w.-])" + re.escape(value) + r"(?![\w.-])", words
+            ):
+                asked.add((f"{f.table}.{f.column.lower()}", value))
+    return asked
+
+
+def _row_values_shown(
+    statement: exp.Expr,
+    scope: DataScope,
+    names: Relations,
+    asked: set[tuple[str, str]] | None = None,
+) -> bool:
+    """Check values by physical origin. A user's own WHERE filter is no
+    permission to expose a hidden join condition, diagnostic or saved example."""
+    if not any(_matched_values(c) for c in statement.find_all(exp.Column)):
+        return True
+    policy = _predicates(names, scope)
+    if not policy or not isinstance(statement, exp.Query):
+        return False
+    tables = {f"{t.db}.{t.name}".lower() for t in statement.find_all(exp.Table) if t.db}
+    known = {t: policy.known[t] for t in tables if t in policy.known}
     try:
-        levels = _check_bound(statement, known, columns, scope)
+        levels = _check_bound(statement, known, policy.columns, scope)
     except Refused, SqlglotError, ValueError, KeyError:
         return False
     for level in levels:
@@ -246,11 +331,20 @@ def _row_values_shown(statement: exp.Expr, scope: DataScope, names: Relations) -
             place = _origin(level, column, known)
             if place is None:
                 # An expression can hide the origin of a named relationship value.
-                if any(v in values for _, v in guarded):
+                if any(v in values for _, v in policy.guarded):
                     return False
-            elif (place in allowed and not allowed[place].issuperset(values)) or any(
-                (place, v) in guarded for v in values
-            ):
+                continue
+            for value in values:
+                key = (place, value)
+                private = key in policy.guarded or (
+                    place in policy.allowed and value not in policy.allowed[place]
+                )
+                if not private:
+                    continue
+                if isinstance(
+                    column.find_ancestor(exp.Where, exp.Join, exp.Select), exp.Where
+                ) and ((asked and key in asked) or key in policy.defaults):
+                    continue
                 return False
     return True
 
@@ -262,19 +356,23 @@ def _sql_said(question: Question) -> list[str]:
     return [sql for sql in said if sql]
 
 
-def _reads_within(sql: str, scope: DataScope, names: Relations) -> bool:
-    """Whether `sql` reads within `scope`: each relation it reads named once by the
+def _withheld_sql(
+    sql: str, scope: DataScope, names: Relations, asked: set[tuple[str, str]] | None = None
+) -> str:
+    """Why `sql` cannot be shown: each relation it reads named once by the
     knowledge (else not: fail closed), and that table and the columns read within it."""
     read = _read_by(sql)
     if read is None:
-        return False
+        return NARROWED
     relations, columns, statement = read
     tables = [names(relation) for relation in relations]
     if any(table is None for table in tables):
-        return False
+        return NARROWED
     if not reads_within(scope, [t for t in tables if t is not None], columns):
-        return False
-    return not scope.rows or _row_values_shown(statement, scope, names)
+        return NARROWED
+    if scope.rows and not _row_values_shown(statement, scope, names, asked):
+        return CONDITION
+    return ""
 
 
 def _covers(now: DataScope, then: DataScope) -> bool:
@@ -339,7 +437,7 @@ def case_readable(sql: str, then: AnsweredScope | None, scope: DataScope, names:
     shown to a reader of all of the data alone: nothing says whose part it read."""
     if scope == EVERYTHING:
         return True
-    return _within(then, scope) and _reads_within(sql, scope, names)
+    return _within(then, scope) and not _withheld_sql(sql, scope, names)
 
 
 def _says(question: Question) -> bool:
@@ -387,8 +485,8 @@ def _documents_readable(question: Question, scope: DataScope, names: Relations) 
     return spoken is not None and not spoken(answer.knowledge_version, scope)
 
 
-def _readable(question: Question, scope: DataScope, names: Relations) -> bool:
-    """Whether the question may be shown to a reader held to `scope`: its rows are what
+def _withheld(question: Question, scope: DataScope, names: Relations) -> str:
+    """Why the question is held from a reader, or empty when it can be shown. Its rows are what
     its SQL read, so every SQL that shows rows (its answer's, its comparison's) reads
     within `scope`. With none, what it says (a message, an error, its reading of the
     question, a choice asked back) is all it shows: held to the scope it was made within;
@@ -401,15 +499,22 @@ def _readable(question: Question, scope: DataScope, names: Relations) -> bool:
         and pretty not in said
     ):
         said.append(pretty)
-    if not all(_reads_within(sql, scope, names) for sql in said):
-        return False
-    # A reader kept to some rows (scope.rows) is shown rows made within rules theirs
-    # holds: which rows an SQL read is not told by the tables it names.
-    if said and scope.rows and not _made_within(question, scope):
-        return False
-    if said or not _says(question):
-        return True
-    return _made_within(question, scope)
+    check_rows = bool(scope.rows) if said else _says(question)
+    if check_rows and not _made_within(question, scope):
+        return NARROWED
+    if scope.rows and question.answer and (choice := question.answer.clarification):
+        paths = [option.join_path for option in choice.options if option.join_path]
+        if paths:
+            policy = _predicates(names, scope)
+            # A saved choice can name a private value in the path id alone.
+            shown = {j.id for j in policy.shown.joins} if policy else set()
+            if any(not path.via or not shown.issuperset(path.via) for path in paths):
+                return CONDITION
+    asked = _asked_filters(question) if scope.rows and said else None
+    for sql in said:
+        if reason := _withheld_sql(sql, scope, names, asked):
+            return reason
+    return ""
 
 
 def _documents_alone(question: Question, scope: DataScope) -> bool:
@@ -1200,11 +1305,11 @@ def within_scope(question: Question, scope: DataScope, names: Relations) -> Ques
     if scope == EVERYTHING:
         return question
     unsaid = _cleared(question, SAID_QUESTION)
-    if not _readable(question, scope, names):
-        if _documents_alone(question, scope):
+    if reason := _withheld(question, scope, names):
+        if reason == NARROWED and _documents_alone(question, scope):
             return _projected(question, scope, sourced)
         return _projected(
-            question, scope, update={**unsaid, "answer": None, "ontop": None, "withheld": NARROWED}
+            question, scope, update={**unsaid, "answer": None, "ontop": None, "withheld": reason}
         )
     if not _documents_readable(question, scope, names):
         return _projected(question, scope, sourced)
@@ -1238,7 +1343,7 @@ def within_scope(question: Question, scope: DataScope, names: Relations) -> Ques
         # restriction remove its free text too, which may repeat the value.
         passed = [
             f
-            if not f.sql or _reads_within(f.sql, scope, names)
+            if not f.sql or not _withheld_sql(f.sql, scope, names)
             else (
                 Fallthrough(engine=f.engine, kind=f.kind, code=f.code, reason="")
                 if scope.rows

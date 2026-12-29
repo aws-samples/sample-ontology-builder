@@ -250,6 +250,8 @@ export default {
     stoppedNote: '이 질문은 답을 만들기 전에 중지했습니다.',
     // Why an answer is not shown (Question.withheld, application/questions/answer_scope.py).
     withheld: {
+      condition:
+        '현재 접근 권한으로는 계산에 쓰인 조건을 모두 볼 수 없어 답변을 표시할 수 없습니다.',
       narrowed:
         '답한 뒤 볼 수 있는 데이터 범위가 바뀌어 이 답은 보여 드리지 않습니다. 필요하면 프로젝트 소유자에게 요청하세요.',
       other: '이 답은 지금 보여 드릴 수 없습니다.',

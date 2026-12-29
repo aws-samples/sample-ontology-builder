@@ -257,6 +257,8 @@ export default {
     stoppedNote: 'This question was stopped before its answer was made.',
     // Why an answer is not shown (Question.withheld, application/questions/answer_scope.py).
     withheld: {
+      condition:
+        'This answer is hidden because your current access does not cover all the conditions used in the calculation.',
       narrowed:
         'The data you may see changed after this was answered, so its answer is not shown. Ask a project owner if you need it.',
       other: 'This answer cannot be shown now.',

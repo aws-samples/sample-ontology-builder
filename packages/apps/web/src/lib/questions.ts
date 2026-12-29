@@ -324,11 +324,14 @@ export type Question = {
 };
 
 /** The reasons an answer is withheld that this screen says in its own words. */
-const WITHHELD: Record<string, 'narrowed'> = { 'access.narrowed': 'narrowed' };
+const WITHHELD = new Map<string, 'narrowed' | 'condition'>([
+  ['access.narrowed', 'narrowed'],
+  ['access.condition', 'condition'],
+]);
 
 /** Why a question is served without its answer, as the screen words it. */
-export function withheldReason(code: string): 'narrowed' | 'other' {
-  return WITHHELD[code] ?? 'other';
+export function withheldReason(code: string): 'narrowed' | 'condition' | 'other' {
+  return WITHHELD.get(code) ?? 'other';
 }
 
 export type QueryStep =

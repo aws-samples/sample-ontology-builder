@@ -252,6 +252,8 @@ export default {
     stoppedNote: 'この質問は回答の作成前に中止しました。',
     // Why an answer is not shown (Question.withheld, application/questions/answer_scope.py).
     withheld: {
+      condition:
+        '現在のアクセス権では計算に使われた条件の一部を閲覧できないため、回答を表示できません。',
       narrowed:
         '回答後に閲覧できるデータの範囲が変わったため、この回答は表示しません。必要な場合はプロジェクトのオーナーに依頼してください。',
       other: 'この回答は現在表示できません。',

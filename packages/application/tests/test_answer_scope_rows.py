@@ -155,7 +155,7 @@ def test_sql_evidence_obeys_the_readers_row_values_on_reuse(on, readable):
 def test_a_join_condition_in_saved_sql_remains_private_after_the_join_is_removed():
     from datetime import timedelta
 
-    from application.questions.answer_scope import NARROWED, relations, within_scope
+    from application.questions.answer_scope import CONDITION, relations, within_scope
     from application.questions.conversation_state import history_of, previous_of
     from application.questions.question_store import Question, stored_json
 
@@ -165,7 +165,7 @@ def test_a_join_condition_in_saved_sql_remains_private_after_the_join_is_removed
     saved = stored_json(_question(sql, scope))
     query = Question.model_validate_json(saved)
     shown = within_scope(query, scope, names)
-    assert shown.withheld == NARROWED and shown.answer is None
+    assert shown.withheld == CONDITION and shown.answer is None
     assert "West" not in shown.model_dump_json()
     following = query.model_copy(
         update={"id": "next", "asked_at": query.asked_at + timedelta(seconds=1)}
@@ -257,3 +257,106 @@ def test_a_value_in_the_request_does_not_grant_access_to_a_private_relationship(
     shown = within_scope(item, scope, relations(_knowledge()))
     assert shown.question == item.question
     assert shown.withheld and shown.answer is None
+
+
+def _requested(sql, words, *, field="region", agent=False):
+    from core.query.spec import Condition, QuerySpec
+
+    item = _question(sql, _region("East"))
+    item.answer.spec = QuerySpec.model_construct(
+        filters=[Condition(table="db.notes", column=field, op="in", value=["West", "East"])]
+    )
+    item.question = "West" if agent else words
+    if agent:
+        item.agent_turn_id = "turn"
+        item.person_words = words
+    return item
+
+
+@pytest.mark.parametrize("agent", [False, True])
+def test_only_the_persons_explicit_filter_can_name_the_other_value(agent):
+    from application.questions.answer_scope import (
+        CONDITION,
+        NARROWED,
+        case_readable,
+        relations,
+        within_scope,
+    )
+
+    scope = _region("East")
+    names = relations(_knowledge())
+    sql = "SELECT count(*) FROM db.notes WHERE region IN ('East', 'West')"
+    item = _requested(sql, "East and West", agent=agent)
+    assert within_scope(item, scope, names).answer == item.answer
+    assert not case_readable(sql, item.answered_within, scope, names)
+    assert within_scope(item, _region("North"), names).withheld == NARROWED
+    for hidden in [
+        _requested(sql, "East and Western", agent=agent),
+        _requested(sql, "East and West", field="ref", agent=agent),
+        _requested(sql, "Compare regions", agent=agent),
+        _requested(sql.replace("East", "North"), "East and West", agent=agent),
+        _requested(_sql("n.region = 'West'"), "East and West", agent=agent),
+    ]:
+        assert within_scope(hidden, scope, names).withheld == CONDITION
+    if not agent:
+        item.parent_id = "original"
+        assert within_scope(item, scope, names).withheld == CONDITION
+
+
+def test_only_a_visible_project_default_for_the_same_column_keeps_an_implicit_filter():
+    from application.questions.answer_scope import CONDITION, relations, within_scope
+    from core.knowledge.model import TermKnowledge, TermRef
+
+    east = _region("East")
+    query = _question("SELECT COUNT(*) FROM db.notes WHERE region IN ('East', 'West')", east)
+    for source, column, default, shown in [
+        ("conversation:x", "region", True, True),
+        ("document:private", "region", True, False),
+        ("conversation:x", "region", False, False),
+        ("conversation:x", "ref", True, False),
+    ]:
+        term = TermKnowledge(
+            term="Service area",
+            meaning="Covered areas",
+            default_filter=default,
+            refers=[TermRef(table="db.notes", column=column, values=["East", "West"])],
+            added_at=query.asked_at,
+            added_by="owner",
+            source=source,
+        )
+        names = relations(_knowledge().model_copy(update={"terms": [term]}))
+        served = within_scope(query, east, names)
+        assert (served.answer is not None) == shown
+        assert served.withheld == ("" if shown else CONDITION)
+        assert (
+            within_scope(_question(_sql("n.region='West'"), east), east, names).withheld
+            == CONDITION
+        )
+
+
+def test_a_saved_relationship_choice_is_checked_even_without_sql():
+    from application.questions.answer_scope import CONDITION, relations, within_scope
+    from core.query.spec import Clarification, JoinPathChoice, Option
+
+    region = _region("East")
+    ask = _question("", region)
+    option = Option(
+        label="Source",
+        join_path=JoinPathChoice(
+            start="db.jobs",
+            table="db.notes",
+            field="region",
+            via=["by_region"],
+            signature="signature",
+        ),
+    )
+    ask.answer.clarification = Clarification(
+        kind="choice", term="Path", question="Which?", options=[option]
+    )
+    names = relations(_knowledge())
+    assert within_scope(ask, region, names).withheld == CONDITION
+    both = _region("East", "West")
+    assert within_scope(ask, both, names).answer is not None
+    assert within_scope(ask, region, names).withheld == CONDITION
+    removed = relations(_knowledge().model_copy(update={"joins": []}))
+    assert within_scope(ask, both, removed).withheld == CONDITION
