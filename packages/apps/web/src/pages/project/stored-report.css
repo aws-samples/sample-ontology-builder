@@ -31,9 +31,28 @@
   font-weight: 650;
   flex-shrink: 0;
 }
-.stored-report-result :is(.answer-table-wrap, .result-table) {
+.stored-report-result .answer-table-wrap {
   width: 100%;
   max-height: none;
+}
+/* Inside a written answer, scroll the wrapper and keep the header and cells in one table. */
+.stored-report-result .result-table {
+  display: table;
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+.stored-report-result .result-table th {
+  padding: 0;
+  vertical-align: inherit;
+}
+.stored-report-result .result-table td {
+  padding: 10px 14px;
+  vertical-align: inherit;
 }
 .stored-report-result.report-figures {
   flex: initial;
