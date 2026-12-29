@@ -98,7 +98,8 @@ def _number(e: BoundExpression, cut: int) -> BoundExpression | None:
 def _moved(c: BoundCondition, cut: int) -> BoundCondition | None:
     """Move a conjunction only if no missing parent could satisfy it."""
     # row_conditions already split all_of. An alternative or complement stays intact.
-    if isinstance(c, BoundPredicate | BoundCompared) and c.op in ("=", "<", "<=", ">", ">=", "in"):
+    requires_match = ("=", "<", "<=", ">", ">=", "in", "between", "is not null")
+    if isinstance(c, BoundPredicate | BoundCompared) and c.op in requires_match:
         if isinstance(c, BoundPredicate) and c.code_set is None:
             return replace(c, column=replace(c.column, via=c.column.via[cut:]))
         if isinstance(c, BoundCompared):

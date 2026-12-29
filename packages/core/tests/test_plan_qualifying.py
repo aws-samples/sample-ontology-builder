@@ -208,6 +208,45 @@ def test_a_check_can_be_missing_under_a_negative_or_null_condition():
         assert "EXISTS" not in c.sql and got == [expected]
 
 
+@pytest.mark.parametrize("sibling", [False, True])
+def test_a_present_reference_qualifies_once_even_with_several_signed_checks(sibling):
+    spec = selected(sibling=sibling)
+    own, signed, _ = spec["filters"]
+    present = {"table": CHECKS, "column": "level", "via": [TESTS], "op": "is not null"}
+    spec["filters"] = [own, signed, present]
+    # Two matching checks of a, one of b, a NULL reference on c and no check of d.
+    rows = {**ROWS, JOBS: [(j, 1) for j in "abcd"], CHECKS: ROWS[CHECKS][:-1]}
+    c, got = result(knowledge(), spec, rows)
+    assert "EXISTS" in c.sql and got == [(2, 114)]
+
+
+@pytest.mark.parametrize("bounds, expected", [(["1", "1"], (1, 14)), (["1", "2"], (2, 114))])
+def test_both_bounds_apply_to_the_signed_check(bounds, expected):
+    spec = selected(sibling=True)
+    own, signed, _ = spec["filters"]
+    # For b, the check with a lower limit of 1 is unsigned. The signed one has 2.
+    within = {
+        "table": LIMITS,
+        "column": "lo",
+        "via": [TESTS, READS],
+        "op": "between",
+        "value": bounds,
+    }
+    spec["filters"] = [own, signed, within]
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" in c.sql and got == [expected]
+
+
+def test_a_disjunction_on_the_check_can_still_accept_a_missing_check():
+    spec = selected(sibling=True)
+    own, signed, _ = spec["filters"]
+    absent = {"table": CHECKS, "column": "level", "via": [TESTS], "op": "is null"}
+    spec["filters"] = [own, {"any_of": [signed, absent]}]
+    rows = {**ROWS, CHECKS: [("x", "a", "ok", "Y"), ("z", "c", "ok", "N")]}
+    c, got = result(knowledge(), spec, rows)
+    assert "EXISTS" not in c.sql and got == [(2, 114)]
+
+
 def test_a_disjunction_between_passing_the_job_and_the_check_is_left_alone():
     spec = selected(sibling=True)
     own, signed, _ = spec["filters"]
