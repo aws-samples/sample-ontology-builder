@@ -55,8 +55,7 @@ export function TrendChart({
   const drawn = `${JSON.stringify(shown)}|${xs.length}`;
   // As many time labels as fit, one per 90px at most, always the first and the last.
   const labelled = new Set(timeTicks(xs.length, geometry.x));
-  const say = (v: number) =>
-    decimals == null ? compactKo(v, reading) : answerNumber(String(v), reading, decimals, false);
+  const say = (v: number) => answerNumber(String(v), reading, decimals, false);
   const flat = series.length === 1 ? geometry.runs[0].flat() : [];
   const peak = flat.length ? flat.reduce((a, b) => (b.value > a.value ? b : a)) : null;
 

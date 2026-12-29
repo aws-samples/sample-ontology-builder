@@ -66,7 +66,7 @@ export function plainTable(table: ReactNode) {
 
 // A single unambiguous result of measures, never a first row picked out of a list.
 export function headline(results: Question[]) {
-  const figures = results.flatMap(({ answer }) => {
+  const figures = results.flatMap(({ answer, question }) => {
     if (!answer || answer.rows.length !== 1 || answer.spec?.dimensions.length) return [];
     const formats = answerColumns(answer);
     if (
@@ -80,6 +80,7 @@ export function headline(results: Question[]) {
     return [
       answer.columns.map((label, i) => ({
         label,
+        scope: question,
         basis: countBasis(answer, label),
         raw: answer.rows[0][i],
         value: cellText(answer.rows[0][i], formats[i], true),

@@ -5,7 +5,7 @@ import {
   FileText,
   LayoutDashboard,
 } from 'lucide-react';
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Question } from '../../lib/questions';
 import { comparisonRanks, supportedRanks } from './comparison-ranks';
@@ -26,18 +26,20 @@ function TableBlock({ node }: { node: ReactNode }) {
     rows.length <= 12 &&
     rows.every((r) => r[0].length <= 18) &&
     comparisonRanks(headers, rows);
-  if (
+  const checked =
     ranks &&
     sources &&
     supportedRanks(
       ranks,
       sources.flatMap((r) => (r.answer ? [r.answer] : [])),
-    ) &&
-    ranks.entries.every(
+    );
+  if (
+    checked &&
+    checked.entries.every(
       (e) => e.a < 10000 && e.b < 10000 && e.valueA.length <= 12 && e.valueB.length <= 12,
     )
   ) {
-    return <RankComparison comparison={ranks}>{node}</RankComparison>;
+    return <RankComparison comparison={checked}>{node}</RankComparison>;
   }
   return <ReportTable {...table}>{node}</ReportTable>;
 }
@@ -130,7 +132,7 @@ export function AnswerReport({ children }: { children: ReactNode }) {
   const results = useContext(ReportResults);
   const { t } = useTranslation('agent');
   const [original, setOriginal] = useState(false);
-  const report = reportBlocks(children);
+  const report = useMemo(() => results && reportBlocks(children), [children, results]);
   if (!results || !report) return children;
   const { intro, blocks } = report;
   const figures = headline(results);
@@ -177,14 +179,17 @@ export function AnswerReport({ children }: { children: ReactNode }) {
           {(figures.length > 0 || bars) && (
             <div className="report-overview" data-ring={breakdown ? true : undefined}>
               {figures.length > 0 && (
-                <dl className="report-figures">
-                  {stats.map(({ label, value }, i) => (
-                    <div key={i}>
-                      <dt>{label}</dt>
-                      <dd>{value}</dd>
-                    </div>
-                  ))}
-                </dl>
+                <div className="report-figures">
+                  {figures[0].scope && <div className="report-count-scope">{figures[0].scope}</div>}
+                  <dl className="report-counts">
+                    {stats.map(({ label, value }, i) => (
+                      <div key={i}>
+                        <dt>{label}</dt>
+                        <dd>{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
               )}
               {bars && (
                 <div className="report-distribution">
@@ -199,7 +204,7 @@ export function AnswerReport({ children }: { children: ReactNode }) {
             </div>
           )}
           {glossary && (
-            <details className="report-glossary">
+            <details className="report-glossary" open>
               <summary>
                 <BookOpen size={15} aria-hidden />
                 {glossary.title}

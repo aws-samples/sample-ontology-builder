@@ -1348,7 +1348,7 @@ test('requested decimals apply to the peak, tooltip and live readout, but not ax
   const ticks = () => [...container.querySelectorAll('.trend-tick-y')].map((t) => t.textContent);
   const original = ticks();
   expect(original.length).toBeGreaterThan(0);
-  expect(screen.getByText('최고 78.47')).toBeInTheDocument();
+  expect(screen.getByText('최고 78.472')).toBeInTheDocument();
 
   rerender(<AnswerCard question={byMonth(values, 3)} />);
   expect(ticks()).toEqual(original);

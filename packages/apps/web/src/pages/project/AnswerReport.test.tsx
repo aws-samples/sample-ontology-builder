@@ -125,9 +125,9 @@ test('the report keeps exact figures, list order and the original scores and ran
   expect(overview).toHaveTextContent(/상차 수.*24/);
   expect(container.querySelector('.report-bars')).toHaveTextContent(/동부.*21.*서부.*17/);
   const glossary = container.querySelector('details.report-glossary')!;
-  expect(glossary).not.toHaveAttribute('open');
-  await user.click(glossary.querySelector('summary')!);
   expect(glossary).toHaveAttribute('open');
+  await user.click(glossary.querySelector('summary')!);
+  expect(glossary).not.toHaveAttribute('open');
   expect(glossary).toHaveTextContent('차에 실은 상자');
   expect(container.querySelector('.rank-flow')).toHaveTextContent('Van-A');
   expect(container).toHaveTextContent('전체 차량을 기준으로');

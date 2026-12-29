@@ -32,6 +32,7 @@ export function ResultTable({
   formats,
   rows,
   full,
+  respectPrecision,
   bars = true,
   grown,
   sort,
@@ -45,6 +46,8 @@ export function ResultTable({
   formats: ColumnFormat[];
   rows?: ShownRow[];
   full: boolean;
+  /** In a report keep the user's requested scale. The desk retains every digit. */
+  respectPrecision?: boolean;
   bars?: boolean;
   /** Already shown once in this tab: drawn as it is, not grown in again. */
   grown: boolean;
@@ -139,8 +142,9 @@ export function ResultTable({
                 const format = formats[i];
                 const top = largest[i];
                 const share = top === null ? null : (figure(value, format) ?? 0) / top;
-                const text = cellText(value, format, full);
-                const every = full ? text : cellText(value, format, true);
+                const exact = full && (!respectPrecision || format.decimals == null);
+                const text = cellText(value, format, exact);
+                const every = exact ? text : cellText(value, format, true);
                 // Only what a row is about goes on to a second line (result-table.css).
                 const said = i === 0 ? <WholeDates text={text} /> : text;
                 return (

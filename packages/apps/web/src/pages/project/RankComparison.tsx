@@ -19,7 +19,9 @@ export function RankComparison({
   return (
     <div className="rank-comparison">
       <div className="rank-tools">
-        <span>{comparison.key}</span>
+        <span>
+          {comparison.key} · {comparison.tag}
+        </span>
         <div className="report-switch" role="group" aria-label={t('report.comparison')}>
           <button type="button" aria-pressed={!table} onClick={() => setTable(false)}>
             <GitCompareArrows aria-hidden size={14} />

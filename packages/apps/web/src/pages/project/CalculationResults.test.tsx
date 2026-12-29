@@ -5,7 +5,7 @@ import type { AgentTurn } from '../../lib/agentChat';
 import type { Answer, Question } from '../../lib/questions';
 import { AgentExchange } from './AgentExchange';
 import type { SlotActions } from './AnswerSlot';
-import { CalculationResults, canSummarize } from './CalculationResults';
+import { CalculationResults, canSummarize, showsRows } from './CalculationResults';
 import { exchangesOf, type Exchange } from './agent-thread';
 import { conversationProgress } from './conversation-progress';
 
@@ -277,7 +277,7 @@ test.each(problematic)('a result flagged as %s stays in the thread', (_, change)
   expect(canSummarize(reply, progress(reply))).toBe(false);
 });
 
-test('a single table and a group of scalar answers stay in the thread', () => {
+test('do not group one result or invalid scalar rows', () => {
   const reply = completed();
   expect(
     canSummarize(
@@ -314,9 +314,14 @@ test('show the number of checks beside the folded tables without counting repair
 test('a saved explanation with only the headings keeps the actual results in sight', () => {
   const reply = completed();
   reply.question.answer!.message = '비교\n\n|지역|금액|\n|---|---:|\n\n추가 설명';
-  expect(canSummarize(reply, progress(reply))).toBe(false);
+  expect(showsRows(reply.question.answer!.message, reply.results)).toBe(false);
   reply.question.answer!.message = '지역 | 금액\n--- | ---:\n동부 | 12\n서부 | 14';
-  expect(canSummarize(reply, progress(reply))).toBe(true);
+  expect(showsRows(reply.question.answer!.message, reply.results)).toBe(false);
+  reply.question.answer!.message = '지역 | 금액\n--- | ---:\n상반기 | 12\n하반기 | 14';
+  expect(showsRows(reply.question.answer!.message, reply.results)).toBe(true);
+  reply.results[1].answer!.rows[0][1] = '14';
+  reply.results[1].answer!.rows[1][1] = '12';
+  expect(showsRows(reply.question.answer!.message, reply.results)).toBe(false);
 });
 
 test.each([
@@ -334,7 +339,7 @@ test.each([
 ])('retain the result tables for %s in the final message', (_, message) => {
   const reply = completed();
   reply.question.answer!.message = message;
-  expect(canSummarize(reply, progress(reply))).toBe(false);
+  expect(showsRows(reply.question.answer!.message, reply.results)).toBe(false);
 });
 
 test('identical headers cannot identify two different scopes, even with a complete looking table', async () => {
@@ -344,7 +349,7 @@ test('identical headers cannot identify two different scopes, even with a comple
   second.answer!.rows[1][1] = '86';
   const { question, turn, results } = reply;
   const [exchange] = exchangesOf([question, ...results], [turn]);
-  expect(canSummarize(exchange, progress(exchange))).toBe(false);
+  expect(showsRows(exchange.question.answer!.message, exchange.results)).toBe(false);
   const { container } = render(
     <AgentExchange
       exchange={exchange}
@@ -460,4 +465,106 @@ test('single citations, version conflicts and an unfinished reply stay on the in
   expect(screen.queryByRole('button', { name: /문서 근거/ })).toBeNull();
   rerender(documentPanel([results[0], completed().results[1]]));
   expect(screen.queryByRole('button', { name: /문서 근거/ })).toBeNull();
+});
+
+test('the actual results lead when the reply omits two tables with identical headers', async () => {
+  const reply = completed();
+  reply.question.answer!.message = '금액이 서로 다릅니다.';
+  reply.results = reply.results.slice(0, 2);
+  reply.turn.question_ids = reply.results.map(({ id }) => id);
+  reply.results[0].question = '동부 출고 금액';
+  reply.results[1].question = '서부 출고 금액';
+  for (const { answer } of reply.results) answer!.columns = ['반기', '금액'];
+  reply.results[1].answer!.rows[1][1] = '86';
+  expect(canSummarize(reply, progress(reply))).toBe(true);
+  const { container, rerender } = render(
+    <AgentExchange
+      exchange={reply}
+      summaryResults={reply.results}
+      replying={false}
+      canEdit={false}
+      suggestions={[]}
+      snapshot={undefined}
+      act={actions}
+    />,
+  );
+  const report = container.querySelector('.stored-report')!;
+  expect(report).toBeVisible();
+  const results = report.querySelectorAll('section');
+  expect(results).toHaveLength(2);
+  expect(results[0]).toHaveTextContent('동부 출고 금액');
+  expect(results[0]).toHaveTextContent('14');
+  expect(results[1]).toHaveTextContent('서부 출고 금액');
+  expect(results[1]).toHaveTextContent('86');
+  expect(screen.getAllByRole('table')).toHaveLength(2);
+  expect(await screen.findByText('금액이 서로 다릅니다.')).toBeVisible();
+  const closed = { ...reply, question: { ...reply.question, withheld: 'access' as const } };
+  expect(canSummarize(closed, progress(closed))).toBe(false);
+  rerender(
+    <AgentExchange
+      exchange={closed}
+      replying={false}
+      canEdit={false}
+      suggestions={[]}
+      snapshot={undefined}
+      act={actions}
+    />,
+  );
+  expect(container.querySelector('.stored-report')).toBeNull();
+  expect(container).not.toHaveTextContent('86');
+});
+
+test('a partial answer and a very large result both stay with their individual controls', () => {
+  const reply = completed();
+  const full = progress(reply);
+  const answer = reply.results[0].answer!;
+  answer.notes = [{ code: 'answer.truncated', params: {}, text: 'cut' }];
+  expect(canSummarize(reply, full)).toBe(false);
+  answer.notes = [];
+  answer.rows = Array.from({ length: 100 }, (_, i) => [String(i), String(i)]);
+  expect(canSummarize(reply, full)).toBe(false);
+});
+
+test('show two differently scoped single numbers even if the writer only gave the difference', () => {
+  const exchange = completed();
+  exchange.results = exchange.results.slice(0, 2);
+  exchange.turn.question_ids = exchange.results.map(({ id }) => id);
+  exchange.question.answer!.message = 'The difference is seven.';
+  for (const [index, { answer }] of exchange.results.entries()) {
+    answer!.columns = ['Cartons'];
+    answer!.rows = [[String(45 + 7 * index)]];
+  }
+  expect(canSummarize(exchange, progress(exchange))).toBe(true);
+  expect(showsRows(exchange.question.answer!.message, exchange.results)).toBe(false);
+  const { container } = render(
+    <AgentExchange
+      exchange={exchange}
+      summaryResults={exchange.results}
+      suggestions={[]}
+      replying={false}
+      canEdit={false}
+      act={actions}
+      snapshot={undefined}
+    />,
+  );
+  const sections = container.querySelectorAll('.stored-report-result');
+  expect(sections[0]).toHaveAccessibleName(/east/);
+  expect(sections[1]).toHaveAccessibleName(/west/);
+  expect(sections[0]).toHaveTextContent(/east.*Cartons.*45/);
+  expect(sections[1]).toHaveTextContent(/west.*Cartons.*52/);
+});
+
+test('fold only harmless prose spacing in citations, preserving notation and the source quote', async () => {
+  const user = userEvent.setup();
+  const results = documented();
+  const item = results[0].answer!.evidence![0];
+  const quotes = ['Keep  these rows.', 'Keep these rows', 'P = 1.5', 'P = 15', "'a b'", "'a  b'"];
+  results[0].answer!.evidence = quotes.map((quote) => ({ ...item, quote, text: quote }));
+  for (const question of results.slice(1))
+    question.answer!.evidence = [results[0].answer!.evidence![1]];
+  render(documentPanel(results));
+  await user.click(screen.getByRole('button', { name: '문서 근거 5' }));
+  const modal = screen.getByRole('dialog');
+  expect(modal.querySelectorAll('.answer-document')).toHaveLength(5);
+  expect(modal.querySelector('blockquote')?.textContent).toBe('Keep  these rows.');
 });

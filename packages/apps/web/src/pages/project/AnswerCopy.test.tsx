@@ -337,3 +337,20 @@ test('it waits for words still being translated, and copies those', async () => 
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+test('the copy keeps the membership warning with its result and omits internal retries', async () => {
+  const rows = question('rows', 'answered', {
+    columns: ['조', '상자'],
+    rows: [
+      ['가', '13'],
+      ['나', '11'],
+    ],
+    notes: [
+      note('membership.overlap', {}, '여러 소속에 포함될 수 있습니다.'),
+      note('answer.retried_empty', {}, '내부 재시도'),
+    ],
+  });
+  const value = await text(whole(said('', [rows])));
+  expect(value).toContain('여러 소속');
+  expect(value).not.toContain('내부 재시도');
+});

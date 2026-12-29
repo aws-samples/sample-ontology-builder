@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { ChevronDown } from 'lucide-react';
 import { useRef, type ReactNode } from 'react';
 import { scrollTable, useScrollEdges } from '../../components/useScrollEdges';
@@ -8,6 +9,7 @@ import './report-table.css';
 const figure = /^[+−-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?%?$/u;
 
 function ScrollTable({ children }: { children: ReactNode }) {
+  const { t } = useTranslation('project');
   const ref = useRef<HTMLDivElement>(null);
   const edges = useScrollEdges(ref);
   return (
@@ -15,6 +17,8 @@ function ScrollTable({ children }: { children: ReactNode }) {
       className="report-table-original result-scroll"
       ref={ref}
       onKeyDown={scrollTable}
+      role={edges.left || edges.right ? 'region' : undefined}
+      aria-label={edges.left || edges.right ? t('answer.table') : undefined}
       tabIndex={edges.left || edges.right ? 0 : undefined}
       data-more-left={edges.left || undefined}
       data-more-right={edges.right || undefined}

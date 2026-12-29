@@ -1,6 +1,9 @@
 import { ChevronDown, Table2 } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { resultForm } from './result-form';
+import { answerColumns, cellText } from '../../lib/answer-columns';
+import { answerTrend } from '../../lib/answer-trend';
 import { relatedRecordsPopulation } from '../../lib/answer-population';
 import { outcomeOfAnswer } from '../../lib/answer-quality';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
@@ -21,9 +24,10 @@ function cells(line: string) {
 }
 
 /** A conservative display check, never a recalculation. If the writer left
- * only headings, criteria or a shortened comparison, keep the sources open.
+ * only headings or criteria, display the original tables inside the report.
  * Two identically headed result sets cannot be assigned by their headings. */
-function showsRows(message: string, results: Question[]) {
+export function showsRows(message: string, results: Question[]) {
+  if (!results.some(({ answer }) => (answer?.rows.length ?? 0) > 1)) return false;
   const headers = new Set<string>();
   for (const { answer } of results) {
     if (!answer) return false;
@@ -36,44 +40,88 @@ function showsRows(message: string, results: Question[]) {
 
   const lines = message.split('\n');
   if (lines.some((line) => /^\s*(?:```|~~~)/.test(line))) return false;
-  // An unrelated table of the same height is not a reason to fold a
-  // result. Look for every entry of at least one varying source column
-  // among displayed cells or the categories of a breakdown.
-  const entries = new Set<string>();
+  // Keep row boundaries across separate tables and category lists.
+  const lists: string[][] = [];
+  const tables: string[][][] = [];
   for (const line of lines) {
-    const item = /^\s*[-*+]\s+([^\s:：][^:：]*)[:：]\s*\d/.exec(line);
-    if (item) entries.add(item[1].trim());
+    const item = /^\s*[-*+]\s+([^\s:：][^:：]*)[:：]\s*(\d+)[\p{L}]*\s*$/u.exec(line);
+    if (item) lists.push([item[1].trim(), item[2]]);
   }
-  let longest = 0;
+  if (lists.length) tables.push(lists);
   for (let i = 1; i < lines.length; i++) {
     if (!lines[i].includes('|') || !lines[i - 1].includes('|')) continue;
     const rule = cells(lines[i]);
     if (rule.length < 2 || !rule.every((cell) => /^:?-+:?$/.test(cell))) continue;
     if (cells(lines[i - 1]).length !== rule.length) return false;
-    let rows = 0;
+    const rows: string[][] = [];
     for (let j = i + 1; j < lines.length && lines[j].includes('|'); j++) {
       const row = cells(lines[j]);
       if (row.length !== rule.length || !row.some((s) => /^[*`\s]*[+−-]?\d/.test(s))) break;
-      for (const entry of row) entries.add(entry.replace(/^[*`]{1,3}|[*`]{1,3}$/g, ''));
-      rows++;
+      rows.push(row.map((s) => s.replace(/^[*`]{1,3}|[*`]{1,3}$/g, '')));
     }
-    if (!rows) return false;
-    longest = Math.max(longest, rows);
-    i += rows;
+    if (!rows.length) return false;
+    tables.push(rows);
+    i += rows.length;
   }
+  const tokens = (line: string) =>
+    new Set(
+      (line.replaceAll('−', '-').match(/[+-]?\d+(?:,\d{3})*(?:\.\d+)?%?/gu) ?? []).map((n) =>
+        n
+          .replaceAll(',', '')
+          .replace(/(\.\d*?)0+(?=%?$)/u, '$1')
+          .replace(/\.(?=%?$)/u, ''),
+      ),
+    );
+  const prose = tokens(lines.filter((l) => !l.includes('|')).join(' '));
+  const printed = tables.map((table) =>
+    table.map((row) => ({ row, values: tokens(row.join(' ')) })),
+  );
   return results.every(({ answer }) => {
-    if (!answer || answer.rows.length > longest) return false;
-    return (
-      answer.rows.length === 1 ||
-      answer.columns.some((_, index) => {
-        const values = new Set(answer.rows.map((r) => r[index]?.trim()));
-        return values.size > 1 && [...values].every((value) => value && entries.has(value));
-      })
+    if (!answer) return false;
+    const formats = answerColumns(answer);
+    const measured = formats.findIndex((f) => f.kind === 'measure');
+    if (answerTrend(answer, formats, measured)) return false;
+    const numeric = answer.rows.map((row) =>
+      row.map((value, i) => {
+        if (!value || !/^[+-]?\d+(?:\.\d+)?$/u.test(value)) return null;
+        const f = formats[i];
+        return [...tokens(cellText(value, f, f.decimals == null))][0];
+      }),
+    );
+    if (answer.rows.length === 1) return numeric[0].every((n) => n && prose.has(n));
+    // A shared label in a shortened answer is not coverage. Use one
+    // distinct text column and verify its numbers on the same printed row.
+    const keys = answer.columns
+      .map((_, i) => i)
+      .filter(
+        (i) =>
+          new Set(answer.rows.map((r) => r[i])).size === answer.rows.length &&
+          numeric.every((r) => !r[i]),
+      );
+    if (!keys.length) return false;
+    const stable = numeric[0].map((n, i) => n && prose.has(n) && numeric.every((r) => r[i] === n));
+    return printed.some(
+      (table) =>
+        table.length >= answer.rows.length &&
+        keys.some((key) =>
+          answer.rows.every((row, i) => {
+            const name = row[key]?.trim();
+            if (!name) return false;
+            const match = table.filter((t) => t.row.includes(name));
+            return (
+              match.length === 1 &&
+              numeric[i].some(Boolean) &&
+              numeric[i].every((n, j) => !n || stable[j] || match[0].values.has(n))
+            );
+          }),
+        ),
     );
   });
 }
 
-/** Leave warnings, choices, partial results and missing answers in the thread. */
+/** A compact report can present the original cells even if the explanation
+ * contains no table. A collapsed panel is then only a duplicate of those
+ * results, with the detailed evidence and feedback controls. */
 export function canSummarize(
   { question, turn, results }: Exchange,
   progress?: ConversationProgress,
@@ -107,8 +155,20 @@ export function canSummarize(
         (q.agent_turn_id && q.agent_turn_id !== turn.id) ||
         q.answer?.knowledge_version !== results[0].answer?.knowledge_version,
     ) ||
-    !results.some(({ answer }) => (answer?.rows.length ?? 0) > 1) ||
-    !showsRows(question.answer.message, results)
+    results.some(
+      ({ answer }) =>
+        !answer ||
+        !answer.rows.length ||
+        !answer.columns.length ||
+        answer.rows.length > 24 ||
+        answer.rows.some((row) => row.length !== answer.columns.length) ||
+        new Set(answer.columns).size !== answer.columns.length ||
+        ['beside', 'empty', 'unconfirmed'].includes(resultForm(answer, answerColumns(answer))),
+    ) ||
+    results.reduce(
+      (total, q) => total + (q.answer?.rows.length ?? 0) * (q.answer?.columns.length ?? 0),
+      0,
+    ) > 300
   )
     return false;
 

@@ -1,5 +1,5 @@
 type Entry = { id: string; a: number; b: number; valueA: string; valueB: string };
-type Comparison = { key: string; left: string; right: string; entries: Entry[] };
+type Comparison = { key: string; left: string; right: string; tag: string; entries: Entry[] };
 
 // Parse only a final, paired annotation. Earlier parentheses can be part of a metric name.
 function annotated(text: string) {
@@ -63,7 +63,7 @@ export function comparisonRanks(headers: string[], rows: string[][]): Comparison
   const marker = Object.values(markers).find(
     ({ title }) => title.test(left.tag) && title.test(right.tag),
   );
-  if (!marker) return null;
+  if (!marker || rankScope(left.tag) !== rankScope(right.tag)) return null;
 
   const seen = new Set<string>();
   const entries: Entry[] = [];
@@ -79,7 +79,7 @@ export function comparisonRanks(headers: string[], rows: string[][]): Comparison
     style = a.style;
     entries.push({ id, a: a.rank, b: b.rank, valueA: a.value, valueB: b.value });
   }
-  return { key, left: left.label, right: right.label, entries };
+  return { key, left: left.label, right: right.label, tag: left.tag, entries };
 }
 
 // Compare the supplied decimal digits without rounding long values through a float.
@@ -90,6 +90,16 @@ function decimal(text: string | null) {
   const tail = fraction.replace(/0+$/u, '');
   const negative = /^[−-]/u.test(text) && (whole !== '0' || tail !== '');
   return (negative ? '-' : '') + whole + '.' + tail;
+}
+
+// Keep a plain rank distinct from one explicitly computed on the full population.
+function rankScope(tag: string) {
+  return tag
+    .trim()
+    .replace(/^の/u, '')
+    .replace(/\s+/gu, '')
+    .toLowerCase()
+    .replace(/ranking$/u, 'rank');
 }
 
 function ranksFor(columns: string[], measure: string) {
@@ -104,11 +114,11 @@ function ranksFor(columns: string[], measure: string) {
 /** The whole comparison must trace to one table, even if a different source
  * agrees with just one row, one measure, or one of the two rankings. */
 export function supportedRanks(
-  { key, left, right, entries }: Comparison,
+  { key, left, right, tag, entries }: Comparison,
   sources: { columns: string[]; rows: (string | null)[][] }[],
-): boolean {
+): Comparison | false {
   if (!entries.length || new Set(entries.map((e) => e.id)).size !== entries.length) return false;
-  let found = false;
+  let found: Comparison | false = false;
   for (const { columns, rows } of sources) {
     if (rows.length !== entries.length) continue;
     const refs = [key, left, right].map((label) => columns.indexOf(label));
@@ -121,6 +131,14 @@ export function supportedRanks(
     if (!ra.length || !rb.length) continue;
     if (found || ra.length !== 1 || rb.length !== 1 || new Set(columns).size !== columns.length)
       return false;
+    const aTag = ra[0].slice(left.length).trim().replace(/^の/u, '');
+    const bTag = rb[0].slice(right.length).trim().replace(/^の/u, '');
+    // The report may abbreviate two whole-population ranks. Keep the
+    // source qualifier on screen. Never add that claim to unqualified data.
+    const scope = rankScope(aTag);
+    if (scope !== rankScope(bTag)) return false;
+    const bare = scope.replace(/^(?:overall|전체|全体)/u, '');
+    if (rankScope(tag) !== scope && rankScope(tag) !== bare) return false;
     const rankA = columns.indexOf(ra[0]);
     const rankB = columns.indexOf(rb[0]);
     if (new Set([...refs, rankA, rankB]).size !== 5) return false;
@@ -140,7 +158,7 @@ export function supportedRanks(
       )
         return false;
     }
-    found = true;
+    found = { key, left, right, tag: aTag, entries };
   }
   return found;
 }

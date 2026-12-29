@@ -5,6 +5,7 @@ import { outcomeOfAnswer } from '../../lib/answer-quality';
 import { copiedCell, copiedTable, el, type CopyNode } from '../../lib/copied-answer';
 import { fullNumber } from '../../lib/format';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
+import { noteGroup } from './note-group';
 import { sayNote } from '../../lib/notes';
 import type { Answer, Question } from '../../lib/questions';
 import type { Exchange } from './agent-thread';
@@ -135,13 +136,28 @@ function cut(answer: Answer): string | undefined {
 /** What must be known to read its figures: what the card says beside them, and the period. */
 function basisOf(question: Question, answer: Answer, snapshot?: KnowledgeSnapshot): string[] {
   const period = completedCalculationPlans([question], snapshot)[0]?.period;
-  const notes = [...availabilityNotes(answer), ...assumedNotes(answer), ...leftOutNotes(answer)];
+  const notes = [
+    ...availabilityNotes(answer),
+    ...assumedNotes(answer),
+    ...leftOutNotes(answer),
+    // The short row-count line in cut() already covers truncation.
+    ...answer.notes.filter(
+      (note) =>
+        noteGroup(note) === 'check' &&
+        ![
+          'answer.truncated',
+          'answer.truncated_newest',
+          'answer.rows_counted',
+          'answer.rows_uncounted',
+        ].includes(note.code),
+    ),
+  ];
   return [
     outcomeOfAnswer(answer) === 'unconfirmed' && answer.rows.length
       ? text()('answer.unconfirmed')
       : '',
     period ? line(i18n.t('agent:calculation.period'), period) : '',
-    ...notes.map((note) => sayNote(i18n.getFixedT(null, 'notes'), note)),
+    ...new Set(notes.map((note) => sayNote(i18n.getFixedT(null, 'notes'), note))),
     populationText(text(), answer, snapshot) ?? '',
   ].filter(Boolean);
 }

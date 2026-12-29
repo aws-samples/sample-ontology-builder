@@ -73,12 +73,18 @@ export function answerColumns(
   return answer.columns.map((label, index) => {
     const told = engineTypes[index];
     const role = returnedRole(answer, index);
+    // The compiler keeps extra places on a percentage whose scale is
+    // unresolved. Preserve its digits rather than rounding a fraction as units.
+    const undecided =
+      readings[index] !== 'percent' &&
+      readings[index] !== 'usd' &&
+      /%\s*[)\]]?\s*$/u.test(label.normalize('NFKC'));
     const decimals = requestedDecimals(answer, label);
     const measure =
       role && role !== 'unknown' ? role === 'measure' : decimals != null || index >= firstMeasure;
     if ((spec && measure) || readings[index] === 'usd') {
       return {
-        ...(decimals != null && measure ? { decimals } : {}),
+        ...(decimals != null && measure && !undecided ? { decimals } : {}),
         kind: 'measure',
         numeric: told ? engineNumber(told) : true,
         reading: readings[index] ?? 'number',

@@ -74,6 +74,15 @@ function saying(item: DocumentEvidence): Saying {
   return { text: kept.description, language };
 }
 
+// Only ordinary prose. Keep whitespace in literals, technical notation,
+// code and multi-line quotations. Always display a verbatim source.
+function passageText(text: string) {
+  const source = text.trim();
+  return /^[\p{L}\p{M} ,]+[.。]?$/u.test(source)
+    ? source.replace(/ +/g, ' ').replace(/[.。]$/u, '')
+    : source;
+}
+
 // An operator or decimal point can distinguish two rules in one segment.
 // With no direct quotation, keep distinct explanations apart.
 function passageKey(item: DocumentEvidence) {
@@ -81,7 +90,7 @@ function passageKey(item: DocumentEvidence) {
     item.document_id,
     item.document,
     item.segment,
-    item.quote.trim() || [item.about, item.kind, item.text, item.texts],
+    passageText(item.quote) || [item.about, item.kind, item.text, item.texts],
   ]);
 }
 
@@ -140,7 +149,9 @@ function passages(evidence: DocumentEvidence[], exact: boolean): Passage[] {
     const said = item.text ? saying(item) : undefined;
     if (
       said?.text &&
-      (exact ? said.text.trim() !== passage.quote : bare(said.text) !== bare(passage.quote)) &&
+      (exact
+        ? passageText(said.text) !== passageText(passage.quote)
+        : bare(said.text) !== bare(passage.quote)) &&
       !passage.sayings.some((s) => (exact ? s.text === said.text : oneSaying(s.text, said.text)))
     )
       passage.sayings.push(said);

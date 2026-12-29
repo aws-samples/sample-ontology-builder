@@ -4,11 +4,12 @@ import { ModelMarkdown } from '../../components/ModelMarkdown';
 /** A sum inside a fraction needs grouping. A function call or a nested
  * fraction already has its own parentheses. */
 function operand(value: string) {
+  value = value.trim();
   let depth = 0;
   for (const char of value) {
     if (char === '(') depth++;
     if (char === ')') depth--;
-    if (!depth && '+-×÷'.includes(char)) return '(' + value + ')';
+    if (!depth && '+-×÷ '.includes(char)) return '(' + value + ')';
   }
   return value;
 }

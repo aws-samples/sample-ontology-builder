@@ -413,3 +413,23 @@ test('a fallback query may interleave measures with ranks and append an extra ou
   const labels = answerColumns({ ...reply, column_schema: schema });
   expect(cellText('0001', labels[2])).toBe('0001');
 });
+
+test('preserve a named percentage while its scale is unresolved, even with requested places', () => {
+  const spec = specOf([], ['volume', 'fill (%)']);
+  const reply = answer({
+    columns: ['volume', 'fill (%)'],
+    rows: [['38', '0.381']],
+    spec: {
+      ...spec,
+      measures: [
+        spec.measures[0],
+        { ...spec.measures[1], decimals: 1, derive: { op: 'ratio', of: 0, other: null } },
+      ],
+    },
+  });
+  const [, raw] = answerColumns(reply);
+  expect(cellText('0.381', raw)).toBe('0.381');
+  expect(cellText('38.1', raw)).toBe('38.1');
+  const [, fraction] = answerColumns({ ...reply, column_readings: ['number', 'percent'] });
+  expect(cellText('0.381', fraction)).toBe('38.1%');
+});

@@ -84,7 +84,7 @@
   padding: 18px 24px;
   font-variant-numeric: tabular-nums;
 }
-.report-figures,
+.report-counts,
 .report-figures dd,
 .report-bars,
 .report-bars dd {
@@ -93,23 +93,25 @@
 .report-figures {
   min-width: 0;
   flex: 1.3;
+}
+.report-counts {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
   gap: 14px;
   align-items: end;
 }
-.report-figures > div {
+.report-counts > div {
   position: relative;
   isolation: isolate;
 }
-:root[data-theme='light'] .report-figures > div::before {
+:root[data-theme='light'] .report-counts > div::before {
   opacity: 0.55;
 }
 .report-figures dd,
 .report-wheel dd {
   color: var(--link);
-  text-shadow: 0 0 14px rgb(var(--glow-rgb) / 30%);
+  font-variant-numeric: tabular-nums;
 }
 .report-figures dt,
 .report-subhead {
@@ -229,7 +231,7 @@
   .report-figures dt {
     font-size: var(--text-xs);
   }
-  .report-figures:has(:nth-child(4)) {
+  .report-counts:has(> :nth-child(4)) {
     grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -376,25 +378,25 @@
 .report-overview[data-ring] .report-figures dd {
   font-size: calc(var(--text-3xl) * 1.15);
 }
-.report-figures:has(:nth-child(3)) dd {
+.report-counts:has(> :nth-child(3)) dd {
   font-size: var(--text-2xl);
 }
 @container answer-report (min-width:681px) {
   .report-overview[data-ring] .report-figures {
     gap: 20px;
   }
-  .report-overview[data-ring] .report-figures:has(:nth-child(3)) {
+  .report-overview[data-ring] .report-counts:has(> :nth-child(3)) {
     grid-auto-flow: row;
     grid-template-columns: 1fr;
     gap: 6px;
   }
-  .report-overview[data-ring] .report-figures:has(:nth-child(3)) div {
+  .report-overview[data-ring] .report-counts:has(> :nth-child(3)) div {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
   }
-  .report-overview[data-ring] .report-figures:has(:nth-child(3)) dd {
+  .report-overview[data-ring] .report-counts:has(> :nth-child(3)) dd {
     font-size: var(--text-xl);
     margin: 0;
   }
@@ -403,4 +405,12 @@
   .report-overview[data-ring] .report-figures dd {
     font-size: var(--text-2xl);
   }
+}
+.report-count-scope {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }

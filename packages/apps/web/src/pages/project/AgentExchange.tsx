@@ -1,4 +1,4 @@
-import { useState, type ComponentProps, type ReactNode } from 'react';
+import { useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { locale } from '../../i18n';
@@ -25,7 +25,8 @@ import { certifiedResults } from './certified-results';
 import { useResponseTiming } from './useResponseTiming';
 import { calculationPreviews } from './calculation-previews';
 import { CalculationPreview } from './CalculationPreview';
-import { CalculationResults } from './CalculationResults';
+import { StoredReport } from './StoredReport';
+import { CalculationResults, showsRows } from './CalculationResults';
 import { usePreviewClock } from './usePreviewClock';
 import { draftIsConsumed, publicNarration } from './AgentResponse';
 import { documentAnswerPassages } from './document-references';
@@ -292,10 +293,15 @@ export function AgentExchange({
     !requestWork &&
     !requestChoosing &&
     responseHost === undefined &&
-    shown.length === results.length,
+    shown.length === results.length &&
+    shown.every((item) => results.includes(item)),
   );
   // When there is no readable summary, keep each answer attached to its
   // question. The same column labels can stand for different conditions.
+  const originalTables = useMemo(
+    () => fold && !showsRows(proseBelow, results),
+    [fold, proseBelow, results],
+  );
   const labelResults =
     fold ||
     (readable &&
@@ -499,7 +505,15 @@ export function AgentExchange({
           </div>
         </details>
       )}
-      {fold && <ReportResults.Provider value={shown}>{response}</ReportResults.Provider>}
+      {fold &&
+        (originalTables ? (
+          <>
+            <StoredReport results={results} snapshot={shared.snapshot} />
+            {response}
+          </>
+        ) : (
+          <ReportResults.Provider value={results}>{response}</ReportResults.Provider>
+        ))}
       {shown.length > 0 && (
         <CalculationResults
           fold={fold}
