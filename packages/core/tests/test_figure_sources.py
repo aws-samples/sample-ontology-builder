@@ -199,3 +199,40 @@ def test_numerical_bound_in_an_unresolved_title_cannot_be_silently_changed():
     assert not r.doubts("score >= 90\n\n" + show(two))
     assert r.doubts("score > 90\n\n" + show(two))
     assert r.doubts("score > 90\n\n" + show(one))
+
+
+@pytest.mark.parametrize("title", ["Top 3", "Largest 3 by warehouse", "10 to 30, by warehouse"])
+def test_an_unrelated_scalar_and_a_number_in_the_caption_do_not_veto_the_only_detail(title):
+    scalar = Table(["Overall"], [[300]], question="sum of charges under 10 and over 30")
+    detail = replace(LOW, question="three largest warehouses in the range, limit 3")
+    r = Results([scalar, detail], asked="From 10 to 30, top 3")
+    assert not [d for d in r.doubts(title + "\n\n" + show(detail)) if d.kind == "paired"]
+
+
+def test_a_row_copied_from_a_second_result_is_not_rewritten_using_only_the_first_citation():
+    a = replace(LOW, reference="a", question="Revenue from period 2019")
+    b = replace(HIGH, reference="b", question="Revenue from period 2020")
+    text = "period 2019\n\n" + show(a) + "\n\nperiod 2020\n\n" + show(b)
+    for tables in permutations([a, b]):
+        results = Results(
+            tables, asked="period 2019 and period 2020", section_sources=(frozenset({"a"}),)
+        )
+        paired = [d for d in results.doubts(text) if d.kind == "paired"]
+        assert len(paired) == 3
+        for d in paired:
+            assert "of" not in d.facts
+            assert {c["question"] for c in d.facts["candidates"]} == {a.question, b.question}
+
+
+def test_repetition_in_an_earlier_table_cannot_hide_a_single_wrong_row_in_a_later_table():
+    a = replace(LOW, reference="a", question="Revenue from period 2019")
+    b = replace(HIGH, reference="b", question="Revenue from period 2020")
+    start = "period 2019\n\n" + show(a) + "\n\nperiod 2020\n\n"
+    for tables in permutations([a, b]):
+        results = Results(
+            tables, asked="period 2019 and period 2020", section_sources=(frozenset({"a", "b"}),)
+        )
+        paired = [
+            d for d in results.doubts(start + show(b).replace("452", "224")) if d.kind == "paired"
+        ]
+        assert len(paired) == 1 and paired[0].start >= len(start)

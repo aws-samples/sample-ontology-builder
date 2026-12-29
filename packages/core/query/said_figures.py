@@ -782,6 +782,19 @@ def _beside(unit: _Unit, tables: Sequence[Table], cited: set[int]) -> bool:
     return True
 
 
+def _candidates(checks: Sequence[_RowCheck], tables: Sequence[Table]) -> dict[str, Any]:
+    candidates = []
+    for check in checks[:4]:
+        table = tables[check.source]
+        candidates.append(
+            {
+                "question": table.question[:300],
+                "row": dict(zip(table.columns, table.rows[check.row], strict=False)),
+            }
+        )
+    return {"candidates": candidates}
+
+
 def _written_tables(
     read: list[_Unit],
     tables: Sequence[Table],
@@ -814,11 +827,23 @@ def _written_tables(
         # A heading can disagree even when every cell was copied correctly.
         # A changed operator on an existing bound is not a new valid scope.
         literal = set(re.findall(r"\d+(?:\.\d+)?", caption)) if caption else set()
+        # A number also occurs in captions about the length of a result,
+        # or in a sentence explaining two totals. Only a competing table
+        # with the same columns can supply the wrong version of these rows.
+        sources = {i for u in lines for i, matches in enumerate(u.rows) if matches}
         uncertain = bool(
             not named
             and literal
             and len(tables) > 1
-            and any(literal.intersection(_scope_words(t.question)) for t in tables)
+            and any(
+                tables[i].columns == other.columns
+                and i != j
+                and literal.intersection(
+                    _scope_words(tables[i].question) + _scope_words(other.question)
+                )
+                for i in sources
+                for j, other in enumerate(tables)
+            )
         )
         conflict = (
             uncertain
@@ -850,6 +875,29 @@ def _written_tables(
         for unit, choices in rows:
             if not conflict and len(tables) > 1 and _beside(unit, tables, allowed):
                 continue
+            # If the row was copied from another visible result, a missing
+            # citation can look exactly like a wrong amount. Never present a
+            # single competing amount as the correction in that case.
+            if (
+                len(tables) > 1
+                and (allowed or conflict)
+                and not (unit.start in citations and not cited)
+                and any(c.matches for c in choices)
+                and (conflict or not any(c.source in allowed and c.matches for c in choices))
+            ):
+                applicable = named | cited | allowed
+                alternatives = [
+                    c for c in choices if not c.missing and (c.matches or c.source in applicable)
+                ]
+                for n in unit.numbers:
+                    yield Doubt(
+                        unit.start,
+                        unit.end,
+                        "paired",
+                        _words(unit, n),
+                        _candidates(alternatives, tables),
+                    )
+                continue
             if conflict:
                 choices = []
             elif allowed:
@@ -880,15 +928,6 @@ def _written_tables(
             ):
                 # There is no single established correction. Show the competing
                 # rows in scope together, never call one of them authoritative.
-                alternatives = []
-                for c in comparable[:4]:
-                    table = tables[c.source]
-                    alternatives.append(
-                        {
-                            "question": table.question[:300],
-                            "row": dict(zip(table.columns, table.rows[c.row], strict=False)),
-                        }
-                    )
                 for n in unit.numbers:
                     if any(n in c.wrong for c in comparable):
                         yield Doubt(
@@ -896,7 +935,7 @@ def _written_tables(
                             unit.end,
                             "paired",
                             _words(unit, n),
-                            {"candidates": alternatives},
+                            _candidates(comparable, tables),
                         )
                 continue
             wrong = best.wrong or (unit.numbers if best.missing else [])
