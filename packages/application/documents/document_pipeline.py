@@ -1661,14 +1661,33 @@ class DocumentPipeline:
         onto its definitions as they are registered; then those of the documents it may
         change, whose rules are read; and its own once more where one is made of a word that
         they define too, now that they were read with its rules. With none left to read, which
-        rows the rules they carry out leave out of every figure (_read_uncounted). Whether the
-        time was too short for some. A read that fails leaves the definitions their words."""
-        from application.documents.calculation_readings import READING_S, REGISTER_RESERVE_S
-
+        rows the rules they carry out leave out of every figure (_read_uncounted); and once more
+        those left open that wait for which rows a rule leaves out, where it was read to that
+        now. Whether the time was too short for some. A read that fails leaves the definitions
+        their words."""
         if self.expansion is None:
             return False
-        left = 0
         each = [document.id, *self._changed_by(document)]
+        if self._calculate_each(document, each, remaining_s):
+            return True
+        more, told = self._read_uncounted(document, each, remaining_s)
+        if more or not told:
+            return more
+        if self._calculate_each(document, [*dict.fromkeys(each)], remaining_s):
+            return True
+        return self._read_uncounted(document, each, remaining_s)[0]
+
+    def _calculate_each(
+        self, document: Document, each: list[str], remaining_s: Callable[[], float]
+    ) -> bool:
+        """The calculations of these documents, `document` first, read onto their definitions.
+        Into `each`, `document` again where it is to be read once more after them. Whether the time
+        was too short for some."""
+        from application.documents.calculation_readings import READING_S, REGISTER_RESERVE_S
+
+        expansion, left = self.expansion, 0
+        if expansion is None:
+            return False
         for n, at in enumerate(each):
             if n and remaining_s() < REGISTER_RESERVE_S + READING_S:
                 return True
@@ -1681,32 +1700,33 @@ class DocumentPipeline:
             try:
                 analysis = load_analysis(self.files, of.project_id, at, of.analysis_version)
                 if at == document.id or not self._rules_ahead(of, analysis):
-                    self.expansion.calculate(of, reader)
+                    expansion.calculate(of, reader)
                     left += reader.left
                     if n == 0 and reader.apart and len(each) > 1:
                         each.append(document.id)
             except Exception as error:
                 log.warning("document.calculations_skipped error=%s", type(error).__name__)
-        return left > 0 or self._read_uncounted(document, each, remaining_s)
+        return left > 0
 
     def _read_uncounted(
         self, document: Document, each: Sequence[str], remaining_s: Callable[[], float]
-    ) -> bool:
+    ) -> tuple[bool, bool]:
         """Which rows are in no figure by the rules of the document, and of every other that the
         calculations of the documents `each` were read with: each rule beside what they hold of
-        it now (statement_uncounted). Whether the time ran out with some left. A read that fails
-        leaves its rules to be given as their words."""
+        it now (statement_uncounted). Whether the time ran out with some left, and whether a rule
+        is told to the definitions it holds back that was not before. A read that fails leaves its
+        rules to be given as their words."""
         from application.documents.statement_bearings import CALL_RESERVE_S
-        from application.documents.statement_uncounted import read_uncounted
+        from application.documents.statement_uncounted import load_uncounted, read_uncounted, told
 
         if self.expansion is None or not (self.document_calculations and self.document_bearings):
-            return False
-        project, more = document.project_id, False
+            return False, False
+        project, more, now_told = document.project_id, False, False
         try:
             definitions = self.expansion.definitions(project, self._shown)
         except Exception as error:
             log.warning("document.uncounted_skipped error=%s", type(error).__name__)
-            return False
+            return False, False
         read = [d.calculation for d in definitions if d.document_id in each and d.calculation]
         for at in dict.fromkeys([document.id, *(at for one in read for at in one.rules_of)]):
             of = self.documents.get(project, at)
@@ -1719,7 +1739,8 @@ class DocumentPipeline:
                 continue
             try:
                 analysis = load_analysis(self.files, project, at, of.analysis_version)
-                read_uncounted(
+                before = load_uncounted(self.files, project, at, analysis.version)
+                found = read_uncounted(
                     self.files,
                     analysis,
                     lambda: definitions,
@@ -1730,10 +1751,12 @@ class DocumentPipeline:
                     remaining_s,
                     partial(self._is_current, of, analysis.version),
                 )
+                new = told(found, analysis, definitions) - told(before, analysis, definitions)
+                now_told = now_told or bool(new)
                 more = more or (remaining_s() < CALL_RESERVE_S and self._uncounted_ahead(analysis))
             except Exception:
                 log.exception("which rows the rules of %s leave out was not read", at)
-        return more
+        return more, now_told
 
     def _read_bearings(
         self, document: Document, analysis: DocumentAnalysis, remaining_s: Callable[[], float]

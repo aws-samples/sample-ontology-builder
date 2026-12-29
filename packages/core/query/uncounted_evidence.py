@@ -73,6 +73,18 @@ class Carried(NamedTuple):
     whole: tuple[Rows, ...]
 
 
+def _rules(d: DocumentDefinition, document_id: str, statement: str) -> bool:
+    """Whether a statement of a document, in plain letters, is a rule of what a definition was read
+    to."""
+    read = d.calculation
+    said_in = (
+        rule.of or [d.document_id]
+        for rule in (read.in_it if read is not None else ())
+        if plain(rule.says) == statement
+    )
+    return any(document_id in of for of in said_in)
+
+
 def read_with(
     definitions: Iterable[DocumentDefinition], document_id: str, says: str
 ) -> list[tuple[str, HeldDefinition]]:
@@ -84,13 +96,22 @@ def read_with(
         read = d.calculation
         if read is None or read.held is None or read.held.get("kind") not in _COUNTING:
             continue
-        said_in = (
-            rule.of or [d.document_id] for rule in read.in_it if plain(rule.says) == statement
-        )
-        if any(document_id in of for of in said_in):
+        if _rules(d, document_id, statement):
             held = HeldDefinition.model_validate(read.held)
             found.setdefault(held.id, (d.word, held))
     return list(found.values())
+
+
+def waited_for(definitions: Iterable[DocumentDefinition], document_id: str, says: str) -> bool:
+    """Whether a definition that a statement of a document rules is left open: which rows the
+    statement leaves out may be what it asks."""
+    statement = plain(says)
+    return any(
+        d.calculation is not None
+        and d.calculation.why == "open"
+        and _rules(d, document_id, statement)
+        for d in definitions
+    )
 
 
 def carried(
@@ -150,7 +171,7 @@ def _widest(places_hold: Sequence[Sequence[Rows]]) -> tuple[Rows, ...]:
 def read_out(
     snapshot: KnowledgeSnapshot,
     out: Rows,
-    held: Carried,
+    held: Carried | None,
     others: Sequence[Rows],
     query_within: Callable[[int], Callable[[str], QueryResult]],
     budget_bytes: int,
@@ -159,7 +180,8 @@ def read_out(
     read_on: date | None = None,
 ) -> RowsOut:
     """What the data says of the rows a rule leaves out (`out`) beside what its calculations hold
-    (module doc). `others`: what the other rules of its document leave out of the same table."""
+    (module doc); of one that too few carry out (`held` None), how many there are. `others`: what
+    the other rules of its document leave out of the same table."""
     table = condition_columns(out)[0][0]
     budget = ReadBudget(budget_bytes, query_within)
     day = read_on or today()
@@ -167,12 +189,16 @@ def read_out(
     def ask(*filters: list[Rows]) -> list[int]:
         return _counts_of(snapshot, table, filters, budget, time_left)
 
-    neither = ConditionTree(none_of=[out, *others, *held.own])
-    by_any = ConditionTree(any_of=list(held.whole))
     try:
-        rows, left, counted, unsaid = ask([], [out], [out, by_any], [neither])
-        found = RowsOut(rows=rows, out=left, counted=counted, unsaid=unsaid)
-        if found.borne_out:
+        if held is None:
+            rows, left = ask([], [out])
+            found = RowsOut(rows=rows, out=left)
+        else:
+            neither = ConditionTree(none_of=[out, *others, *held.own])
+            by_any = ConditionTree(any_of=list(held.whole))
+            rows, left, counted, unsaid = ask([], [out], [out, by_any], [neither])
+            found = RowsOut(rows=rows, out=left, counted=counted, unsaid=unsaid)
+        if held is not None and found.borne_out:
             names = _seldom_filled(snapshot.table(table), out, 1 - left / rows - _SAMPLED)
             filled = [
                 [kept, Condition(table=table, column=name, op="is not null")]

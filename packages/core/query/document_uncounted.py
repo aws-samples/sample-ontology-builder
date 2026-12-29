@@ -15,6 +15,15 @@ no calculation, so that the two are read apart. Only what both say of the data's
 carried out by code (core.query.uncounted_evidence, `Uncounted.upheld`): of a rule that is read in
 two ways, or that no calculation bears out, nothing changes.
 
+A calculation can be left open for want of just this. A guide said that the two machines its
+workshop tries parts on stand at no customer's place and are in no figure; every calculation of it
+asked its owner which machines those are, so that none was left to bear the rule out, though the
+rule by itself was read to the machines with no place, two of them (2026-12-30: 24 questions of 33
+definitions, and 19 of 23 wrong answers of that business counted those two). Where the data has
+such rows, and others (`Uncounted.told`), a definition left open is read again with which rows they
+are, in the words the rule was read to (`Uncounted.said`; application.documents.
+calculation_readings). It is held as any other is then, and bears the rule out or does not.
+
 What the model writes, code holds (`_held`): the clause that says it stands in the statement, the
 condition is of the columns of one table, and a code it names is one the column holds. What does
 not hold is told back once. Two readings then have to say one thing of a rule, and where they part
@@ -101,7 +110,8 @@ class RowsOut(BaseModel):
 
     outcome: Outcome = "read"
     reason: str = Field(default="", exclude_if=lambda v: not v)
-    # The rows there are, and those of them it leaves out.
+    # The rows there are, and those of them it leaves out: all that is read of a rule that too few
+    # calculations carry out.
     rows: int = 0
     out: int = 0
     # Of those, the ones that a calculation which leaves the rule's rows out counts all the same.
@@ -127,6 +137,8 @@ class Uncounted(BaseModel):
     statement: str
     quote: str
     out: Condition | ConditionTree
+    # The same as its reader wrote it, on the catalog's names.
+    said: str = Field(default="", exclude_if=lambda v: not v)
     # The words of the calculations that leave them out, and the tables those count.
     by: list[str] = []
     tables: list[Counted] = []
@@ -143,6 +155,15 @@ class Uncounted(BaseModel):
         """Whether code carries it out (module doc)."""
         borne_out = self.data is not None and self.data.borne_out
         return len(self.by) >= CALCULATIONS and borne_out
+
+    @property
+    def told(self) -> bool:
+        """Whether a definition left open is read again with these rows (module doc): some of the
+        table's and not all, and none that a calculation carrying the rule out counts."""
+        data = self.data
+        if data is None or not self.said or data.outcome != "read":
+            return False
+        return 0 < data.out < data.rows and not data.counted
 
 
 class DocumentUncounted(BaseModel):
@@ -173,6 +194,7 @@ class RuleRead(NamedTuple):
     kind: Kind
     quote: str = ""
     out: Rows | None = None
+    said: str = ""
     fault: str = ""
 
 
@@ -300,7 +322,8 @@ def read(
         else:
             kinds[rule] = alike.kind
             if alike.out is not None:
-                kept.append(Uncounted(statement=rule, quote=alike.quote, out=alike.out))
+                read_to = {"quote": alike.quote, "out": alike.out, "said": alike.said}
+                kept.append(Uncounted(statement=rule, **read_to))
             elif alike.fault:
                 lost[rule] = alike.fault
     return Read(kept, kinds, apart, lost, unread)
@@ -410,4 +433,4 @@ def _held(view: KnowledgeSnapshot, rule: DocumentStatement, said: RuleSaid) -> R
         )
     if (fault := _held_by_none(view, rows)) is not None:
         return fault
-    return RuleRead("uncounted", said.quote.strip(), rows)
+    return RuleRead("uncounted", said.quote.strip(), rows, said.condition.strip())

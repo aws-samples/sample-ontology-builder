@@ -1178,13 +1178,22 @@ def catalog_text(snapshot: KnowledgeSnapshot) -> str:
 class KeptByCode(NamedTuple):
     """What a definition is given of rows written twice that code counts once wherever a question
     counts them (core.query.repeated_rows.left_to_code): of its rules, what each says; of its own
-    words and those of the definitions they name, the clauses."""
+    words and those of the definitions they name, the clauses. Beside those, by what a rule says
+    that leaves rows out of every figure, which rows it was read to by itself (core.query.
+    document_uncounted), as SQL: the reading carries that out, and asks no more of it."""
 
     rules: Sequence[str] = ()
     clauses: Sequence[str] = ()
+    rows: Sequence[tuple[str, str]] = ()
 
 
 NONE_KEPT = KeptByCode()
+
+
+def kept_told(kept: KeptByCode) -> list[str]:
+    """What a reading is told of what it is given so, beside it."""
+    of = {"kept-rules": kept.rules or kept.clauses, "ruled-rows": kept.rows}
+    return [text(f"knowledge/calculation/{name}") for name, some in of.items() if some]
 
 
 def read(
@@ -1832,6 +1841,7 @@ def _given(
     }
     if kept.clauses:
         given["kept_by_code"] = [*kept.clauses]
+    rows = dict(kept.rows)
     if rules:
         given["rules"] = [
             {"n": n, "says": r.says}
@@ -1841,6 +1851,7 @@ def _given(
             | ({"about": r.about} if r.about else {})
             | ({"kinds": r.kinds} if r.kinds else {})
             | ({"kept_by_code": True} if r.says in kept.rules else {})
+            | ({"rows": rows[r.says]} if r.says in rows else {})
             | answering(r.says)
             for n, r in enumerate(rules, 1)
         ]
@@ -1903,8 +1914,7 @@ def _once(
         messages[0]["content"][0]["text"] = json.dumps(
             {**given, "check_repeats": True}, ensure_ascii=False
         )
-    if any(kept):
-        messages[0]["content"].append({"text": text("knowledge/calculation/kept-rules")})
+    messages[0]["content"] += [{"text": said} for said in kept_told(kept)]
     told: set[str] = set()
     answered: set[str] = set()
     while True:

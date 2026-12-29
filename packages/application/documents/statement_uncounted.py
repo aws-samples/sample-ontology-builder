@@ -5,7 +5,9 @@ uncounted_rows).
 
 It is read last. A rule is asked of only where two calculations or more were read with it, this
 document's or another's, and carry it out already: of any other nothing would bear out what is
-read. What was read of a rule stays while the statements and the catalog are those it was read of.
+read. Or where a definition it rules was left open: which rows those are may be all it asks, and it
+is read again with them (document_uncounted.Uncounted.told; document_pipeline._calculate).
+What was read of a rule stays while the statements and the catalog are those it was read of.
 What the calculations hold moves by itself (a definition read again, a document added or gone), and
 is compared with it again then, by a query or two of the table and no call of the model.
 """
@@ -13,7 +15,7 @@ is compared with it again then, by a query or two of the table and no call of th
 import json
 import logging
 import math
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -49,7 +51,7 @@ from core.query.document_uncounted import (
     asking,
     read,
 )
-from core.query.uncounted_evidence import Carried, carried, read_out, read_with
+from core.query.uncounted_evidence import Carried, carried, read_out, read_with, waited_for
 
 log = logging.getLogger(__name__)
 
@@ -76,6 +78,20 @@ def load_uncounted(
         return None
 
 
+def told(
+    kept: DocumentUncounted | None,
+    analysis: DocumentAnalysis,
+    definitions: Sequence[DocumentDefinition],
+) -> set[tuple[str, str]]:
+    """The rules whose rows are told to a definition left open that they rule, each with those."""
+    texts = {s.id: s.text for s in analysis.statements}
+    return {
+        (x.statement, x.said)
+        for x in (kept.kept if kept is not None else ())
+        if x.told and waited_for(definitions, analysis.document_id, texts.get(x.statement, ""))
+    }
+
+
 @dataclass(frozen=True)
 class Left:
     """What is left to read of which rows a document's rules leave out of every figure."""
@@ -84,9 +100,10 @@ class Left:
     # The rules to ask the model of, by their places among the statements.
     places: tuple[int, ...] = ()
     # What the calculations hold of each rule kept before, by its statement, and what is to be
-    # compared with it.
+    # compared with it; the rules, by what they say, that a definition left open is ruled by.
     held: Mapping[str, Carried | None] = field(default_factory=dict)
     moved: bool = False
+    waited: Collection[str] = ()
     # Those calculations' definitions, the knowledge they are read on, the catalog of it as the
     # model reads it, and what all of it is known by.
     definitions: Sequence[DocumentDefinition] = ()
@@ -120,24 +137,35 @@ def left_of(
         found = read_with(every, analysis.document_id, analysis.statements[place].text)
         return len({plain(word) for word, _ in found}) >= CALCULATIONS
 
-    places = [i for i in rules if borne_out(i)]
+    waited = {
+        s.text
+        for s in (analysis.statements[i] for i in rules)
+        if waited_for(every, analysis.document_id, s.text)
+    }
+    places = [i for i in rules if borne_out(i) or analysis.statements[i].text in waited]
     if not places and before is None:
         return Left()
     snapshot = as_told(snapshot, every)
     shown = catalog_text(snapshot)
     said = [[analysis.statements[i].id, analysis.statements[i].text] for i in rules]
     basis = fingerprint([PROMPT_VERSION, said, shown])
+    of = (every, snapshot, shown, basis)
     if before is None or before.basis != basis:
-        return Left(before, tuple(places), {}, bool(before), every, snapshot, shown, basis)
-    known = {*before.kinds, *before.apart}
-    unread = tuple(i for i in places if analysis.statements[i].id not in known)
+        return Left(before, tuple(places), {}, bool(before), waited, *of)
     texts = {s.id: s.text for s in analysis.statements}
+    # One kept before the words it was read to were is read again where they are waited for.
+    unsaid = {x.statement for x in before.kept if not x.said and texts.get(x.statement) in waited}
+    known = {*before.kinds, *before.apart} - unsaid
+    unread = tuple(i for i in places if analysis.statements[i].id not in known)
     held = {
         x.statement: _held(snapshot, every, analysis.document_id, texts.get(x.statement, ""), x)
         for x in before.kept
     }
-    moved = any(_moved(x, before.kept, held[x.statement]) for x in before.kept)
-    return Left(before, unread, held, moved, every, snapshot, shown, basis)
+    moved = any(
+        _moved(x, before.kept, held[x.statement], texts.get(x.statement) in waited)
+        for x in before.kept
+    )
+    return Left(before, unread, held, moved, waited, *of)
 
 
 def _held(
@@ -155,21 +183,33 @@ def _others(rule: Uncounted, kept: Iterable[Uncounted]) -> list[Any]:
     return [x.out for x in kept if x.statement != rule.statement and x.table == rule.table]
 
 
-def _on(rule: Uncounted, kept: Iterable[Uncounted], held: Carried | None) -> str:
-    """What a comparison of a rule with its calculations is made of, by its digest."""
+def _on(
+    rule: Uncounted, kept: Iterable[Uncounted], held: Carried | None, waited: bool = False
+) -> str:
+    """What a comparison of a rule with its calculations is made of, by its digest; or that how many
+    rows it leaves out is all that is read of it (`waited`, _alone)."""
     parts = [*held.own, "", *held.whole, "", *held.tables] if held is not None else []
     return fingerprint(
         [x if isinstance(x, str) else x.model_dump_json() for x in (rule.out, *_others(rule, kept))]
         + [x if isinstance(x, str) else x.model_dump_json() for x in parts]
         + list(held.by if held is not None else ())
+        + (["alone"] if waited and _alone(held) else [])
     )
 
 
-def _moved(rule: Uncounted, kept: Iterable[Uncounted], held: Carried | None) -> bool:
+def _alone(held: Carried | None) -> bool:
+    """Whether calculations take a rule for nothing else, and too few carry it out to bear it
+    out."""
+    return held is not None and len(held.by) < CALCULATIONS
+
+
+def _moved(
+    rule: Uncounted, kept: Iterable[Uncounted], held: Carried | None, waited: bool = False
+) -> bool:
     """Whether a rule is to be compared with its calculations: with others than it was, or where
     a query may still tell. One stopped by what may be scanned is stopped by it again."""
     unread = rule.data is not None and rule.data.outcome in ("failed", "over_time")
-    return unread or rule.on != _on(rule, kept, held)
+    return unread or rule.on != _on(rule, kept, held, waited)
 
 
 def read_uncounted(
@@ -203,7 +243,8 @@ def read_uncounted(
         held = left.held.get(x.statement) or _held(
             snapshot, left.definitions, analysis.document_id, texts[x.statement], x
         )
-        kept.append(_compared(snapshot, x, found.kept, held, measure, remaining_s))
+        waited = texts[x.statement] in left.waited
+        kept.append(_compared(snapshot, x, found.kept, held, waited, measure, remaining_s))
     found = found.model_copy(update={"kept": kept})
     log.info("document.uncounted %s", json.dumps(_said(found)))
     if not current():
@@ -255,7 +296,8 @@ def _read(
         log.warning("document.uncounted_failed %s", sorted({type(e).__name__ for e in failed}))
     if left.places and not found.kinds and not found.apart:
         return None  # no call answered
-    kept = [*(before.kept if before else []), *found.kept]
+    now = {*found.kinds, *found.apart}
+    kept = [*(x for x in (before.kept if before else []) if x.statement not in now), *found.kept]
     return DocumentUncounted(
         project_id=analysis.project_id,
         document_id=analysis.document_id,
@@ -276,19 +318,20 @@ def _compared(
     rule: Uncounted,
     kept: Sequence[Uncounted],
     held: Carried | None,
+    waited: bool,
     measure: Measure | None,
     remaining_s: Callable[[], float],
 ) -> Uncounted:
     """`rule` with what its calculations hold and what the data says of the two, as it was where
-    that is known."""
-    if not _moved(rule, kept, held):
+    that is known. `waited`: a definition left open is ruled by it, and may be told its rows."""
+    if not _moved(rule, kept, held, waited):
         return rule
     by, tables = (list(held.by), list(held.tables)) if held is not None else ([], [])
     update: dict[str, Any] = {"by": by, "tables": tables, "data": None, "on": ""}
     if measure is None:
         return rule.model_copy(update=update)
-    update["on"] = _on(rule, kept, held)
-    if held is None or len(by) < CALCULATIONS:
+    update["on"] = _on(rule, kept, held, waited)
+    if held is None or (_alone(held) and not waited):
         return rule.model_copy(update=update)
     source = snapshot.table(rule.table).source_id
 
@@ -299,7 +342,7 @@ def _compared(
         update["data"] = read_out(
             snapshot,
             rule.out,
-            held,
+            held if by else None,
             _others(rule, kept),
             within,
             MEASURE_SCAN_BYTES,
@@ -318,6 +361,7 @@ def _said(found: DocumentUncounted) -> dict[str, Any]:
         "document": found.document_id,
         "kinds": {k: kinds.count(k) for k in sorted({*kinds})},
         "upheld": sum(x.upheld for x in found.kept),
+        "told": sum(x.told for x in found.kept),
         "calculations": [len(x.by) for x in found.kept],
         "apart": sorted(found.apart.values()),
         "lost": sorted(found.lost.values()),
