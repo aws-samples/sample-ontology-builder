@@ -1,7 +1,8 @@
 import { FileText } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ModelMarkdown, preloadMarkdown } from '../../components/ModelMarkdown';
+import { AnswerReport, ReportResults } from './AnswerReport';
 import { locale } from '../../i18n';
 import type { AgentTurn, PublishedAnswerSection } from '../../lib/agentChat';
 import type { LiveTurn } from '../../lib/agentProgress';
@@ -103,6 +104,7 @@ export function AgentResponse({
   hostReply?: string;
 }) {
   const { t } = useTranslation('agent');
+  const results = useContext(ReportResults);
   const language = locale();
   const sameLanguage = !question.response_language || question.response_language === language;
   // Data drafts can still be revised during answer review. Only the public
@@ -228,6 +230,16 @@ export function AgentResponse({
       {text && (
         <ModelMarkdown
           key="prose"
+          layout={
+            results &&
+            sameLanguage &&
+            !running &&
+            mode === 'answer' &&
+            !sections.length &&
+            !hostReply
+              ? AnswerReport
+              : undefined
+          }
           text={text}
           animate={animated && !(dataReply && mode === 'answer')}
         />

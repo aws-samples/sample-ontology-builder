@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   type CSSProperties,
+  type ComponentType,
   type ReactNode,
 } from 'react';
 import Markdown, { type Components } from 'react-markdown';
@@ -15,7 +16,7 @@ import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkGfm from 'remark-gfm';
 import { el, type CopyNode } from '../lib/copied-answer';
 import { rehypeMarks, type TextMark } from './markdown-marks';
-import { useScrollEdges } from './useScrollEdges';
+import { scrollTable, useScrollEdges } from './useScrollEdges';
 import './ui.css';
 import './streaming-text.css';
 
@@ -109,6 +110,7 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
   return (
     <table
       ref={table}
+      onKeyDown={scrollTable}
       tabIndex={edges.left || edges.right ? 0 : undefined}
       data-more-left={edges.left || undefined}
       data-more-right={edges.right || undefined}
@@ -204,6 +206,7 @@ export default function MarkdownRender({
   stagger = false,
   marks,
   onMark,
+  layout: Layout,
 }: {
   text: string;
   animate?: boolean;
@@ -211,6 +214,7 @@ export default function MarkdownRender({
   /** Spans of `text` to mark on its words (a document's evidence), and what picks one. */
   marks?: TextMark[];
   onMark?: (id: string) => void;
+  layout?: ComponentType<{ children: ReactNode }>;
 }) {
   const marked = useMemo(() => (marks?.length ? [rehypeMarks(marks)] : []), [marks]);
   // A short, bounded visual reveal adds no wait to receiving or storing the answer.
@@ -226,19 +230,21 @@ export default function MarkdownRender({
         : null,
     [animate, stagger, text.length],
   );
+  // A layout can arrange the already sanitised blocks. Links, marks and HTML
+  // keep the same policy as the plain reading, with only one parse.
+  const rendered = Markdown({
+    children: text,
+    remarkPlugins: [[remarkGfm, GFM], remarkCjkFriendly],
+    rehypePlugins: marked,
+    skipHtml: true,
+    urlTransform: followable,
+    components: marked.length ? marking : components,
+  });
   return (
     <AnimateWords.Provider value={animate}>
       <PassageReveal.Provider value={passage}>
         <Picked.Provider value={onMark ?? null}>
-          <Markdown
-            remarkPlugins={[[remarkGfm, GFM], remarkCjkFriendly]}
-            rehypePlugins={marked}
-            skipHtml
-            urlTransform={followable}
-            components={marked.length ? marking : components}
-          >
-            {text}
-          </Markdown>
+          {Layout && !marked.length ? <Layout>{rendered}</Layout> : rendered}
         </Picked.Provider>
       </PassageReveal.Provider>
     </AnimateWords.Provider>

@@ -2963,3 +2963,91 @@ for (const width of [390, 1440]) {
     }
   });
 }
+
+for (const width of [390, 1440]) {
+  test(
+    'a report preserves both ranks and full displayed scores at ' + width + 'px',
+    async ({ page }, info) => {
+      await page.setViewportSize({ width, height: 940 });
+      const c = await conversation(
+        page,
+        '센터별 출고 수와 평일 및 주말 서비스 점수 순위를 비교해 주세요.',
+      );
+      try {
+        const rows = [
+          ['북부', '9.405', '1', '3.12', '12'],
+          ['남부', '7.33', '8', '6.024', '3'],
+        ];
+        const ranks = {
+          ...c.child,
+          question: '센터별 순위',
+          answer: {
+            ...c.child.answer,
+            question: '센터별 순위',
+            engine: 'direct',
+            columns: ['센터', '평일', '평일 순위', '주말', '주말 순위'],
+            rows,
+            column_types: ['varchar', 'double', 'bigint', 'double', 'bigint'],
+          },
+        };
+        const counts = {
+          ...c.child,
+          id: 'shipments',
+          question: '센터별 출고 수',
+          answer: {
+            ...c.child.answer,
+            question: '센터별 출고 수',
+            columns: ['센터', '출고 수'],
+            rows: [
+              ['북부', '17'],
+              ['남부', '21'],
+            ],
+            column_types: ['varchar', 'bigint'],
+          },
+        };
+        await c.progress({ question_ids: [ranks.id, counts.id] });
+        await c.finish(
+          [ranks, counts],
+          [
+            '북부와 남부의 순위가 바뀌었습니다.',
+            '## 센터별 출고 수',
+            '- 북부: 17건\n- 남부: 21건',
+            '## 점수',
+            '|센터|평일 순위|주말 순위|평일|주말|\n|---|---|---|---|---|\n|북부|1|12|9.405|3.120|\n|남부|8|3|7.330|6.024|',
+            '## 순위 비교',
+            '|센터|평일 (순위)|주말 (순위)|\n|---|---|---|\n|북부|9.405 (1위)|3.120 (12위)|\n|남부|7.330 (8위)|6.024 (3위)|',
+          ].join('\n\n'),
+        );
+        const report = page.locator('.answer-report');
+        await expect(report.locator('.report-bars')).toContainText('17건');
+        if (width === 390) {
+          const first = report.locator('.report-table-compact details').first();
+          await first.locator('summary').press('Space');
+          await expect(first.locator('dl')).toBeVisible();
+          await expect(first).toContainText('3.120');
+        } else {
+          await expect(report.locator('.report-table-original')).toBeVisible();
+          await expect(report.locator('.report-table-original')).toContainText('3.120');
+        }
+        const pair = report.getByRole('button', { name: /북부.*9\.405.*1위.*3\.120.*12위/ });
+        await pair.first().press('Enter');
+        await expect(pair.last()).toHaveAttribute('aria-pressed', 'true');
+        await expect(report.locator('.rank-lines [data-active=true]')).toHaveCount(1);
+        expect(await report.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
+          1,
+        );
+        await page.screenshot({ path: info.outputPath('report.png'), animations: 'disabled' });
+        await report.getByRole('button', { name: '표', exact: true }).click();
+        await expect(report.locator('.rank-comparison table')).toContainText('3.120 (12위)');
+        await report.getByRole('button', { name: '원문' }).click();
+        await expect(report.getByRole('table')).toHaveCount(2);
+        await expect(page.locator('.calculation-results-toggle')).toHaveAttribute(
+          'aria-expanded',
+          'false',
+        );
+      } finally {
+        await c.clean();
+      }
+    },
+  );
+}

@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useState, type KeyboardEvent, type RefObject } from 'react';
 
 export type ScrollEdges = { left: boolean; right: boolean };
 
@@ -31,4 +31,23 @@ export function useScrollEdges(ref: RefObject<HTMLElement | null>): ScrollEdges 
     };
   }, [ref]);
   return edges;
+}
+
+// WebKit focuses a scrollable table without always moving it on arrow keys.
+// Leave keyboard shortcuts, text selection and controls inside the table alone.
+export function scrollTable(event: KeyboardEvent<HTMLElement>) {
+  const frame = event.currentTarget;
+  if (
+    event.defaultPrevented ||
+    event.target !== frame ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey ||
+    frame.scrollWidth <= frame.clientWidth + SLACK
+  )
+    return;
+  if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+  event.preventDefault();
+  frame.scrollLeft += event.key === 'ArrowRight' ? 64 : -64;
 }

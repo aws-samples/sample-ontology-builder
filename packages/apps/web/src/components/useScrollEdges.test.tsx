@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { useScrollEdges } from './useScrollEdges';
+import { scrollTable, useScrollEdges } from './useScrollEdges';
 
 function Frame() {
   const ref = useRef<HTMLDivElement>(null);
@@ -9,6 +9,7 @@ function Frame() {
   return (
     <div
       ref={ref}
+      onKeyDown={scrollTable}
       role="region"
       aria-label="frame"
       data-more-left={more.left || undefined}
@@ -51,4 +52,21 @@ test('a table wider than its frame says more to the right, then to the left as i
   fireEvent.scroll(frame);
   expect(frame).not.toHaveAttribute('data-more-right');
   expect(frame).toHaveAttribute('data-more-left');
+});
+
+test('only plain arrows on the overflowing frame move the table', () => {
+  widths(760, 400);
+  render(<Frame />);
+  const frame = screen.getByRole('region');
+  fireEvent.keyDown(frame, { key: 'ArrowRight' });
+  const moved = frame.scrollLeft;
+  expect(moved).toBeGreaterThan(0);
+  fireEvent.keyDown(frame, { key: 'ArrowLeft', shiftKey: true });
+  fireEvent.keyDown(screen.getByRole('table'), { key: 'ArrowLeft' });
+  expect(frame.scrollLeft).toBe(moved);
+  fireEvent.keyDown(frame, { key: 'ArrowLeft' });
+  expect(frame.scrollLeft).toBe(0);
+  widths(400, 400);
+  expect(fireEvent.keyDown(frame, { key: 'ArrowRight' })).toBe(true);
+  expect(frame.scrollLeft).toBe(0);
 });

@@ -9,6 +9,17 @@ export default {
     answer: 'Answer',
     waiting: 'Waiting for your choice',
   },
+  report: {
+    title: 'Analysis',
+    visual: 'Report',
+    original: 'Original',
+    comparison: 'Rank comparison',
+    lines: 'Lines',
+    table: 'Table',
+    select: 'Select an item to compare both ranks.',
+    rank: 'Rank {{rank}}',
+    order: 'Only the items in the table are shown, in rank order.',
+  },
   results: {
     summary: '{{count}} calculation results and sources',
     direct: 'Includes direct SQL',

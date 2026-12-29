@@ -7,6 +7,17 @@ export default {
     answer: '답변 정리',
     waiting: '선택을 기다리는 중',
   },
+  report: {
+    title: '분석 결과',
+    visual: '리포트',
+    original: '원문',
+    comparison: '순위 비교',
+    lines: '연결선',
+    table: '표',
+    select: '항목을 선택해 두 순위를 비교하세요.',
+    rank: '{{rank}}위',
+    order: '표에 나온 항목만 순위순으로 표시합니다.',
+  },
   results: {
     summary: '계산 결과 {{count}}개와 근거',
     direct: '직접 SQL 포함',

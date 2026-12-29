@@ -7,6 +7,7 @@ import type { Question } from '../../lib/questions';
 import type { LiveTurn } from '../../lib/agentProgress';
 import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
 import type { Exchange } from './agent-thread';
+import { ReportResults } from './AnswerReport';
 import { AnswerCopy } from './AnswerCopy';
 import type { AnswerParts } from './answer-copy';
 import { AnswerSlot } from './AnswerSlot';
@@ -479,7 +480,7 @@ export function AgentExchange({
           </div>
         </details>
       )}
-      {fold && response}
+      {fold && <ReportResults.Provider value={shown}>{response}</ReportResults.Provider>}
       {shown.length > 0 && (
         <CalculationResults
           fold={fold}

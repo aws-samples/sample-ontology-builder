@@ -1,0 +1,140 @@
+import { Children, Fragment, isValidElement, type ReactNode } from 'react';
+import { answerColumns, cellText } from '../../lib/answer-columns';
+import type { Question } from '../../lib/questions';
+import { resultForm } from './result-form';
+
+// Work on the existing safe markdown tree. Text outside the narrow shapes
+// below keeps its original nodes, including link and image handling.
+const element = (node: ReactNode) =>
+  isValidElement<{ node?: { tagName: string }; children?: ReactNode }>(node) ? node : null;
+function tag(node: ReactNode) {
+  const el = element(node);
+  return typeof el?.type === 'string' ? el.type : el?.props.node?.tagName;
+}
+function parts(node: ReactNode) {
+  return Children.toArray(element(node)?.props.children).filter((item) => item !== '\n');
+}
+function plain(node: ReactNode): string | null {
+  if (typeof node === 'string') return node;
+  if (!['strong', 'code', 'em'].includes(tag(node) ?? '')) return null;
+  const text = parts(node).map(plain);
+  return text.includes(null) ? null : text.join('');
+}
+function label(node: ReactNode) {
+  const cells = parts(node);
+  if (tag(node) === 'p' && cells.length === 1 && tag(cells[0]) === 'strong') return plain(cells[0]);
+  if (/^h[1-6]$/.test(tag(node) ?? '') && cells.length === 1) return plain(cells[0]);
+  return null;
+}
+
+export type Block = { title: string; body: ReactNode[] };
+export function reportBlocks(tree: ReactNode) {
+  const nodes = element(tree)?.type === Fragment ? parts(tree) : Children.toArray(tree);
+  const intro: ReactNode[] = [];
+  const blocks: Block[] = [];
+  for (const node of nodes) {
+    const title = label(node);
+    if (title) blocks.push({ title, body: [] });
+    else (blocks.at(-1)?.body ?? intro).push(node);
+  }
+  if (
+    !intro.length ||
+    blocks.length < 2 ||
+    blocks.some((b) => !b.body.length) ||
+    !blocks.some((b) => b.body.some((node) => tag(node) === 'table'))
+  )
+    return null;
+  return { intro, blocks };
+}
+
+export function plainTable(table: ReactNode) {
+  if (tag(table) !== 'table') return null;
+  const [head, body] = parts(table);
+  if (tag(head) !== 'thead' || tag(body) !== 'tbody') return null;
+  const cells = (row: ReactNode) =>
+    parts(row).map((cell) => {
+      const items = parts(cell);
+      return items.length === 1 ? plain(items[0]) : null;
+    });
+  const headers = cells(parts(head)[0]);
+  const rows = parts(body).map(cells);
+  const valid = (items: (string | null)[]): items is string[] =>
+    items.length === headers.length && items.every((item) => item?.trim());
+  if (!valid(headers) || !rows.every(valid) || !rows.length) return null;
+  return { headers, rows };
+}
+
+// A single unambiguous result of measures, never a first row picked out of a list.
+export function headline(results: Question[]) {
+  const figures = results.flatMap(({ answer }) => {
+    if (!answer || answer.rows.length !== 1 || answer.spec?.dimensions.length) return [];
+    const formats = answerColumns(answer);
+    if (
+      resultForm(answer, formats) !== 'figures' ||
+      answer.columns.length !== answer.rows[0].length ||
+      new Set(answer.columns).size !== answer.columns.length ||
+      answer.rows[0].some((value) => value === null || !/^\d{1,6}$/.test(value)) ||
+      formats.some((format) => format.reading !== 'number' || format.decimals)
+    )
+      return [];
+    return [
+      answer.columns.map((label, i) => ({
+        label,
+        raw: answer.rows[0][i],
+        value: cellText(answer.rows[0][i], formats[i], true),
+      })),
+    ];
+  });
+  return figures.length === 1 ? figures[0] : [];
+}
+
+// Keep the author's category order. A chart may only replace a plain list
+// when one visible result has exactly the same keys and unscaled counts.
+export function distribution({ title, body }: Block, results: Question[]) {
+  if (body.length !== 1 || tag(body[0]) !== 'ul') return null;
+  const items = parts(body[0]);
+  if (items.length < 2 || items.length > 8) return null;
+  const data: { label: string; count: string; unit: string }[] = [];
+  const labels = new Set<string>();
+  for (const item of items) {
+    const text = parts(item);
+    if (text.length !== 1 || typeof text[0] !== 'string') return null;
+    const match = /^([^:：]+)[:：]\s*(\d+)([\p{L}]*)$/u.exec(text[0]);
+    if (!match || !Number.isSafeInteger(Number(match[2]))) return null;
+    const [, label, count, unit] = match;
+    labels.add(label);
+    data.push({ label, count, unit });
+  }
+  if (labels.size !== items.length || data.some((d) => d.unit !== data[0].unit)) return null;
+  const matches = results.filter(
+    ({ answer }) =>
+      answer &&
+      answer.columns.length === 2 &&
+      answer.columns[1] &&
+      title.includes(answer.columns[1]) &&
+      answer.rows.length === data.length &&
+      data.every(({ label, count }) =>
+        answer.rows.some(([key, value]) => label === key && count === value),
+      ),
+  );
+  return matches.length === 1 && data.some((item) => Number(item.count) > 0)
+    ? { measure: matches[0].answer!.columns[1], data }
+    : null;
+}
+
+// Only the opening glossary is collapsible. Do not infer a glossary from
+// its position alone: require several document terms in the list itself.
+export function isGlossary({ body }: Block, results: Question[]) {
+  if (body.length !== 1 || tag(body[0]) !== 'ul') return false;
+  const text = parts(body[0]).flatMap(parts).map(plain).join(' ');
+  const terms = new Set(
+    results.flatMap(({ answer }) => (answer?.evidence ?? []).map((e) => e.about)),
+  );
+  const matched = new Set<string>();
+  for (const term of terms) {
+    const alias = /\([A-Z][A-Z0-9]+\)$/.exec(term)?.[0];
+    if (term.length >= 3 && text.includes(term)) matched.add(term);
+    else if (alias && text.includes(alias)) matched.add(alias);
+  }
+  return matched.size >= 2;
+}

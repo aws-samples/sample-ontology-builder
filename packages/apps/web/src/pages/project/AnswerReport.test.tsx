@@ -1,0 +1,275 @@
+import { render, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, test } from 'vitest';
+import { ModelMarkdown } from '../../components/ModelMarkdown';
+import type { Answer, Question } from '../../lib/questions';
+import { AnswerReport, ReportResults } from './AnswerReport';
+
+function result(
+  id: string,
+  columns: string[],
+  rows: Answer['rows'],
+  extra: Partial<Answer> = {},
+): Question {
+  return {
+    id,
+    conversation_id: 'thread',
+    question: id,
+    status: 'answered',
+    asked_at: '2026-04-01T00:00:00Z',
+    finished_at: '2026-04-01T00:00:01Z',
+    error: '',
+    term_answer: null,
+    knowledge_added: null,
+    answer: {
+      question: id,
+      status: 'answered',
+      columns,
+      rows,
+      message: '',
+      sql: '',
+      spec: null,
+      notes: [],
+      clarification: null,
+      knowledge_version: 2,
+      scanned_bytes: 0,
+      elapsed_ms: {},
+      ...extra,
+    },
+  };
+}
+
+const measures = ['포장 수', '상차 수'];
+const totals = result('totals', measures, [['38', '24']], {
+  spec: {
+    dimensions: [],
+    period: null,
+    reason: '',
+    measures: measures.map((label) => ({ label, metric: label, divide_by: null })),
+  },
+  evidence: measures.map((about, segment) => ({
+    about,
+    document_id: 'cargo',
+    document: '배송 규정',
+    kind: 'metric',
+    segment,
+    text: about,
+    quote: about,
+  })),
+});
+const byArea = result(
+  'areas',
+  ['창고', '배송 건수'],
+  [
+    ['서부', '17'],
+    ['동부', '21'],
+  ],
+);
+const ranked = result(
+  'ranks',
+  ['차량', '낮', '낮 순위', '밤', '밤 순위'],
+  [
+    ['Van-A', '9.405', '1', '3.120', '12'],
+    ['Van-B', '7.330', '8', '6.024', '3'],
+  ],
+);
+
+const text = `운송 실적을 비교했습니다.
+
+**계산 기준**
+
+- 포장 수는 발송을 준비한 상자 수입니다.
+- 상차 수는 차에 실은 상자 수입니다.
+
+## 창고별 배송 건수
+
+- 동부: 21건
+- 서부: 17건
+
+## 차량별 점수
+
+| 차량 | 낮 (순위) | 밤 (순위) |
+|---|---|---|
+| Van-A | 9.405 (1위) | 3.120 (12위) |
+| Van-B | 7.330 (8위) | 6.024 (3위) |
+
+전체 차량을 기준으로 순위를 매겼습니다.`;
+
+function report(body = text, results = [totals, byArea, ranked]) {
+  return (
+    <ReportResults.Provider value={results}>
+      <ModelMarkdown layout={AnswerReport} text={body} />
+    </ReportResults.Provider>
+  );
+}
+
+async function show(body = text, results?: Question[]) {
+  const view = render(report(body, results));
+  await waitFor(() => expect(view.container.querySelector('.model-md-waiting')).toBeNull());
+  return view;
+}
+
+test('the report keeps exact figures, list order and the original scores and ranks', async () => {
+  const user = userEvent.setup();
+  const { container } = await show();
+  const overview = container.querySelector('.report-overview');
+  expect(overview).toHaveTextContent(/포장 수.*38/);
+  expect(overview).toHaveTextContent(/상차 수.*24/);
+  expect(container.querySelector('.report-bars')).toHaveTextContent(/동부.*21.*서부.*17/);
+  const glossary = container.querySelector('details.report-glossary')!;
+  expect(glossary).not.toHaveAttribute('open');
+  await user.click(glossary.querySelector('summary')!);
+  expect(glossary).toHaveAttribute('open');
+  expect(glossary).toHaveTextContent('차에 실은 상자');
+  expect(container.querySelector('.rank-flow')).toHaveTextContent('Van-A');
+  expect(container).toHaveTextContent('전체 차량을 기준으로');
+
+  const original = container.querySelector<HTMLButtonElement>('.report-views button:last-child')!;
+  original.focus();
+  await user.keyboard('{Enter}');
+  expect(container.querySelector('.report-bars')).toBeNull();
+  expect(container.querySelector('table')).toHaveTextContent('3.120 (12위)');
+  expect(container.querySelector('table')).toHaveTextContent('7.330 (8위)');
+  expect(container).toHaveTextContent('동부: 21건');
+  await user.click(container.querySelector('.report-views button:first-child')!);
+  expect(container.querySelector('.report-bars')).toBeInTheDocument();
+});
+
+test.each([
+  ['different number', text.replace('21건', '22건')],
+  ['different measure', text.replace('배송 건수', '포장 건수')],
+  ['different units', text.replace('21건', '21회')],
+  ['duplicate key', text.replace('동부:', '서부:')],
+  ['mixed formatting', text.replace('21건', '**21**건')],
+])('keeps the written list for %s', async (_, body) => {
+  const { container } = await show(body);
+  expect(container.querySelector('.report-bars')).toBeNull();
+  expect(container.querySelector('.report-views')).toBeInTheDocument();
+  expect(container).toHaveTextContent('서부: 17건');
+});
+
+test('two matching sources are ambiguous and a change in results removes stale evidence', async () => {
+  const { container, rerender } = await show();
+  expect(container.querySelector('.report-bars')).toBeInTheDocument();
+  rerender(report(text, [totals, byArea, { ...byArea, id: 'other' }, ranked]));
+  expect(container.querySelector('.report-bars')).toBeNull();
+  expect(container.querySelector('.report-figures')).toHaveTextContent('38');
+  rerender(report(text, [byArea, ranked]));
+  expect(container.querySelector('details.report-glossary')).toBeNull();
+  expect(container.querySelector('.report-figures')).toBeNull();
+  expect(container).toHaveTextContent('차에 실은 상자');
+  rerender(report(text, [totals, { ...totals, id: 'other' }, byArea, ranked]));
+  expect(container.querySelector('.report-figures')).toBeNull();
+});
+
+test('one ambiguous rank keeps the entire original table', async () => {
+  const { container } = await show(text.replace('8위', '8회'));
+  expect(container.querySelector('.rank-flow')).toBeNull();
+  expect(container.querySelector('table')).toHaveTextContent('3.120 (12위)');
+  expect(container.querySelector('table')).toHaveTextContent('7.330 (8회)');
+});
+
+test('the report and the original both use the safe markdown renderer', async () => {
+  const user = userEvent.setup();
+  const body =
+    text.replace('Van-A', '[Van-A](https://fleet.example/runs)') +
+    '\n\n![chart](https://bad.example/track.png) [blocked](javascript:alert(1)) <img src="https://bad.example/i.png">';
+  const { container } = await show(body);
+  const safe = () => {
+    expect(container.querySelector('img, script, [src], iframe, object')).toBeNull();
+    expect(container.innerHTML).not.toMatch(/bad\.example|javascript:/);
+    expect(container).toHaveTextContent('blocked');
+    expect(container.querySelector('table a')).toHaveAttribute(
+      'href',
+      'https://fleet.example/runs',
+    );
+    expect(container.querySelector('table a')).toHaveAttribute(
+      'rel',
+      'noopener noreferrer nofollow',
+    );
+    expect(container.querySelector('.rank-flow')).toBeNull();
+  };
+  safe();
+  await user.click(container.querySelector('.report-views button:last-child')!);
+  safe();
+});
+
+test('ordinary prose or a single section has no extra report controls', async () => {
+  const { container, rerender } = await show('일반적인 **답변**입니다.');
+  expect(container.querySelector('strong')).toHaveTextContent('답변');
+  expect(container.querySelector('.report-views')).toBeNull();
+  rerender(report('운송 실적입니다.\n\n## 차량별 점수\n\n|차량|점수|\n|---|---|\n|Van-A|7.330|'));
+  expect(container.querySelector('.report-views')).toBeNull();
+  expect(container.querySelector('table')).toHaveTextContent('7.330');
+});
+
+test('selecting a row keeps its two original ranks together until Escape or a table view', async () => {
+  const user = userEvent.setup();
+  const { getAllByRole, getByRole, container } = await show();
+  const endpoints = getAllByRole('button', { name: /Van-A.*9\.405.*1위.*3\.120.*12위/ });
+  expect(endpoints).toHaveLength(2);
+  await user.click(endpoints[0]);
+  for (const point of endpoints) expect(point).toHaveAttribute('aria-pressed', 'true');
+  await user.hover(getAllByRole('button', { name: /Van-B/ })[0]);
+  for (const point of endpoints) expect(point).toHaveAttribute('data-active', 'true');
+  expect(container.querySelector('.rank-focus')).toHaveTextContent('1위 → 12위');
+  await user.keyboard('{Escape}');
+  for (const point of endpoints) expect(point).toHaveAttribute('aria-pressed', 'false');
+  await user.click(getByRole('button', { name: '표' }));
+  expect(getByRole('table')).toHaveTextContent('3.120 (12위)');
+  expect(container.querySelector('.report-bars')).toBeInTheDocument();
+  expect(container.querySelector('.rank-flow')).toBeNull();
+});
+
+test('the same markdown outside a completed report keeps its ordinary table and list', async () => {
+  const { container, rerender } = await show();
+  rerender(<ModelMarkdown layout={AnswerReport} text={text} />);
+  expect(container.querySelector('.report-views')).toBeNull();
+  expect(container.querySelector('table')).toHaveTextContent('3.120 (12위)');
+  expect(container).toHaveTextContent('서부: 17건');
+});
+
+test('a single changed source rank keeps both original rows in the table', async () => {
+  const conflict = {
+    ...ranked,
+    answer: {
+      ...ranked.answer!,
+      rows: [['Van-A', '9.405', '1', '3.12', '11'], ranked.answer!.rows[1]],
+    },
+  };
+  const { container, getByRole } = await show(text, [totals, byArea, conflict]);
+  expect(container.querySelector('.rank-flow')).toBeNull();
+  expect(getByRole('table')).toHaveTextContent('3.120 (12위)');
+  expect(getByRole('table')).toHaveTextContent('6.024 (3위)');
+});
+
+test('selecting one segment leaves every count visible and changing the total restores bars', async () => {
+  const user = userEvent.setup();
+  const makeTotals = (sum: string) =>
+    result('both', ['배송 건수', '포장 수'], [[sum, '38']], {
+      spec: {
+        dimensions: [],
+        period: null,
+        reason: '',
+        measures: ['배송 건수', '포장 수'].map((label) => ({
+          label,
+          metric: label,
+          divide_by: null,
+        })),
+      },
+    });
+  const message = text.replace(/\*\*계산 기준\*\*[\s\S]*?## 창고/, '## 창고');
+  const { container, rerender } = await show(message, [makeTotals('38'), byArea, ranked]);
+  const wheel = container.querySelector('.report-wheel')!;
+  expect(wheel).toHaveTextContent('배송 건수38');
+  const first = container.querySelector('.report-key button')!;
+  await user.click(first);
+  expect(first).toHaveAttribute('aria-pressed', 'true');
+  expect(wheel.querySelectorAll('[data-muted]')).toHaveLength(1);
+  expect(container.querySelector('.report-key')).toHaveTextContent(/동부.*21건.*서부.*17건/);
+  await user.keyboard('{Escape}');
+  expect(first).toHaveAttribute('aria-pressed', 'false');
+  rerender(report(message, [makeTotals('39'), byArea, ranked]));
+  expect(container.querySelector('.report-wheel')).toBeNull();
+  expect(container.querySelector('.report-bars')).toHaveTextContent('동부21건');
+});

@@ -1646,7 +1646,8 @@
 }
 
 /* The figure's light: a halo behind the number, opening once as it arrives. */
-.answer-figure::before {
+.answer-figure::before,
+.report-figures > div::before {
   content: '';
   position: absolute;
   z-index: -1;
@@ -1662,8 +1663,10 @@
     transparent 70%
   );
   filter: blur(6px);
-  animation: figure-halo 1.4s var(--ease-out) both;
   pointer-events: none;
+}
+.answer-figure::before {
+  animation: figure-halo 1.4s var(--ease-out) both;
 }
 
 @keyframes figure-halo {

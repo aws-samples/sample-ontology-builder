@@ -1,0 +1,104 @@
+.report-table-original :is(th, td):last-child {
+  text-align: right;
+}
+.report-table-original td:last-child {
+  color: var(--link);
+  font-weight: 650;
+}
+.report-table-original table {
+  background: rgb(var(--surface-rgb) / 60%);
+}
+.answer-report .report-table-original {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.answer-report .report-table-original table {
+  display: table;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+}
+.answer-report .report-table-original :is(th, td) {
+  padding-block: 11px;
+}
+.answer-report .report-table-original th {
+  font-weight: 550;
+}
+.report-table-compact summary > span:nth-child(2) {
+  color: var(--link);
+}
+.report-table-compact {
+  display: none;
+}
+@media screen {
+  @container answer-report (max-width: 620px) {
+    .answer-report .report-table-original {
+      display: none;
+    }
+    .report-table-compact {
+      display: block;
+      min-width: 0;
+      border-block: 1px solid var(--line);
+      font-size: var(--text-md);
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere;
+    }
+  }
+}
+
+.report-table-head,
+.report-table-compact summary,
+.report-table-compact dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+}
+.report-table-head,
+.report-table-compact dt {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.report-table-compact :is(.report-table-head, summary) > span:nth-child(2),
+.report-table-compact dd {
+  text-align: end;
+}
+.report-table-compact details {
+  border-top: 1px solid var(--line);
+}
+.report-table-compact summary {
+  min-height: 46px;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 550;
+}
+.report-table-compact summary::-webkit-details-marker {
+  display: none;
+}
+.report-table-compact summary svg {
+  color: var(--muted);
+}
+.report-table-compact summary:hover {
+  background: var(--hover);
+}
+.report-table-compact details[open] summary {
+  color: var(--brand);
+}
+.report-table-compact details[open] summary svg {
+  transform: rotate(180deg);
+}
+.report-table-compact dl {
+  margin: 0 0 10px;
+  font-size: var(--text-sm);
+}
+.report-table-compact dl > div {
+  padding-block: 3px;
+}
+.report-table-compact dd {
+  margin: 0;
+}

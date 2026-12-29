@@ -9,6 +9,17 @@ export default {
     answer: '回答整理',
     waiting: '選択を待っています',
   },
+  report: {
+    title: '分析結果',
+    visual: 'レポート',
+    original: '原文',
+    comparison: '順位の比較',
+    lines: '対応線',
+    table: '表',
+    select: '項目を選ぶと両方の順位を確認できます。',
+    rank: '{{rank}}位',
+    order: '表にある項目だけを順位順に表示します。',
+  },
   results: {
     summary: '計算結果 {{count}} 件と根拠',
     direct: '直接 SQL を含む',

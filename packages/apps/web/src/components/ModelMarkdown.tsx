@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, type ReactNode } from 'react';
+import { lazy, memo, Suspense, type ComponentType, type ReactNode } from 'react';
 import type { CopyNode } from '../lib/copied-answer';
 import type { TextMark } from './markdown-marks';
 
@@ -27,6 +27,7 @@ export const ModelMarkdown = memo(function ModelMarkdown({
   stagger = false,
   marks,
   onMark,
+  layout: Layout,
 }: {
   text: string;
   fallback?: ReactNode;
@@ -36,6 +37,7 @@ export const ModelMarkdown = memo(function ModelMarkdown({
   /** Spans of the text marked on its words, and what picking one does (markdown-marks). */
   marks?: TextMark[];
   onMark?: (id: string) => void;
+  layout?: ComponentType<{ children: ReactNode }>;
 }) {
   return (
     <Suspense fallback={fallback ?? <p className="model-md-waiting">{text}</p>}>
@@ -45,6 +47,7 @@ export const ModelMarkdown = memo(function ModelMarkdown({
         stagger={stagger}
         marks={marks}
         onMark={onMark}
+        layout={Layout}
       />
     </Suspense>
   );
