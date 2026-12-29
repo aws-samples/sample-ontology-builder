@@ -5,6 +5,7 @@ import {
   type ColumnFormat,
   type ColumnKind,
 } from './answer-columns';
+import { returnedRole } from './answer-values';
 import type { Answer } from './questions';
 
 /** The most lines one chart draws: past it lines are not told apart, and the table says it. */
@@ -68,7 +69,29 @@ export function answerTrend(
 // A chart uses binary numbers to position its points. Do not let distinct
 // amounts collapse to the same point when identifying a peak.
 function safePlotValue(value: string) {
-  return /^-?\d+(?:\.\d+)?$/.test(value) && value.replace(/[^0-9]/g, '').length <= 15;
+  return /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) && value.replace(/[^0-9]/g, '').length <= 15;
+}
+
+// The plot spaces points evenly. Two series missing the same period
+// still cannot be read as a continuous calendar.
+function regularCalendar(answer: Answer, grain: string) {
+  let previous: number | undefined;
+  for (const [time] of answer.rows) {
+    if (!time) return false;
+    const day = grain === 'month' && /^\d{4}-\d{2}$/.test(time) ? time + '-01' : time;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+    const date = new Date(day);
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== day) return false;
+    let step = date.getTime() / 86400000;
+    if (grain === 'month' || grain === 'year') {
+      if (date.getUTCDate() !== 1 || (grain === 'year' && date.getUTCMonth() !== 0)) return false;
+      step =
+        grain === 'month' ? date.getUTCFullYear() * 12 + date.getUTCMonth() : date.getUTCFullYear();
+    } else if (grain !== 'day' && grain !== 'week') return false;
+    if (previous !== undefined && step - previous !== (grain === 'week' ? 7 : 1)) return false;
+    previous = step;
+  }
+  return true;
 }
 
 /** Two complete series along the very same dimension can share a cursor.
@@ -80,11 +103,21 @@ export function pairedTrends(answers: (Answer | null | undefined)[]) {
   if (!a || !b || a.rows.length < 5 || a.rows.length !== b.rows.length) return false;
   const dimension = a.spec?.dimensions[0];
   if (!dimension?.time_grain || !dimension.table || !dimension.column) return false;
-  if (a.columns[1] === b.columns[1]) return false;
+  const labels = [a, b].map((answer) => answer.columns[1]?.trim().normalize().toLowerCase());
+  if (
+    !labels[0] ||
+    !labels[1] ||
+    labels[0] === labels[1] ||
+    !regularCalendar(a, dimension.time_grain)
+  )
+    return false;
   return answers.every((answer) => {
     if (!answer?.spec || answer.engine !== 'queryspec' || answer.columns.length !== 2) return false;
     const { dimensions, measures } = answer.spec;
     if (
+      answer.column_types?.length !== 2 ||
+      returnedRole(answer, 0) !== 'dimension' ||
+      returnedRole(answer, 1) !== 'measure' ||
       dimensions.length !== 1 ||
       measures.length !== 1 ||
       measures[0].label !== answer.columns[1] ||
@@ -94,12 +127,7 @@ export function pairedTrends(answers: (Answer | null | undefined)[]) {
       dimensions[0].column !== dimension.column ||
       !answer.rows.every(
         ([time, value, ...extra], i) =>
-          !extra.length &&
-          time &&
-          time === a.rows[i][0] &&
-          (!i || time.localeCompare(a.rows[i - 1][0] ?? '') > 0) &&
-          value != null &&
-          safePlotValue(value),
+          !extra.length && time && time === a.rows[i][0] && value != null && safePlotValue(value),
       )
     )
       return false;

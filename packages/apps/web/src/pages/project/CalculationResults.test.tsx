@@ -842,6 +842,8 @@ test('long paired trends keep the cell budget, availability and access checks', 
   for (const q of pair) {
     const a = q.answer!;
     a.columns[0] = 'Week';
+    a.column_schema = { version: 1, columns: [{ role: 'dimension' }, { role: 'measure' }] };
+    a.column_types = ['date', 'bigint'];
     a.spec = {
       dimensions: [{ table: 'sales', column: 'date', label: 'Week', time_grain: 'week' }],
       measures: [{ label: q.id, metric: q.id, divide_by: null }],

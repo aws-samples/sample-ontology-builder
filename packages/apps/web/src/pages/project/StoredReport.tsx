@@ -108,6 +108,8 @@ export const StoredReport = memo(function StoredReport({
           const measureAt = formats.findIndex((f) => f.kind === 'measure');
           const trend = !figure && answerTrend(answer, formats, measureAt);
           const displayed = tableFormats(answer, formats);
+          const title = questionLabels(question.question, snapshot);
+          const metric = answer.columns[measureAt];
           const narrow = !trend && answer.columns.length <= 2 && answer.rows.length <= 10;
           return (
             <section
@@ -118,7 +120,9 @@ export const StoredReport = memo(function StoredReport({
             >
               <h3 id={`${id}-${index}`}>
                 <span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-                {questionLabels(question.question, snapshot)}
+                {paired && !title.includes(metric)
+                  ? [title, metric].filter(Boolean).join(' · ')
+                  : title}
               </h3>
               {figure ? (
                 <dl className="report-counts">

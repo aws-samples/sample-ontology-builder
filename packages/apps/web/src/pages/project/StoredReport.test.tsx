@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it, test } from 'vitest';
 import { answerColumns, cellText, csvCell } from '../../lib/answer-columns';
 import type { Answer, Measure, Question } from '../../lib/questions';
+import { pairedTrends } from '../../lib/answer-trend';
 import { ResultTable } from './ResultTable';
 import { StoredReport } from './StoredReport';
 
@@ -229,4 +230,47 @@ test('preserve both tables for different periods, ambiguous axes, missing or uns
     expect(container.querySelectorAll('table')).toHaveLength(2);
     unmount();
   }
+});
+
+test('matching gaps, malformed calendar keys and conflicting column descriptions do not qualify', () => {
+  const [a, b] = seriesPair().map((q) => q.answer!);
+  expect(pairedTrends([a, b])).toBe(true);
+  for (const time of ['2024-13-01', '2024-02-30', '2024-02-02', '2024-02-01T12:00:00Z']) {
+    a.rows[1][0] = b.rows[1][0] = time;
+    expect(pairedTrends([a, b])).toBe(false);
+  }
+  a.rows[1][0] = b.rows[1][0] = '2024-02-01';
+  a.rows[4][0] = b.rows[4][0] = '2025-01-01';
+  expect(pairedTrends([a, b])).toBe(false);
+  a.rows[4][0] = b.rows[4][0] = '2024-05-01';
+  for (const row of [...a.rows, ...b.rows]) row[0] = row[0]!.slice(0, 7);
+  expect(pairedTrends([a, b])).toBe(true);
+  for (const change of [
+    (q: Answer) => {
+      q.column_schema!.columns[0].role = 'dimension_label';
+    },
+    (q: Answer) => {
+      q.column_schema!.columns[1].role = 'unknown';
+    },
+    (q: Answer) => {
+      q.column_types!.pop();
+    },
+    (q: Answer) => {
+      q.rows[0][1] = '007';
+    },
+    (q: Answer) => {
+      q.spec!.measures[0].label = q.columns[1] = ' UNITS ';
+    },
+  ]) {
+    const candidate = structuredClone(b);
+    change(candidate);
+    expect(pairedTrends([a, candidate])).toBe(false);
+  }
+});
+
+test('repeated questions still name each measure while the tables are closed', () => {
+  const pair = seriesPair().map((q) => ({ ...q, question: 'Compare by month' }));
+  render(<StoredReport results={pair} />);
+  expect(screen.getByRole('heading', { name: 'Compare by month · Units' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Compare by month · Revenue' })).toBeVisible();
 });
