@@ -455,6 +455,11 @@ def test_only_a_row_of_a_table_leaves_dots_and_the_rest_is_as_it_was():
     said = turn(f"{RIGHT}\n{rows}")
     held(said)
     assert said.text == f"{RIGHT}\n{rows}".replace("|SP0817|0.5656|", "| … | … |")
+    named = f"|{ROWS[40][0]}|0.777|"
+    said = turn(f"{RIGHT}\n{rows.replace('|SP0817|0.5656|', named)}")
+    assert {d.kind for d in read(said.messages).doubts(said.text)} == {"chosen", "paired"}
+    held(said)
+    assert said.text == f"{RIGHT}\n{rows}".replace("|SP0817|0.5656|", "| … | … |")
     # Where nothing is left out, not even an empty table of the writer's is touched.
     empty = "|seller|\n|---|\n\n"
     said = turn(f"{empty}{RIGHT}\n\n{WRONG}")

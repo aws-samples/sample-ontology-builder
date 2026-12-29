@@ -9,6 +9,7 @@ from core.query.caption_scope import (
     apart,
     comparisons,
     heading_of,
+    of_others,
     phrase_in,
     rows_said,
     scope_in,
@@ -891,6 +892,35 @@ def test_a_word_is_a_column_s_as_well_and_another_result_s_in_no_heading():
         ("Paris", ["Rank", *columns[:1], "Lyon"], None),
     ):
         assert rows_said(caption, headings, paris, [paris, lyon], 14, "") is said, caption
+
+
+def test_a_word_of_one_letter_is_a_column_s_as_well():
+    seoul, busan = (
+        result(city, ["창고", "값"], f"{city}의 창고별 합", "") for city in ("서울", "부산")
+    )
+    for caption, said in (("서울 - 값", False), ("서울 - 몫", None), ("서울 - 합", False)):
+        found = rows_said(caption, seoul.columns, seoul, [seoul, busan], 14, "")
+        assert found is said, caption
+
+
+def test_a_heading_farther_above_says_nothing_of_another_result():
+    paris = result("p", ["Depot", "Shipped value"], "Turnover by site in Paris", "")
+    lyon = result("l", ["Depot", "Refund"], "Turnover by site in Lyon", "")
+    for heading, said in (
+        ("## Lyon", True),
+        ("## Rows of Lyon", True),
+        ("## Refund", True),
+        ("## 2. Lyon", True),
+        ("## November", True),
+        ("## Paris", False),
+        ("## Shipped value in Paris", False),
+        ("## 2. Rows", False),
+    ):
+        assert of_others(heading, paris, [paris, lyon], "") is said, heading
+        assert of_others(heading, paris, [paris], "") is ("November" in heading), heading
+        assert of_others(heading, paris, [paris], lyon.question) is (
+            said and "Refund" not in heading
+        ), heading
 
 
 @pytest.mark.parametrize("name", [*calendar.month_name[1:], *calendar.month_abbr[1:]])

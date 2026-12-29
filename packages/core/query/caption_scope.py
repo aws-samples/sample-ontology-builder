@@ -207,10 +207,9 @@ def of_others(heading: str, table: Table, tables: Sequence[Table], asked_for: st
     result's or of the person's, that its question has not. Its own words may be any: what
     stands right above the rows says whose they are."""
     own = _vocabulary(table.question, *table.columns)
-    texts = [(asked_for,), *((t.question, *t.columns) for t in tables if t is not table)]
-    theirs = [_vocabulary(*each) for each in texts]
+    said = [_vocabulary(asked_for), *(_vocabulary(t.question, *t.columns) for t in tables)]
     foreign = [w.text for w in _words(_unnumbered(heading, tables)) if not own(w.text)]
-    return any(word in MONTHS or any(other(word) for other in theirs) for word in foreign)
+    return any(word in MONTHS or any(says(word) for says in said) for word in foreign)
 
 
 def _vocabulary(*texts: object) -> Callable[[str], bool]:

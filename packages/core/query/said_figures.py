@@ -983,11 +983,10 @@ def _over(before: str) -> tuple[str, ...]:
     """The headings a table stands under, but for the line right above it: each ranks higher
     than the ones below it. `before`: its section, up to its header."""
     lines = [line for line in before.split("\n") if line.strip()]
-    found, rank = [], _rank(lines[-1]) if lines else 0
-    for line in reversed(lines[:-1]):
-        if (higher := _rank(line)) < rank:
+    found: list[str] = []
+    for line in reversed(lines):
+        if _rank(line) < _rank(found[-1] if found else lines[-1]):
             found.append(line)
-            rank = higher
     return tuple(found)
 
 

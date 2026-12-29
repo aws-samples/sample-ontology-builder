@@ -998,7 +998,9 @@ def test_the_rows_of_a_month_stay_under_it_and_never_under_another(asked, when, 
         ("**Lyon**:\n\nIn all:\n\n{}", False),
         ("# Paris\n\n### Lyon\n\n{}", False),
         ("# Lyon\n\n### Paris\n\n{}", False),
+        ("###### Lyon\n\n**Paris**\n\n{}", False),
         ("#Lyon\n\n{}", True),
+        ("**Lyon** has none.\n\n{}", True),
         ("### Lyon\n\nNone.\n\n### Paris\n\n{}", True),
         ("### Lyon\n\nNone.\n\x1e\n{}", True),
         ("### Rows\n\n{}", True),
@@ -1017,3 +1019,19 @@ def test_the_only_result_is_under_no_heading_of_what_else_was_asked_for(above, h
             "Highest first.", rows, head, tables=[table], above=over, asked=asked
         )
         assert found == (set() if held else {10, 11, 12}), over
+
+
+def test_only_what_stands_above_a_table_is_over_it():
+    """A count over the rows says nothing of the person's number; nor does what is below."""
+    table = replace(ONLY, question="Value by Depot in Paris")
+    asked = "Compare the value by Depot of Paris with the 14 of Lyon"
+    head, *rows = [["Rank", "Depot", "Value"], *([str(k), *r] for k, r in enumerate(DEPOTS, 1))]
+    lines = [f"| {' | '.join(row)} |" for row in [head, ["---"] * 3, *rows]]
+    given = Results([table], asked=asked, section_sources=(frozenset({"a"}),))
+    for before, after in (
+        ("**14 Depots**\n\n", ""),
+        ("### 14 Depots\n\n", ""),
+        ("### Paris\n\n", "\n\n## Lyon\n\nNone."),
+        ("", "\n\n## Lyon\n\nNone."),
+    ):
+        assert not given.doubts(before + "\n".join(lines) + after), before
