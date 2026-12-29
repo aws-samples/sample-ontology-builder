@@ -195,6 +195,7 @@ class _Unit:
     numbers: list[Number]
     names: list[list[tuple[int, int, str]]]
     rows: list[list[int]]
+    headings: tuple[str, ...] = ()
 
 
 def _pointed(names: Sequence[tuple[int, int, str]], table: Table) -> list[int]:
@@ -213,15 +214,38 @@ def _pointed(names: Sequence[tuple[int, int, str]], table: Table) -> list[int]:
     return list(shared) if len(shared) == 1 else []
 
 
+_PIPE = re.compile(r"(?<!\\)\|")
+_NEGATIVE = re.compile(r"[-\u2212][\s$`*¥₩€£]*$")
+
+
+def table_rule(line: str) -> bool:
+    """The alignment line under a Markdown table's headings."""
+    return "|" in line and all(re.fullmatch(":?-+:?", cell) for cell in _cells(line))
+
+
+def _cells(line: str) -> tuple[str, ...]:
+    cells = _PIPE.split(line.strip().removeprefix("|").removesuffix("|"))
+    return tuple(c.strip().strip("*`") for c in cells)
+
+
 def _read(text: str, tables: Sequence[Table]) -> list[_Unit]:
     names = [named(text, table.words) for table in tables]
     aside = [(a, b) for each in names for a, b, _ in each] + calendar_spans(text)
-    found = []
+    found: list[_Unit] = []
+    headings: tuple[str, ...] = ()
     for start, end in units(text):
         within = [[n for n in each if start <= n[0] and n[1] <= end] for each in names]
         rows = [_pointed(each, table) for each, table in zip(within, tables, strict=True)]
         said = numbers(text, start, end, aside)
-        found.append(_Unit(start, end, text[start:end], said, within, rows))
+        line = text[start:end]
+        if "|" not in line or not found or start > found[-1].end + 1:
+            headings = ()
+        elif "|" in found[-1].said and (
+            table_rule(line) or (not headings and not found[-1].numbers)
+        ):
+            # A missing alignment rule must not turn a labelled row into prose.
+            headings = _cells(found[-1].said)
+        found.append(_Unit(start, end, line, said, within, rows, headings))
     return found
 
 
@@ -374,9 +398,13 @@ def _of_another_row(
     """A number said of a row that it does not hold: another's, or, of a row written out in
     a table or beside its name alone, any."""
     for unit in read:
-        t = next((t for t, rows in enumerate(unit.rows) if rows), None)
-        if t is None:
+        if not unit.numbers or not any(unit.rows):
             continue
+        if unit.headings or unit.said.lstrip().startswith("|"):
+            table, row, wrong = _written_row(unit, tables)
+            yield from _paired(unit, tables, table, row, wrong)
+            continue
+        t = next(t for t, rows in enumerate(unit.rows) if rows)
         for row, said in _said_of(unit, t, tables[t]):
             same = [  # the same words may name a row of each result
                 (table, r)
@@ -384,32 +412,35 @@ def _of_another_row(
                 for r in rows
                 if table.name(r) == tables[t].name(row)
             ]
-            if unit.said.lstrip().startswith("|"):
-                wrong = _not_its_own(said, tables[t], row)
-            else:
-                own = [n for n in said if any(r in table.holding(n) for table, r in same)]
-                own += [n for n in said if n.small and any(n.value in k.places(r) for k, r in same)]
-                wrong = [
-                    n
-                    for n in said
-                    if n not in own
-                    and not (own and n.small)
-                    and (any(table.holding(n) for table in tables) or _alone(unit, t, n))
-                    and (n.small or not _known(n, tables, given))
-                    and not _computed(n, [other for other in said if other is not n])
-                    and not _a_share(n, same)
-                ]
-            for number in wrong:
-                yield Doubt(
-                    unit.start,
-                    unit.end,
-                    "paired",
-                    _words(unit, number),
-                    {
-                        "of": dict(zip(tables[t].columns, tables[t].rows[row], strict=False)),
-                        "is_of": [k.name(r) for k in tables for r in sorted(k.holding(number))][:3],
-                    },
-                )
+            own = [n for n in said if any(r in table.holding(n) for table, r in same)]
+            own += [n for n in said if n.small and any(n.value in k.places(r) for k, r in same)]
+            wrong = [
+                n
+                for n in said
+                if n not in own
+                and not (own and n.small)
+                and (any(table.holding(n) for table in tables) or _alone(unit, t, n))
+                and (n.small or not _known(n, tables, given))
+                and not _computed(n, [other for other in said if other is not n])
+                and not _a_share(n, same)
+            ]
+            yield from _paired(unit, tables, tables[t], row, wrong)
+
+
+def _paired(
+    unit: _Unit, tables: Sequence[Table], table: Table, row: int, wrong: list[Number]
+) -> Iterator[Doubt]:
+    for number in wrong:
+        yield Doubt(
+            unit.start,
+            unit.end,
+            "paired",
+            _words(unit, number),
+            {
+                "of": dict(zip(table.columns, table.rows[row], strict=False)),
+                "is_of": sorted(k.name(r) for k in tables for r in k.holding(number))[:3],
+            },
+        )
 
 
 def _words(unit: _Unit, number: Number) -> str:
@@ -444,21 +475,111 @@ def _alone(unit: _Unit, t: int, number: Number) -> bool:
     return len(unit.numbers) == 1 and number in unit.numbers and len(rest) <= A_UNIT
 
 
-def _not_its_own(said: Sequence[Number], table: Table, row: int) -> list[Number]:
-    """The numbers of a row written out that are none of its cells, each said once, its
-    place in the list aside."""
-    cells = [abs(column[row]) for column in table.values.values() if row in column]
-    place = [float(row + 1)]
-    wrong = []
-    for number in sorted(said, key=lambda n: n.half):
-        for among in (cells, place):
-            held = next((v for v in among if number.says(v)), None)
-            if held is not None:
-                among.remove(held)
-                break
-        else:
-            wrong.append(number)
-    return wrong
+def _label(word: str) -> str:
+    return " ".join(word.casefold().replace("_", " ").split())
+
+
+def _roles(unit: _Unit, tables: Sequence[Table]) -> dict[Number, set[tuple[int, int]]]:
+    """Explicit numeric headings, including short forms and pairs like 'Cost (position)'.
+    An unrecognised heading leaves the usual check against the row's unused cells."""
+    if not unit.headings:
+        return {}
+    if len(unit.headings) != len(_cells(unit.said)):
+        # No reliable column alignment. Require review instead of pooling the cells.
+        return {n: set() for n in unit.numbers}
+    labels = {
+        (t, i): _label(name)
+        for t, table in enumerate(tables)
+        for i, name in enumerate(table.columns)
+    }
+    by_cell: dict[int, list[Number]] = {}
+    first = int(unit.said.lstrip().startswith("|"))
+    for n in unit.numbers:
+        cell = len(_PIPE.findall(unit.said, 0, n.start - unit.start)) - first
+        by_cell.setdefault(cell, []).append(n)
+    roles = {}
+    for cell, figures in by_cell.items():
+        heading = _label(unit.headings[cell])
+        pair = re.fullmatch(r"(.+?)\s*\(([^()]+)\)", heading)
+        if len(figures) == 2 and pair:
+            heading, second = pair.groups()
+            related = {
+                key
+                for key, label in labels.items()
+                if label.startswith(f"{heading} ") and label.endswith(f" {second}")
+            }
+            if related:
+                roles[figures[1]] = related
+        direct = {
+            key
+            for key, label in labels.items()
+            if label == heading or label.endswith(f"({heading})")
+        }
+        if direct:
+            for number in figures[:1] if pair else figures:
+                roles[number] = direct
+    return roles
+
+
+def _written_row(unit: _Unit, tables: Sequence[Table]) -> tuple[Table, int, list[Number]]:
+    """One result row must support all identifiers and numbers together. A category may
+    itself name a row of a different result. Never pool cells across those results."""
+    cells = _cells(unit.said)
+    names = {name for each in unit.names for *_, name in each if name in cells}
+    roles = _roles(unit, tables)
+    negative = {n for n in unit.numbers if _NEGATIVE.search(unit.said, 0, n.start - unit.start)}
+
+    def matches_value(n: Number, value: float) -> bool:
+        # Prose can describe a size in either direction. A signed cell is explicit.
+        return n.says(value) and (not n.value or (n in negative) == (value < 0))
+
+    def check(t: int, row: int) -> tuple[int, list[Number]]:
+        table = tables[t]
+        missing = sum(row not in table.rows_of.get(name, ()) for name in names)
+        missing += sum(not any(source == t for source, _ in keys) for keys in roles.values())
+        for heading, name in zip(unit.headings, cells, strict=False):
+            if name in names:
+                indices = [
+                    i for i, column in enumerate(table.columns) if _label(column) == _label(heading)
+                ]
+                if indices and not any(
+                    row in table.words.get(name, {}).get(i, ()) for i in indices
+                ):
+                    missing += 1
+        available = {i: col[row] for i, col in table.values.items() if row in col}
+        place = True
+        wrong = []
+        # Reserve the cells a heading names before matching figures without a heading.
+        for n in sorted(unit.numbers, key=lambda n: (n not in roles, n.half)):
+            matches = (
+                i
+                for i, value in available.items()
+                if (n not in roles or (t, i) in roles[n]) and matches_value(n, value)
+            )
+            if (column := next(matches, None)) is not None:
+                del available[column]
+            elif n not in roles and place and matches_value(n, row + 1):
+                place = False
+            else:
+                wrong.append(n)
+        return missing, wrong
+
+    candidates = [(t, row, *check(t, row)) for t, rows in enumerate(unit.rows) for row in rows]
+    # Where every role is explicit, matching sources must agree. A conflicting
+    # result calls for review even if a different result has exactly what was written.
+    if len(roles) == len(unit.numbers):
+        candidates = [c for c in candidates if not c[2] and c[3]] or candidates
+    # On failure give the reviewer the closest evidence in a stable order.
+    t, row, missing, wrong = min(
+        candidates,
+        key=lambda c: (
+            c[2],
+            len(c[3]),
+            tuple(tables[c[0]].columns),
+            str(tables[c[0]].rows[c[1]]),
+        ),
+    )
+    return tables[t], row, wrong or (unit.numbers if missing else [])
 
 
 def _a_share(number: Number, rows: Sequence[tuple[Table, int]]) -> bool:

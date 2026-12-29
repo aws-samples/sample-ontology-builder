@@ -22,7 +22,7 @@ from application.questions.agent_models import AgentTurn
 from application.questions.agent_words import RESULT, tool_results, untrusted
 from application.questions.answer_grounding import AnswerSection, rendered
 from core import prompts
-from core.query.said_figures import Doubt, Results, Table
+from core.query.said_figures import Doubt, Results, Table, table_rule
 
 log = logging.getLogger(__name__)
 REVIEW_TOKENS = 1_500
@@ -239,7 +239,29 @@ def put_right(
             if start <= d.start < end
         ):
             again[i] = ""
-    return _replaced(text, sentences, again)[0], again.count("")
+    held = _replaced(text, sentences, again)[0]
+    if "" in again:
+        held = _without_empty_tables(held)
+    return held, again.count("")
+
+
+def _without_empty_tables(text: str) -> str:
+    """If every row was withheld, withhold the orphan headings and alignment line too."""
+
+    def section(words: str) -> str:
+        lines = words.split("\n")
+        omit: set[int] = set()
+        for i in range(1, len(lines)):
+            if (
+                table_rule(lines[i])
+                and "|" in lines[i - 1]
+                and (i + 1 == len(lines) or "|" not in lines[i + 1])
+            ):
+                omit.update((i - 1, i))
+        return "\n".join(line for i, line in enumerate(lines) if i not in omit)
+
+    # An empty section must keep its place until words and references are rejoined.
+    return BETWEEN.join(section(words) for words in text.split(BETWEEN))
 
 
 def _replaced(
@@ -319,4 +341,6 @@ def shown_so_far(text: str, results: Results) -> str:
         d for d in results.doubts(text) if d.kind == "chosen" or (d.kind != "tied" and d.end < end)
     ]
     sentences = in_doubt(text, found)
-    return _replaced(text, sentences, [""] * len(sentences))[0] if sentences else text
+    if not sentences:
+        return text
+    return _without_empty_tables(_replaced(text, sentences, [""] * len(sentences))[0])

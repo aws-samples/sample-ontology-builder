@@ -278,3 +278,40 @@ def test_a_result_read_again_is_cited_with_the_version_it_was_computed_on():
     )  # fmt: skip
     cited = references(said)
     assert {id: ref["knowledge_version"] for id, ref in cited.items()} == {"mine": 7, "earlier": 5}
+
+
+def test_a_held_markdown_table_keeps_its_header_only_with_a_row_beneath_it():
+    heading = "| seller | return_rate |\n|:---|---:|"
+    suspect = "| SP0452 | 0.6071 |"
+    correct = "| SP0817 | 0.6071 |"
+    ending = "다른 내용입니다."
+    for last, remaining in [("", ""), (correct, f"{heading}\n{correct}\n")]:
+        text = "\n".join(line for line in (RIGHT, heading, suspect, last, ending) if line)
+        said = turn(text)
+        assert held(said).requests
+        assert said.text == f"{RIGHT}\n{remaining}{ending}"
+        assert shown_so_far(text, read(said.messages)) == said.text
+
+
+def test_when_the_last_table_is_dropped_the_preceding_text_survives():
+    said = turn(f"{RIGHT}\n|seller|rate|\n|---|---|\n|SP0452|0.6071|")
+    held(said)
+    assert said.text == RIGHT
+
+
+def test_an_empty_first_table_does_not_lend_its_references_to_the_next_section():
+    first = {
+        "kinds": ["calculation"],
+        "references": [{"id": "q1"}],
+        "text": "|seller|rate|\n|---|---|\n|SP0452|0.6071|",
+    }
+    second = {"kinds": ["calculation"], "references": [{"id": "q2"}], "text": RIGHT}
+    said = turn("", answer_sections=[first, second])
+    held(said)
+    assert said.answer_sections == [second]
+
+
+def test_a_table_without_outside_pipes_can_be_withheld_without_leaving_a_header():
+    said = turn(f"{RIGHT}\nseller | return_rate\n--- | ---\nSP0452 | -0.654")
+    held(said)
+    assert said.text == RIGHT

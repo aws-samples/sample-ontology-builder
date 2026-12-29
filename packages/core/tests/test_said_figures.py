@@ -5,6 +5,7 @@ the highest (2026-12-03). The rows here are made up; nothing of them is in the p
 
 import random
 from dataclasses import replace
+from itertools import permutations
 
 import pytest
 
@@ -229,3 +230,135 @@ def test_the_rows_of_each_result_are_read_as_their_own():
 def test_words_with_no_result_beside_them_are_not_held_to_one():
     assert Results([]).doubts("The highest is 0.6071.") == []
     assert Results([Table(["n"], [])]).doubts("The highest is 0.6071.") == []
+
+
+def investigation_results():
+    """A category is a row in one result, a repeated attribute of rows in two others."""
+    totals = table(["total"], [["8"]])
+    counts = table(["class", "items"], [["Urgent", "5"], ["Normal", "3"]])
+    top = table(
+        ["account", "item", "report", "class", "Cost score (CS)", "Base score (BS)"],
+        [[f"A{i}", f"X{i}", f"Z{i}", "Urgent", str(4 * i), str(3 * i)] for i in range(9, 4, -1)],
+    )
+    order = table(
+        ["item", "report", "CS", "CS overall place", "BS", "BS overall place"],
+        [
+            [f"X{i}", f"Z{i}", str(4 * i), str(10 - i), str(3 * i), str(30 - i)]
+            for i in range(9, 0, -1)
+        ],
+    )
+    return totals, counts, top, order
+
+
+def test_a_markdown_row_belongs_to_one_result_regardless_of_result_order():
+    inventory = "| account | item | report | class | CS | BS |\n|---|---|---|---|---|---|\n"
+    inventory += "\n".join(
+        f"| A{i} | X{i} | Z{i} | Urgent | {4 * i:.3f} | {3 * i:.3f} |" for i in range(9, 4, -1)
+    )
+    ranking = "| item | CS (place) | BS (place) |\n|---|---|---|\n"
+    ranking += "\n".join(
+        f"| X{i} | {4 * i:.3f} ({10 - i}) | {3 * i:.3f} ({30 - i}) |" for i in range(9, 0, -1)
+    )
+    text = f"{inventory}\n\n{ranking}"
+    for ordered in permutations(investigation_results()):
+        assert kinds(text, Results(ordered)) == []
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "| A9 | X9 | Z9 | Urgent | 32 | 24 |",  # Both scores belong to another item.
+        "| A9 | X9 | Z9 | Urgent | 27 | 36 |",  # Same item, measures reversed.
+        "| A9 | X9 | Z9 | Urgent | 36 | 5 |",  # Count for the class in another result.
+        "| A9 | X9 | Z8 | Urgent | 36 | 27 |",  # A different report.
+        "| A9 | X9 | Z9 | Urgent | 36 | 1 |",  # List position in place of the score.
+    ],
+)
+def test_a_second_table_cannot_excuse_mismatched_cells(row):
+    text = f"| account | item | report | class | CS | BS |\n|---|---|---|---|---|---|\n{row}"
+    results = investigation_results()
+    for ordered in (results, results[::-1]):
+        assert any(k == "paired" for k, _ in kinds(text, Results(ordered)))
+
+
+def test_markdown_cannot_mix_values_from_separate_results_for_the_same_identifier():
+    paid = table(["name", "paid"], [["Alpha", "12"]])
+    owed = table(["name", "owed"], [["Alpha", "35"]])
+    for ordered in ([paid, owed], [owed, paid]):
+        results = Results(ordered)
+        assert kinds("|name|owed|\n|---|---|\n|Alpha|35|", results) == []
+        assert kinds("|name|owed|\n|---|---|\n|Alpha|12|", results) == [("paired", "12")]
+        assert any(k == "paired" for k, _ in kinds("|Alpha|12|35|", results))
+
+
+def test_identically_named_rows_with_different_reported_values_require_review():
+    first = table(["name", "paid"], [["Alpha", "12"]])
+    second = table(["name", "paid"], [["Alpha", "35"]])
+    text = "|name|paid|\n|---|---|\n|Alpha|12|"
+    for ordered in ([first, second], [second, first]):
+        (doubt,) = Results(ordered).doubts(text)
+        assert doubt.kind == "paired" and doubt.facts["of"]["paid"] == "35"
+
+
+def test_a_standing_beside_a_measure_belongs_to_that_measure():
+    rows = investigation_results()
+    text = "|item|CS (place)|BS (place)|\n|---|---|---|\n|X9|36 (21)|27 (1)|"
+    for ordered in (rows, rows[::-1]):
+        assert kinds(text, Results(ordered)) == [("paired", "21"), ("paired", "1")]
+
+
+def test_a_blank_leading_cell_does_not_shift_headings():
+    result = Results([table(["name", "paid"], [["Alpha", "17"]])])
+    text = "|note|name|paid|\n|---|---|---|\n||Alpha|17|"
+    assert kinds(text, result) == []
+
+
+@pytest.mark.parametrize(
+    ("line", "valid"),
+    [
+        ("|AC8|20|-30|", True),
+        ("AC8|20|\u221230", True),
+        ("AC8|20|**-$30**", True),
+        ("|AC8|20|30|", False),
+        ("|AC8|-20|-30|", False),
+        ("|AC8|\u221220|30|", False),
+        ("|AC8|-30|20|", False),
+        ("AC8|-30|20", False),
+        ("|AC8|-30|20|extra|", False),
+        ("|AC8|-30|", False),
+        ("|AC8|20 -30|", False),
+        ("|AC8|20 -30||", False),
+        ("|AC8||-30|20|", False),
+    ],
+)
+@pytest.mark.parametrize(
+    "header",
+    [
+        "|sku|cost|net|\n|--|--|--|",
+        "sku | cost | net\n---|---|---",
+        "|sku|cost|net|",
+    ],
+)
+def test_the_sign_and_location_of_a_number_in_a_named_column_matter(header, line, valid):
+    data = table(["sku", "cost", "net"], [["AC8", "20", "-30"], ["ZT7", "30", "-20"]])
+    wrong = [k for k, _ in kinds(f"{header}\n{line}", Results([data])) if k == "paired"]
+    assert bool(wrong) is not valid
+
+
+def test_the_figures_of_blank_columns_cannot_be_borrowed_from_another_column():
+    data = table(["sku", "cost", "net"], [["AC8", "20", None], ["ZT7", "30", None]])
+    text = "|sku|cost|net|\n|--|--|--|\n|AC8||20|"
+    assert kinds(text, Results([data])) == [("paired", "20")]
+
+
+def test_identifier_columns_with_reversed_values_do_not_identify_the_row():
+    data = table(["from", "to", "miles"], [["Here", "There", "38"]])
+    text = "|from|to|miles|\n|--|--|--|\n|There|Here|38|"
+    assert kinds(text, Results([data])) == [("paired", "38")]
+
+
+def test_a_pipe_inside_a_cell_does_not_move_the_next_figure():
+    data = table(["sku", "cost", "net"], [["AC8", "20", "-30"]])
+    text = "|sku|comment|cost|net|\n|--|--|--|--|\n|AC8|a\\|b|20|-30|"
+    assert kinds(text, Results([data])) == []
+    assert kinds(text.replace("20|-30", "-30|20"), Results([data]))
