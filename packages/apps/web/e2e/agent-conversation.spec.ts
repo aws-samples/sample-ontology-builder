@@ -2192,6 +2192,66 @@ for (const [width, height] of [
     }
   });
 
+/** Numbers a query wrote and no plan described, with the reply that says them again. */
+const written = (rows: [string, string, string, string][]) => ({
+  question: '매장별 평점과 주문 수',
+  engine: 'direct',
+  sql: `SELECT s.name AS "매장", s.store_id AS "매장 번호", s.rating AS "평점", COUNT(*) AS "주문 수"
+    FROM shop.stores s JOIN shop.orders o ON o.store_id = s.store_id GROUP BY 1, 2, 3`,
+  columns: ['매장', '매장 번호', '평점', '주문 수'],
+  column_types: ['varchar', 'bigint', 'double', 'bigint'],
+  rows,
+});
+
+for (const count of [8, 120])
+  test(`a table of ${count} rows can be read to its end in a window of any height`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    const c = await conversation(page, '매장별 평점과 주문 수를 모두 보여줘');
+    try {
+      const rows = Array.from({ length: count }, (_, i): [string, string, string, string] => [
+        `매장 ${i + 1}`,
+        String(10_000 + i),
+        '4.5',
+        String(900 - i),
+      ]);
+      const listed = { ...c.child, answer: { ...c.child.answer, ...written(rows) } };
+      await c.progress({ question_ids: [listed.id] });
+      await c.finish([listed], '매장을 모두 담았습니다.');
+      const frame = page.locator('.answer-table-wrap');
+      // A phone on its side, one with a bar over its thread, an upright one and a desk.
+      for (const [width, height, tall] of [
+        [844, 390, 190],
+        [667, 375, 124],
+        [390, 844, 420],
+        [1250, 900, 420],
+      ]) {
+        await page.setViewportSize({ width, height });
+        const inside = () => frame.evaluate((el) => [el.clientHeight + 2, el.scrollHeight + 2]);
+        const last = frame.getByText(`매장 ${count}`, { exact: true });
+        if (count === 8) {
+          // Few enough rows: the frame holds them all, and only the page moves.
+          await expect.poll(async () => (await inside())[0]).toBeGreaterThan(300);
+          expect(new Set(await inside()).size).toBe(1);
+          await last.scrollIntoViewIfNeeded();
+        } else {
+          await expect.poll(async () => (await inside())[0]).toBe(tall);
+          await frame.evaluate((el) => {
+            el.scrollIntoView({ block: 'center' });
+            el.scrollTo(0, el.scrollHeight);
+          });
+          const head = frame.getByRole('columnheader', { name: '매장', exact: true });
+          await expect(head).toBeInViewport({ ratio: 1 });
+        }
+        await expect(last).toBeInViewport({ ratio: 1 });
+        await page.screenshot({ path: info.outputPath(`${width}.png`), animations: 'disabled' });
+      }
+    } finally {
+      await c.clean();
+    }
+  });
+
 test('a small grouped answer reads plainly: one footer row, no repeated reason, a flat explorer', async ({
   page,
 }, info) => {

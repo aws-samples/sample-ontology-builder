@@ -1779,6 +1779,14 @@
   max-height: 420px;
 }
 
+/* A table of more rows than that holds scrolls inside its frame. In a short window (a phone on
+   its side) the frame is no taller than what the composer and the fade above it leave of the
+   thread: else its head and its last row are never seen together, and a finger that starts
+   inside finds no page around it to move. Never less than a head and two rows. */
+.answer-table-wrap:where(:has(tbody > :nth-child(9))) {
+  max-height: clamp(124px, 100dvh - var(--workspace-top, 0px) - 200px, 420px);
+}
+
 .answer-empty,
 .answer-problem {
   color: var(--muted);
