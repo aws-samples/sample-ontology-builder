@@ -5175,8 +5175,9 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     # Its calculation, counted on the rows the question says beside it.
     if given.engine == "queryspec":
         documented += answer_notes(snapshot, given.spec, given.columns, given.rows)
-    # A near-unique parent its SQL joined, on any path: its repeated keys, said.
-    repeated = parent_repeat_notes(snapshot, given.read)
+    # A compiled plan already warns for each row-producing join. Its read also
+    # lists key comparisons inside EXISTS, where repeated matches add no rows.
+    repeated = [] if own_spec is not None else parent_repeat_notes(snapshot, given.read)
     added = [
         n
         for n in [

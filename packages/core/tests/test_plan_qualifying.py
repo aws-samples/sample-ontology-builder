@@ -2,6 +2,7 @@
 inspections qualify. The joined row count and an inspection's own figures are other questions."""
 
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -496,3 +497,44 @@ def test_only_the_selected_relationship_can_qualify_a_job():
     spec["filters"][1]["via"] = []
     with pytest.raises(ResolveError, match=r"path\.ambiguous"):
         compile_plan(known, QuerySpec.model_validate(spec))
+
+
+@pytest.mark.parametrize("count_rows", [False, True])
+def test_the_answer_warns_only_if_repeat_keys_can_multiply_the_records(count_rows):
+    from trino_duckdb import to_duckdb
+
+    from core.analysis.athena import QueryResult
+    from core.query.answer import answer
+    from core.query.engines import ReplayEngine
+
+    known, spec = knowledge(near=True), selected(sibling=True)
+    if count_rows:
+        spec["measures"] = [{"table": JOBS, "aggregation": "count", "label": "Joined rows"}]
+
+    with loaded(known, ROWS) as db:
+
+        def run_sql(_table, sql, *args, **kwargs):
+            cursor = db.execute(to_duckdb(sql))
+            return QueryResult(
+                columns=[c[0] for c in cursor.description],
+                rows=[[str(v) for v in row] for row in cursor.fetchall()],
+                scanned_bytes=0,
+            )
+
+        got = answer(
+            "Count joined rows" if count_rows else "Show jobs and fees with qualifying checks",
+            known,
+            client=None,
+            model_id="offline",
+            today=date(2026, 1, 1),
+            run_sql=run_sql,
+            engine=ReplayEngine(QuerySpec.model_validate(spec)),
+            split=False,
+            check=False,
+            later=(),
+        )
+
+    assert got.status == "answered" and got.engine == "queryspec"
+    assert got.rows == ([["2"]] if count_rows else [["1", "14"]])
+    assert got.read and TESTS in {link.join for link in got.read.joins}
+    assert sum(n.code == "join.parent_repeats" for n in got.notes) == int(count_rows)
