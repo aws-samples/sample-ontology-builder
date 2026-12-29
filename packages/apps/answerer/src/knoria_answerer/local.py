@@ -21,6 +21,7 @@ def backend(settings: Settings) -> FastAPI:
             "KNORIA_QUESTION_FUNCTION_NAME."
         )
     app = create_app(settings=settings)
+    app.state.question_runner.parts_at_once = settings.parts_at_once
     starter = BackgroundQuestionStarter(app.state.question_runner)
     app.state.question_starter = starter
     app.state.question_runner.start_part = starter.start

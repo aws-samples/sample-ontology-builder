@@ -57,3 +57,35 @@ def test_local_planning_cannot_silently_use_a_deployed_question_worker(auth, wor
     monkeypatch.setattr(local, "create_app", lambda **_: pytest.fail("app constructed"))
     with pytest.raises(ValueError, match="Local query planning"):
         local.backend(SimpleNamespace(auth_mode=auth, question_function_name=worker))
+
+
+@pytest.mark.parametrize("workers", [2, 3, 4])
+def test_local_split_uses_the_configured_limit(monkeypatch, workers):
+    from threading import Event
+
+    settings = Settings(auth_mode="dev", question_function_name="", parts_at_once=workers)
+    app = FastAPI()
+    release = Event()
+    started = [Event() for _ in range(workers + 1)]
+
+    def run(event):
+        index = int(event["question_id"])
+        started[index].set()
+        assert release.wait(5)
+        return {}
+
+    runner = SimpleNamespace(parts_at_once=2, run=run)
+    app.state.question_runner = runner
+    monkeypatch.setattr(local, "create_app", lambda settings: app)
+    backend = local.backend(settings)
+    try:
+        assert runner.parts_at_once == workers
+        for index in range(workers + 1):
+            runner.start_part(SimpleNamespace(id=str(index), project_id="local"))
+        assert all(item.wait(2) for item in started[:workers])
+        assert not started[-1].is_set()
+        release.set()
+        assert started[-1].wait(2)
+    finally:
+        release.set()
+        backend.state.question_starter.close()

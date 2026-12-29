@@ -63,7 +63,11 @@ class BackgroundQuestionStarter(InlineQuestionStarter):
 
     def __init__(self, runner: QuestionRunner) -> None:
         super().__init__(runner)
-        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="local-question")
+        # Match the local runner's bounded split fan-out. A smaller pool queues
+        # already-started siblings behind the first two and consumes their deadline.
+        self._pool = ThreadPoolExecutor(
+            max_workers=runner.parts_at_once, thread_name_prefix="local-question"
+        )
 
     def start(self, question: Question) -> None:
         future = self._pool.submit(

@@ -101,7 +101,7 @@ def test_local_starter_returns_before_the_query_and_preserves_request_context():
         assert release.wait(3)
         return {"status": "answered"}
 
-    starter = BackgroundQuestionStarter(SimpleNamespace(run=run))
+    starter = BackgroundQuestionStarter(SimpleNamespace(run=run, parts_at_once=2))
     question = Question(
         id="q",
         project_id="p",
