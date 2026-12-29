@@ -270,12 +270,13 @@ def test_the_conditions_can_be_a_conjunction_on_one_record():
     assert "EXISTS" in c.sql and got == [(1, 14)]
 
 
-def test_no_explicit_relationship_leaves_the_join_in_place():
+def test_the_only_relationship_there_is_need_not_be_named():
     spec = selected()
     own, signed, _ = spec["filters"]
     spec["filters"] = [own, dict(signed, via=[])]
     c, got = result(knowledge(), spec)
-    assert "EXISTS" not in c.sql and got == [(3, 428)]
+    # Of a, b and c. Two checks of a are signed.
+    assert "EXISTS" in c.sql and got == [(3, 414)]
 
 
 def test_an_amount_read_on_the_condition_branch_counts_the_rows_it_read():
@@ -354,7 +355,7 @@ def test_a_row_outside_a_members_access_cannot_qualify_a_job(allowed, total):
         assert _ran(db, guarded) == [(int(total > 0), total)]
 
 
-def test_naming_only_the_last_step_does_not_name_the_qualifying_relationship():
+def test_naming_only_the_last_step_follows_the_only_way_to_it():
     spec = selected(sibling=True)
     own, _, score = spec["filters"]
     difference = score["compared"]["expression"]["applied"]["of"]
@@ -362,7 +363,7 @@ def test_naming_only_the_last_step_does_not_name_the_qualifying_relationship():
         difference[side]["column"]["via"] = [READS]
     spec["filters"] = [own, score]
     c, got = result(knowledge(), spec)
-    assert "EXISTS" not in c.sql and got == [(2, 128)]
+    assert "EXISTS" in c.sql and got == [(2, 114)]
 
 
 def test_a_condition_on_the_relationship_is_preserved():
@@ -568,17 +569,17 @@ def test_a_sum_of_the_jobs_beside_one_of_their_fees_keeps_the_join():
     assert "EXISTS" not in c.sql and got == [(1, 28, 36)]
 
 
-@pytest.mark.parametrize("change", ["implicit", "multiple", "unknown"])
-def test_a_sibling_amount_requires_its_own_explicit_one_to_one_role(change):
+def test_the_fees_of_a_job_are_found_by_the_only_relationship_to_them():
     spec, known = selected(sibling=True), knowledge()
-    if change == "implicit":
-        spec["measures"][1]["expression"]["column"]["via"] = []
-    elif change == "multiple":
-        known.joins[-1].cardinality = "N:1"
-    else:
-        known.joins[-1].parent_unique = None
+    spec["measures"][1]["expression"]["column"]["via"] = []
     c, got = result(known, spec)
-    assert "EXISTS" not in c.sql and got == [(1, 28)]
+    assert "EXISTS" in c.sql and got == [(1, 14)]
+    other = known.joins[-1].model_copy(update={"id": "also_sends"})
+    known.table(FEES).columns.append(column("payer", "string", "identifier"))
+    other.pairs = [("job", "payer")]
+    known.joins.append(other)
+    with pytest.raises(ResolveError, match=r"path\.ambiguous"):
+        compile_plan(known, QuerySpec.model_validate(spec))
 
 
 def test_a_relationship_that_names_the_fee_reads_that_one_for_its_job():

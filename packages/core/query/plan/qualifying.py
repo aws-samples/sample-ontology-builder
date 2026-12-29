@@ -12,7 +12,7 @@ by the keys of other tables. Then the breakdown does not matter. The days, the y
 branches of the same records add up to the same whole.
 """
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import replace
 
 from core.knowledge.model import KnowledgeSnapshot
@@ -174,8 +174,9 @@ def _reads(spec: BoundSpec) -> Iterator[BoundColumn]:
 def _record(base: BoundTable, figures: Iterable[BoundMeasure]) -> Path | None:
     """The way from the counted table to the records every sum adds up. It is () where they are
     that table's own rows. It can be one relationship to a table whose rows each name one of them
-    by its entire key: however many name the same one, each of those is joined once. None where
-    the sums are of neither, or not all of the same records."""
+    by its entire key: however many name the same one, each of those is joined once. A value of
+    the counted row is not, so a sum that reads one needs a relationship measured to name each
+    row once. None where the sums are of neither, or not all of the same records."""
     sums = [_amounts(m) for m in figures if m.agg == "sum"]
     if not all(sums):
         return None  # A number alone, added for each row, counts the rows.
@@ -187,11 +188,29 @@ def _record(base: BoundTable, figures: Iterable[BoundMeasure]) -> Path | None:
         return None
     (record,) = ways
     (edge,) = record
-    if not all(c.via_selected for columns in apart for c in columns) or not _plain(record):
+    if {left for left, _ in edge.pairs} != _key(base) or not _key(edge.parent):
         return None
-    names_it = {left for left, _ in edge.pairs} == _key(base) and bool(_key(edge.parent))
+    if not _plain(record):
+        return None
     single = edge.evidence.cardinality == "1:1" and edge.evidence.parent_unique is True
-    return record if names_it and single else None
+    theirs = all(c.via[:1] == record for amounts in sums for c in amounts)
+    return record if single or theirs else None
+
+
+def counted_once(path: Path, figures: Sequence[BoundMeasure]) -> bool:
+    """Whether figures stay the same when a counted row is read once for each of the rows its key
+    has in the table at the end of `path`: each of those names that row by its entire key, and
+    the figures are of them alone. An order of two fees has both of them added, each once."""
+    if len(path) != 1 or not figures:
+        return False
+    if {left for left, _ in path[0].pairs} != _key(figures[0].table):
+        return False
+    for m in figures:
+        amounts = _amounts(m)
+        theirs = bool(amounts) and all(c.via[:1] == path for c in amounts)
+        if any((m.rows_in, m.window, m.between, m.gap)) or not (theirs or m.agg in _SAME_AGAIN):
+            return False
+    return True
 
 
 def _part(snapshot: KnowledgeSnapshot, spec: BoundSpec) -> tuple[BoundSpec, BoundJoin] | None:
@@ -255,21 +274,25 @@ def _part(snapshot: KnowledgeSnapshot, spec: BoundSpec) -> tuple[BoundSpec, Boun
     return replace(spec, filters=tuple(outer), rows_in=(tied,)), join
 
 
-def _named(asked: QuerySpec, join: BoundJoin) -> set[Reading]:
-    """The exact conditions and paths named through the qualifying relationship.
+def _follows(asked: QuerySpec, join: BoundJoin, reached: set[Reading]) -> bool:
+    """Whether the conditions name the qualifying relationship, as the plan reads them, or name
+    none or only what comes after it: the plan follows the one there is, or refuses. A path named
+    from one counted table can be implicit on the other (across.via), which then follows a
+    relationship of its own, and no part is moved."""
+    from core.query.plan.held import _READS, _walk
 
-    A path named from one counted table can be implicit on the other (across.via).
-    Conversely, choosing a path from a parent does not choose how to reach that parent.
-    """
-    from core.query.plan.held import _routes_in
-
-    return {
-        (at, table, column, via[via.index(join.id) + 1 :])
-        for i, group in enumerate(asked.filters)
-        for c, at in _flat_at(group, f"filters[{i}]")
-        for table, column, via in _routes_in(c)
+    said: dict[tuple[SpecPath, str, str], set[tuple[str, ...]]] = {}
+    for i, group in enumerate(asked.filters):
+        for c, at in _flat_at(group, f"filters[{i}]"):
+            for x in (x for _, x in _walk(c) if isinstance(x, _READS)):
+                said.setdefault((at, x.table, x.column), set()).add(tuple(x.via))
+    named = {
+        (*what, via[via.index(join.id) + 1 :])
+        for what, ways in said.items()
+        for via in ways
         if join.id in via
     }
+    return named <= reached and all(r in named or said[r[:3]] & {(), r[3]} for r in reached)
 
 
 def _by_its_values(spec: BoundSpec) -> bool:
@@ -284,7 +307,7 @@ def _by_its_values(spec: BoundSpec) -> bool:
 
 def qualifying_rows(snapshot: KnowledgeSnapshot, asked: QuerySpec, spec: BoundSpec) -> BoundSpec:
     """The question with its records qualified before they are added: in every part of the answer,
-    by the relationship its conditions name, or in none."""
+    by the relationship its conditions name or the only one there is, or in none."""
     asked_of = spec.parts or (spec,)
     if spec.roster or not any(m.agg == "sum" for p in asked_of for m in _figures(p)):
         return spec
@@ -299,7 +322,7 @@ def qualifying_rows(snapshot: KnowledgeSnapshot, asked: QuerySpec, spec: BoundSp
             for at, c in part.rows_in[0].kept
             for x in condition_columns(c)
         }
-        if _named(asked, join) != reached:
+        if not _follows(asked, join, reached):
             return spec
         parts.append(part)
     if not spec.parts:

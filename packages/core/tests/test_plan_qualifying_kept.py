@@ -289,9 +289,18 @@ def test_what_a_fee_is_multiplied_by_has_to_be_reached_by_a_key():
     assert not kept(known, spec) and result(known, spec, rows)[1] == [(114,)]
 
 
-def test_two_sums_of_which_one_names_no_relationship_keep_the_join():
-    known, spec, _ = world(measures=[of_jobs(FEE_OF_JOB), of_jobs((FEES, "amount", []))])
-    assert kept(known, spec)
+def test_a_condition_that_names_another_relationship_keeps_the_join_in_every_part():
+    """The question names the checks of a job. A fee has checks of its own by another relationship,
+    which its part of the answer follows: which of the two is meant is not settled here."""
+    known, spec, rows = world(measures=[JOB_COUNT, AMOUNT], filters=[SIGNED, PASSED])
+    known.table(CHECKS).columns.append(column("fee_ref", "string", "identifier"))
+    related(known, "vouches", FEES, CHECKS, ("fee", "fee_ref"))
+    rows[CHECKS] = [(*check, "f1") for check in rows[CHECKS]]
+    assert kept(known, spec) and result(known, spec, rows)[1] == [(3, 28)]
+    # Where no condition names one, each table's own nearest is followed. Four checks name f1.
+    unnamed = [{**c, "via": []} for c in (SIGNED, PASSED)]
+    spec["filters"] = unnamed
+    assert not kept(known, spec) and result(known, spec, rows)[1] == [(3, 7)]
 
 
 @pytest.mark.parametrize("asked_as", ["a test", "a condition"])

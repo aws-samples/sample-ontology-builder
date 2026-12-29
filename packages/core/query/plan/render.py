@@ -129,6 +129,7 @@ from core.query.plan.nodes import (
     walk_own,
 )
 from core.query.plan.periods import bucket_start, shifted_bucket
+from core.query.plan.qualifying import counted_once
 from core.query.plan.resolve_tables import _is_time
 from core.query.spec import COUNTED_BY_DATE
 
@@ -1071,6 +1072,17 @@ def _share_notes(said: Said, n: InnerRows, shares: BoundTopShare, spec: BoundSpe
         )
 
 
+def _met_once(plan: Plan) -> set[int]:
+    """The joins that can read a counted row twice where no figure follows how often it is read."""
+    found: dict[bool, set[int]] = {True: set(), False: set()}
+    for aggregate in (n for n in walk(plan) if isinstance(n, Aggregate)):
+        figures = [m.measure for m in aggregate.measures]
+        for n in walk_own(aggregate.input):
+            if isinstance(n, JoinN1):
+                found[counted_once(n.via, figures)].add(id(n))
+    return found[True] - found[False]
+
+
 def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     said = Said()
     table = (spec.inner or spec).tables[0]
@@ -1085,6 +1097,7 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     for aggregate in (n for n in walk(plan) if isinstance(n, Aggregate)):
         for key in aggregate.grain:
             grouped.setdefault(id(key), set()).update(m.measure.index for m in aggregate.measures)
+    once = _met_once(plan)
     # The partitions and period of rows read elsewhere are said by the node reading them:
     # a rows_in or a picked date by its SemiJoin or Pick, the periods of a during (each
     # too) by its during note.
@@ -1333,10 +1346,12 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             if (one_of := n.via[-1].evidence.one_of) is not None:
                 # Several relationships reach the parent, the same row of it: said, not asked.
                 said.add(n, _followed_note(named, one_of))
-            if n.via[-1].evidence.parent_repeats:
+            if keys := n.via[-1].evidence.parent_repeats:
                 # A near-unique parent: rows naming a repeated key are read twice, as counted.
-                keys = n.via[-1].evidence.parent_repeats
-                said.add(n, note("join.parent_repeats", table=named, keys=keys))
+                if id(n) in once:
+                    said.noted.add(id(n))  # the figures are of the parent's rows, each met once
+                else:
+                    said.add(n, note("join.parent_repeats", table=named, keys=keys))
             if n.via[-1].on_newest:
                 # Definition table join.snapshot_day: a daily snapshot not met on the row's own day.
                 said.add(n, note("join.newest_day", table=named, day=str(parent.newest)))

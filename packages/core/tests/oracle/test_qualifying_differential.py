@@ -19,7 +19,18 @@ from core.query.plan import compile_plan
 from core.query.spec import QuerySpec
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from test_plan_qualifying import CHECKS, FEES, JOBS, LIMITS, LINK, TOTAL, knowledge, selected
+from test_plan_qualifying import (
+    CHECKS,
+    FEES,
+    JOBS,
+    LIMITS,
+    LINK,
+    SENDS,
+    TESTS,
+    TOTAL,
+    knowledge,
+    selected,
+)
 from test_query_semantics import _ran, column, loaded
 
 N = int(os.environ.get("KNORIA_ORACLE_EXAMPLES", "1000"))
@@ -55,6 +66,32 @@ def draw(rng, pair):
     return rows
 
 
+def fees_of_a_job(known, rng):
+    """What was measured of the fees that name one job: one each, two of a few, or nothing."""
+    measured = rng.choice([("1:1", True, 0), ("N:1", True, 0), ("N:1", False, 1), ("N:1", None, 0)])
+    fees = next(j for j in known.joins if j.id == SENDS)
+    fees.cardinality, fees.parent_unique, fees.parent_repeats = measured
+    return measured == ("1:1", True, 0)
+
+
+def as_said(asked, rng):
+    """The conditions as a writer can leave them: by the relationship named, by none, or by what
+    comes after it alone. There is only one way to a job's checks and to their levels."""
+    how = rng.choice(["named", "unnamed", "last step"])
+
+    def walk(x):
+        if isinstance(x, dict):
+            if TESTS in x.get("via", []) and how != "named":
+                x["via"] = x["via"][x["via"].index(TESTS) + 1 :] if how == "last step" else []
+            for value in x.values():
+                walk(value)
+        elif isinstance(x, list):
+            for value in x:
+                walk(value)
+
+    walk(asked["filters"])
+
+
 def qualified_jobs(rows, threshold, needs_signature):
     passing = {
         level for level, lo, hi in rows[LIMITS] if hi is not None and abs(hi - lo) > threshold
@@ -88,12 +125,14 @@ def test_one_fee_per_input_record():
         near, signature = rng.choice([False, True]), rng.choice([False, True])
         pair, sibling = shape == "composite", shape == "sibling"
         known = knowledge(pair=pair, near=near)
+        fees_of_a_job(known, rng)
         rows = draw(rng, pair)
         threshold = rng.randint(0, 10)
         asked = selected(sibling=sibling, pair=pair)
         asked["filters"][2]["compared"]["value"] = threshold
         if not signature:
             del asked["filters"][1]
+        as_said(asked, rng)
         target = expected(rows, threshold, signature, sibling, pair)
         compiled = compile_plan(known, QuerySpec.model_validate(asked), rewrite=bool(i % 2))
         assert "EXISTS" in compiled.sql, (i, shape, compiled.sql)
@@ -118,6 +157,7 @@ def test_breakdown_of_qualified_fees():
         asked["filters"][2]["compared"]["value"] = threshold
         if not signature:
             del asked["filters"][1]
+        as_said(asked, rng)
         jobs = qualified_jobs(rows, threshold, signature)
         dim = {"table": FEES, "column": "channel", "label": "Group"}
         choices = ["web", "app", None]
@@ -203,6 +243,7 @@ def test_every_breakdown_adds_each_fee_once():
         asked["filters"][2]["compared"]["value"] = threshold
         if not signature:
             del asked["filters"][1]
+        as_said(asked, rng)
         jobs = qualified_jobs(rows, threshold, signature)
         ages = {tuple(key): age for *key, age in rows[JOBS]}
         rows[FEES] = [
@@ -249,3 +290,88 @@ def test_every_breakdown_adds_each_fee_once():
         assert Counter(got) == Counter(target), (i, rows, got, target, compiled.sql)
         counts[len(by), kind, limited, kept] += 1
     print(f"Breakdowns, seed {SEED}, {N} worlds, by their number and the sum {dict(counts)}")
+
+
+OF_THE_JOB = {"column": {"table": FEES, "column": "amount", "via": [SENDS]}}
+ITS_AGE = {"column": {"table": JOBS, "column": "age"}}
+
+
+def test_the_fees_read_from_their_jobs_are_each_added_once():
+    """A job without a fee is one empty row of them. A sum that also reads the job's own number
+    adds a fee once where each job was measured to have one, and is left to the join elsewhere."""
+    rng = random.Random(SEED)
+    counts = Counter()
+    sums = {
+        "column": (OF_THE_JOB, lambda fee: fee["amount"]),
+        "doubled": (
+            {"left": OF_THE_JOB, "op": "*", "right": {"number": 2}},
+            lambda fee: None if fee["amount"] is None else fee["amount"] * 2,
+        ),
+        "with the job's age": (
+            {"left": OF_THE_JOB, "op": "+", "right": ITS_AGE},
+            lambda fee: None if fee["amount"] is None else fee["amount"] + fee["age"],
+        ),
+    }
+    for i in range(N):
+        pair, near, signature = (rng.choice([False, True]) for _ in range(3))
+        known, rows = knowledge(pair=pair, near=near), draw(rng, pair)
+        one_each = fees_of_a_job(known, rng)
+        known.table(FEES).columns += [
+            column("channel", "string", "code"),
+            column("booked", "date", "time"),
+        ]
+        rows[FEES] = [
+            (*fee, rng.choice(["web", "app", None]), rng.choice(DAYS)) for fee in rows[FEES]
+        ]
+        threshold = rng.randint(0, 10)
+        asked = selected(sibling=True, pair=pair)
+        asked["filters"][2]["compared"]["value"] = threshold
+        if not signature:
+            del asked["filters"][1]
+        as_said(asked, rng)
+        jobs = qualified_jobs(rows, threshold, signature)
+        fees = []
+        for *key, age in rows[JOBS]:
+            of_it = [fee for fee in rows[FEES] if tuple(fee[1:-3]) == tuple(key)]
+            if tuple(key) in jobs:
+                for rid, *_, amount, name, day in of_it or [(None, None, None, None)]:
+                    fees.append(
+                        {"fee": rid, "age": age, "amount": amount, "channel": name, "booked": day}
+                    )
+        kind = rng.choice(list(sums))
+        number, value = sums[kind]
+        figure = {"table": JOBS, "aggregation": "sum", "expression": number, "label": "Sum"}
+        asked["measures"] = [figure]
+        by = rng.sample(["channel", "fee", "age"], rng.randint(0, 3))
+        shown = [
+            {"table": JOBS, "column": name, "label": name}
+            if name == "age"
+            else {"table": FEES, "column": name, "label": name, "via": [SENDS]}
+            for name in by
+        ]
+        asked["dimensions"] = shown
+        if limited := rng.random() < 0.3:
+            days = {"start": "2024-12-31", "end": "2025-01-01", "quote": "2024-12-31~2025-01-01"}
+            booked = {"table": FEES, "column": "booked", "via": [SENDS]}
+            asked["period"] = {**days, "column": booked}
+            fees = [f for f in fees if f["booked"] in DAYS[1:3]]
+        groups = {} if by else {(): []}
+        for fee in fees:
+            groups.setdefault(tuple(fee[name] for name in by), []).append(value(fee))
+        target = []
+        for group, numbers in groups.items():
+            values = [v for v in numbers if v is not None]
+            target.append((*group, sum(values) if values else None if numbers else 0))
+        compiled = compile_plan(known, QuerySpec.model_validate(asked), rewrite=bool(i % 2))
+        once = one_each or kind != "with the job's age"
+        assert ("EXISTS" in compiled.sql) == once, (i, compiled.sql)
+        warned = {n.code for n in compiled.notes} & {"join.parent_repeats"}
+        counts[len(by), kind, limited, once] += 1
+        if not once:
+            continue
+        assert not warned, (i, compiled.sql)
+        with loaded(known, rows) as db:
+            db.execute("SET threads = 1")
+            got = [r[: len(by) + 1] for r in _ran(db, compiled.sql)]
+        assert Counter(got) == Counter(target), (i, rows, got, target, compiled.sql)
+    print(f"Fees of their jobs, seed {SEED}, {N} worlds, by breakdowns and sum {dict(counts)}")
