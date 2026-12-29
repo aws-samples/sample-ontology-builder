@@ -656,3 +656,23 @@ def test_read_so_again_the_question_goes_to_a_later_path_coded_by_the_gate():
         "definition.formula",
         "gate.definition.formula",
     )
+
+
+def test_a_formula_retry_still_asks_about_an_unsettled_word():
+    """The first clarification has no table choice for a value probe to settle. A retry
+    can still make its own assumption about another word of the question."""
+    asked = {
+        "answerable": False,
+        "clarify": {"kind": "term", "term": "CCS", "question": "What is CCS?", "options": []},
+    }
+    assumption = {
+        "term": "signal",
+        "meaning": "Signal means decoding confidence.",
+        "refers": [{"table": "lab.signals", "column": "DecodeConf"}],
+    }
+    model = _Readings(asked, COMPUTED | {"assumed_terms": [assumption]})
+    found = _signals(model)
+    assert "sent_back.formula_uncomputed" in [n.code for n in found.notes]
+    assert found.status == "needs_clarification"
+    assert found.clarification and found.clarification.term == "signal"
+    assert not found.fallthrough and not found.sql

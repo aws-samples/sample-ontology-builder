@@ -2283,9 +2283,9 @@ def _spec_path(
             and not splits
             and spec.clarify
             and not tries
-            and (settled := resolved_by_value(state.snapshot, question, spec, probe))
+            and (value_repair := resolved_by_value(state.snapshot, question, spec, probe))
         ):
-            state = state.mend(attempt, spec, settled, SENT_BACK, "table.picked_by_value")
+            state = state.mend(attempt, spec, value_repair, SENT_BACK, "table.picked_by_value")
             continue
         service_said: list[Note] = []
         deferred: list[bool] = []
