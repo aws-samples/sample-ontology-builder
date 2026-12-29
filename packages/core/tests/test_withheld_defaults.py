@@ -8,6 +8,7 @@ them, what SQL counts is held to the same SQL over data that holds the default's
 
 import json
 import sys
+from dataclasses import fields, replace
 from datetime import date
 from pathlib import Path
 
@@ -26,7 +27,7 @@ from core.query.explored import Premise
 from core.query.firewall import DataScope, guard_sql, source_columns, visible
 from core.query.path import Path as LaterPath
 from core.query.path import PathAnswer
-from core.query.plan import PlanRefusal, answer_rows, compile_plan
+from core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
 from core.query.previous_answer import PreviousAnswer, following, payload
 from core.query.refusals import to_person
 from core.query.spec import (
@@ -47,10 +48,19 @@ from test_chosen_relationship import SENDER, again, took
 from test_default_filter import (
     BY_CUSTOMER,
     DEVICES,
+    IS_DONE,
+    MOVED,
+    NAMED_BY_A_LINE,
+    ORDER,
+    ORDER_ROWS,
+    ORDERED,
+    ORDERED_IN_JUNE,
     OWN,
     REGION_A,
     ROWS,
+    SERVICES,
     SVC_X,
+    THEIR_ORDERS,
     TICKETS,
     T,
     Writing,
@@ -58,12 +68,16 @@ from test_default_filter import (
     _each_region,
     _refer,
     _regions,
+    classed,
     devices,
     every,
     knowing,
     left_out,
+    lines_of,
+    orders_and_lines,
     ours,
 )
+from test_default_filter import OURS as OUR_COMPANY
 from test_explore import Writer, look, record, results
 from test_join_choices import CLIENTS, of_gold, post
 from test_join_choices import answered as by_relationship
@@ -232,9 +246,11 @@ def test_one_of_a_column_kept_from_them_is_read_for_the_count_alone():
     assert hidden_rule_reads(KEPT)[DEVICES] == ("s", {"customer_id"})
     guard_sql(plan.checked_sql, source_columns(KEPT, "s"))
     # No SQL another path writes can be given it.
+    loose = "SELECT count(*) AS n FROM dw.devices"
     with pytest.raises(Unreached) as unreached:
-        held_sql(KEPT, PLAIN, {DEVICES}, "SELECT count(*) AS n FROM dw.devices")
-    assert unreached.value.however
+        held_sql(KEPT, PLAIN, {DEVICES}, loose)
+    assert unreached.value.however and unheld_in(KEPT, PLAIN, {DEVICES}, loose)
+    assert not unheld_in(READER, PLAIN, {DEVICES}, loose)  # said by what says it of any default
 
 
 @pytest.mark.parametrize("scopes", [[every("고객사", "전체 고객사")], [every("뷁뷁", "전체 뷁뷁")]])
@@ -243,6 +259,130 @@ def test_the_name_and_the_values_of_a_column_kept_from_them_decide_nothing(scope
         question = f"{scopes[0].quote} {value} svc-x 디바이스 수"
         asked, noted = read(KEPT, devices(scopes=scopes), question)
         assert codes(noted) == [APPLIED] and counted(KEPT, asked) == [(2,)]
+
+
+def test_a_part_of_it_they_see_is_said_by_its_words_and_the_whole_is_held():
+    # The tickets' customer is theirs to read, the devices' is not.
+    [term] = KNOWN.terms
+    known = knowing(term.model_copy(update={"synonyms": ["우리쪽"]}))
+    reader, part = seen_by(known, reads=True), seen_by(known, reads=True, denied=CUSTOMER[:1])
+    both = devices(rows_in=[RowsIn(table=TICKETS, within="ever")])
+    for question in ("티켓이 있는 svc-x 디바이스 수", f"{WORD}의 티켓이 있는 svc-x 디바이스 수"):
+        asked, noted = read(part, both, question)
+        assert {*codes(noted)} == {"scope.default_filter", APPLIED}
+        theirs, _ = read(reader, both, question)
+        assert counted(part, asked) == counted(reader, theirs) == [(1,)]
+    # Of what they see alone, all of it is said.
+    asked, noted = read(part, TICKETS_COUNTED, "티켓 수")
+    assert codes(noted) == ["scope.default_filter"] and names(asked) == []
+    # Its words are those they see: turned away, they lift it for them as for anyone.
+    for word in (WORD, "우리쪽"):
+        turned = both.model_copy(update={"scopes": [left_out(word, f"{word} 제외")]})
+        asked, noted = read(part, turned, f"{word} 제외 티켓이 있는 svc-x 디바이스 수")
+        assert codes(noted) == ["scope.default_filter_lifted"] and names(asked) == []
+
+
+def test_another_word_they_see_for_a_value_of_its_column_asks_for_that():
+    second = ours(
+        marked=False, refers=[TermRef(table=DEVICES, column="customer_id", values=["c-002"])]
+    )
+    second.term = "둘째 고객"
+    view = seen_by(of_policy(knowing(ours(), second)))
+    asked, noted = read(view, devices(), "둘째 고객의 svc-x 디바이스 수")
+    assert codes(noted) == [] and names(asked) == []
+    loose = "SELECT count(*) AS n FROM dw.devices"
+    assert held_sql(view, "둘째 고객의 디바이스 수", {DEVICES}, loose) == loose
+    assert held_sql(view, "디바이스 수", {DEVICES}, loose) != loose
+
+
+def test_of_two_columns_of_a_table_kept_from_them_it_is_held_by_both():
+    of_active = [
+        TermRef(table=DEVICES, column="customer_id", values=["c-001"]),
+        TermRef(table=DEVICES, column="state", values=["ACTIVE"]),
+    ]
+    denied = (f"{DEVICES}.customer_id", f"{DEVICES}.state")
+    view = seen_by(of_policy(knowing(ours(refers=of_active))), denied=denied)
+    asked, _ = read(view, devices())
+    more = [("d6", "c-001", "svc-x", "INACTIVE"), ("d7", "c-002", "svc-x", "INACTIVE")]
+    assert counted(view, asked, ROWS | {DEVICES: [*ROWS[DEVICES], *more]}) == [(2,)]
+
+
+def test_of_a_table_kept_from_them_too_it_is_held_on_those_they_read():
+    scope = DataScope(tables=frozenset({DEVICES, SERVICES}), documents=frozenset())
+    view = visible(KNOWN, scope)
+    asked, noted = read(view, devices())
+    assert codes(noted) == [APPLIED] and counted(view, asked) == [(2,)]
+    # Of none they read, it says nothing of what they ask.
+    of_tickets = ours(refers=[TermRef(table=TICKETS, column="customer_id", values=["c-001"])])
+    elsewhere = visible(of_policy(knowing(of_tickets)), scope)
+    asked, noted = read(elsewhere, devices())
+    assert asked == devices() and codes(noted) == []
+
+
+def test_its_name_is_of_all_that_it_is_so_no_part_of_it_is_enough_to_make_it_again():
+    [term] = KNOWN.terms
+    first, *more = term.refers
+    others = [
+        ("other", term),
+        *(
+            ("p", term.model_copy(update=said))
+            for said in (
+                {"term": "뷁뷁"},
+                {"source": "document:other#1"},
+                {"documents": ["other"]},
+                {"refers": [first]},
+                {"refers": [first.model_copy(update={"values": ["c-002"]}), *more]},
+                {"refers": [first.model_copy(update={"column": "service"}), *more]},
+                {"refers": [first.model_copy(update={"table": SERVICES}), *more]},
+            )
+        ),
+    ]
+    named = {withheld_defaults.name_of(*of) for of in [("p", term), *others]}
+    assert len(named) == len(others) + 1 and says_none(sorted(named))
+    turned = term.model_copy(update={"refers": term.refers[::-1]})
+    assert withheld_defaults.name_of("p", turned) == withheld_defaults.name_of("p", term)
+
+
+# Beside a default they may read, of the same orders: those done, and (theirs to read or not) those
+# of our customer.
+DONE = ours(refers=[TermRef(table=ORDER, column="status", values=["done"])])
+DONE.term = "끝난 주문"
+OURS_ALONE = ours(refers=[THEIR_ORDERS]).model_copy(
+    update={"term": WORD, "meaning": MEANING, "source": f"{POLICY}#1"}
+)
+BY_MOVED = ORDERED_IN_JUNE | {"column": ORDERED | {"via": [MOVED]}}
+
+
+@pytest.mark.parametrize(
+    ("spec", "twice"),
+    [
+        *(
+            (NAMED_BY_A_LINE[read][0], False)
+            for read in (
+                "the period's date",
+                "a label's column",
+                "that time beside a count",
+                "a figure's own condition's",
+                "an inner query's own period",
+            )
+        ),
+        # Of two orders a line names, by the one that is read.
+        (lines_of(period=BY_MOVED), True),
+        (lines_of(dimensions=[classed(IS_DONE | {"via": [MOVED]})]), True),
+    ],
+)
+def test_beside_one_they_may_read_it_is_held_where_it_is_for_who_reads_both(spec, twice):
+    known = orders_and_lines(DONE, OURS_ALONE, twice=twice)
+    given = []
+    for view in (seen_by(known, reads=True), seen_by(known)):
+        asked, noted = read(view, spec, "줄은 몇 개야?")
+        plan = compile_plan(view, asked, today_is=T)
+        given.append((plan.sql, _ran(loaded(known, ORDER_ROWS), plan.sql), codes(noted)))
+    (theirs, rows, said), (sql, own, noted) = given
+    assert (sql, own) == (theirs, rows)
+    assert said == ["scope.default_filter"] * 2 and noted == ["scope.default_filter", APPLIED]
+    # What is shown holds the one they may read.
+    assert "'done'" in plan.checked_sql and "c-001" not in plan.checked_sql
 
 
 # The question after it.
@@ -258,9 +398,31 @@ def test_a_question_that_edits_an_answer_keeps_what_that_was_counted_by():
     asked, noted = read(ASKER, by_service, "서비스별로는?", edits=every_one)
     assert names(asked) == [] and codes(noted) == [UNAPPLIED]
     assert says_none(noted, asked)
+    # One that says the default's own value is counted by it again.
+    asked, noted = read(ASKER, by_service, "c-001의 서비스별로는?", edits=every_one)
+    assert codes(noted) == [APPLIED] and names(asked) == names(first)
+    # One that asks for all of them itself is told nothing of it.
+    asked, noted = read(ASKER, devices(dimensions=[BY_CUSTOMER]), "고객사별로는?", edits=every_one)
+    assert names(asked) == [] and codes(noted) == []
     # Asking it again is no edit's: held.
     asked, noted = read(ASKER, by_service, "서비스별로는?")
     assert codes(noted) == [APPLIED]
+
+
+def test_an_edit_that_reads_its_table_no_more_says_that_it_is_not_held():
+    """Whose the devices are is said, and nothing of whose the tickets are that name one."""
+    of_devices = ours(refers=[TermRef(table=DEVICES, column="customer_id", values=["c-001"])])
+    known = of_policy(knowing(of_devices))
+    for view, said in (
+        (seen_by(known, reads=True), "scope.default_filter_unapplied"),
+        (seen_by(known), UNAPPLIED),
+    ):
+        first, _ = read(view, devices())
+        asked, noted = read(view, TICKETS_COUNTED, "티켓은?", edits=first)
+        assert codes(noted) == [said] and asked.filters == [] and names(asked) == []
+        # Another's tickets asked for, nothing is left unsaid.
+        _, noted = read(view, TICKETS_COUNTED, "c-002의 티켓은?", edits=first)
+        assert codes(noted) == []
 
 
 def answered(view, spec, question=PLAIN, figure=lambda _sql: "2", **options):
@@ -371,6 +533,17 @@ def test_leave_to_read_it_given_or_taken_between_two_questions_changes_what_is_s
     by_service = devices(dimensions=[Dimension(table=DEVICES, column="service", label="s")])
     asked, noted = read(READER, by_service, "서비스별로는?", edits=first)
     assert codes(noted) == ["scope.default_filter"] and counted(READER, asked) == [("svc-x", 2)]
+    # Another that answer was counted without is left out still.
+    active = ours(refers=[TermRef(table=DEVICES, column="state", values=["ACTIVE"])])
+    active.term = "쓰는 기기"
+    [of_ours] = KNOWN.terms
+    known = knowing(active, of_ours)
+    unused = Condition(table=DEVICES, column="state", op="=", value="INACTIVE")
+    first, _ = read(seen_by(known), devices(unused))
+    assert first.defaulted == names(first) != []
+    asked, noted = read(seen_by(known, reads=True), by_service, "서비스별로는?", edits=first)
+    assert asked.defaulted == [WORD]
+    assert codes(noted) == ["scope.default_filter", "scope.default_filter_lifted"]
     # One it was counted with that is another by now: held as it is now.
     changed = ours(refers=[TermRef(table=DEVICES, column="customer_id", values=["c-002"])])
     now = seen_by(of_policy(knowing(changed)))
@@ -392,6 +565,9 @@ def test_a_change_of_it_is_weighed_on_the_answers_counted_with_it():
     plain = [t.model_copy(update={"default_filter": False}) for t in KNOWN.terms]
     [gone] = reread(KNOWN, KNOWN.model_copy(update={"terms": plain}), of)
     assert gone.how == "changes" and "'c-001'" not in gone.after_sql
+    # Any other it was counted with stays as it is called.
+    more = asked.model_copy(update={"defaulted": ["쓰는 기기", *asked.defaulted]})
+    assert withheld_defaults.carried(more, KNOWN, KNOWN) == more
 
 
 def test_the_model_is_shown_the_answer_before_without_a_word_of_it():
@@ -420,6 +596,34 @@ def test_one_that_cannot_be_held_is_refused_and_not_said():
     assert says_none(refused.value.text, refused.value.params)
     for language in ("en", "ja"):
         assert to_person(UNREACHED, {}, language)
+
+
+def test_named_by_a_spec_that_reads_none_of_its_tables_it_is_not_taken_as_held():
+    asked, _ = read(ASKER, devices())
+    count = Measure(table=SERVICES, aggregation="count", label="n")
+    of_services = QuerySpec(answerable=True, measures=[count], defaulted=asked.defaulted)
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(ASKER, of_services, today_is=T)
+    assert refused.value.code == UNREACHED
+
+
+# What of a plan may differ by the default's condition: what runs, and what is said of the run.
+MAY_DIFFER = {"sql", "checked_sql", "reads", "explain", "explain_json", "plan", "bound"}
+SAID_OF_IT = {"head", "notes", "basis"}
+
+
+@pytest.mark.parametrize("name", sorted({f.name for f in fields(PlanCompiled)} - MAY_DIFFER))
+def test_an_answer_laid_out_otherwise_with_it_is_not_given(name):
+    """The rows that ran are read by the plan that is shown: each column where that says it is."""
+    plan = compile_plan(READER, devices(), today_is=T)
+    assert withheld_defaults.as_run(plan, plan).sql == plan.sql
+    was = getattr(plan, name)
+    other = replace(plan, **{name: (*was, was) if isinstance(was, tuple) else f"other {was}"})
+    if name in SAID_OF_IT:
+        assert getattr(withheld_defaults.as_run(plan, other), name) == was
+        return
+    with pytest.raises(Unreached):
+        withheld_defaults.as_run(plan, other)
 
 
 def refused_then(*sqls, ontop=None, view=None):
@@ -544,9 +748,12 @@ SOLD = {
 }
 
 
+def shop_refers(*of):
+    return [TermRef(table=t, column="region", values=["N"]) for t in of]
+
+
 def shop(*of):
-    refers = [TermRef(table=t, column="region", values=["N"]) for t in of]
-    return seen_by(of_policy(SHOP.model_copy(update={"terms": [ours(refers=refers)]})))
+    return seen_by(of_policy(SHOP.model_copy(update={"terms": [ours(refers=shop_refers(*of))]})))
 
 
 def only_theirs(*of):
@@ -585,6 +792,24 @@ OF_ORDERS = [
     "WHERE a.region = 'N'",
     "SELECT o.id AS k, sum(i.qty) AS q FROM shop.items i JOIN shop.orders o ON o.id = i.order_id "
     "GROUP BY o.id",
+    # Held for a figure alone, or for some of the rows, it is not held.
+    "SELECT sum(CASE WHEN region = 'N' THEN amount END) AS s, count(*) AS n FROM shop.orders",
+    "SELECT count(*) AS n FROM shop.orders WHERE region = 'N' OR amount > 5",
+    "SELECT count(*) AS n FROM shop.orders WHERE region IS NOT NULL AND amount > 5",
+    # A column a query makes and calls by its name is none of the table's.
+    "SELECT count(*) AS n FROM (SELECT 'S' AS region, id FROM shop.orders) w WHERE w.region = 'S'",
+    "SELECT count(*) AS n FROM (SELECT s.region, o.id FROM shop.orders o JOIN shop.stores s "
+    "ON s.id = o.store_id) w WHERE w.region = 'S'",
+    "SELECT count(*) AS n FROM shop.orders o CROSS JOIN UNNEST(ARRAY['S', 'N']) AS u(region) "
+    "WHERE u.region = 'S'",
+    # Beside rows that name none of its own, whatever is joined to those, or to its own.
+    "SELECT g.id AS k, count(x.good_id) AS n FROM shop.goods g LEFT JOIN (SELECT i.good_id FROM "
+    "shop.items i JOIN shop.orders o ON o.id = i.order_id) x ON x.good_id = g.id GROUP BY g.id",
+    "WITH w AS (SELECT id FROM shop.orders) SELECT count(*) AS n, count(g.id) AS m FROM w JOIN "
+    "shop.items i ON i.order_id = w.id LEFT JOIN shop.goods g ON g.id = i.good_id",
+    # Alike in two reads of it, it is held to nothing.
+    "SELECT count(*) AS n FROM shop.orders a JOIN shop.orders b ON b.store_id = a.store_id "
+    "WHERE a.region = b.region",
 ]
 
 
@@ -613,6 +838,20 @@ def test_sql_another_path_wrote_counts_the_default_s_rows_of_its_table_alone(sql
         "ON s.id = o.store_id",
         "WITH w AS (SELECT id FROM shop.stores) SELECT sum(i.qty) AS q FROM shop.items i "
         "JOIN shop.orders o ON o.id = i.order_id FULL JOIN w ON w.id = o.store_id",
+        "SELECT sum(o.amount) AS m FROM shop.orders o LEFT JOIN (SELECT id FROM shop.goods UNION "
+        "SELECT id FROM shop.stores UNION SELECT id FROM shop.goods) s ON s.id = o.store_id",
+        "WITH w AS (SELECT store_id, amount FROM shop.orders) SELECT sum(w.amount) AS m FROM w "
+        "LEFT JOIN shop.stores s ON s.id = w.store_id",
+        "WITH w AS (SELECT store_id, amount FROM shop.orders), g AS (SELECT id FROM shop.goods) "
+        "SELECT sum(x.amount) AS m FROM (SELECT w.store_id, w.amount FROM w CROSS JOIN g) x "
+        "LEFT JOIN shop.stores s ON s.id = x.store_id",
+        # Read twice by a query of its own, and once beside every sale.
+        "WITH w AS (SELECT id FROM shop.stores), v AS (SELECT max(w.id) AS top FROM w) "
+        "SELECT sum(o.amount) AS m FROM shop.orders o LEFT JOIN w ON w.id = o.store_id "
+        "CROSS JOIN v",
+        "WITH w AS (SELECT id FROM shop.stores), v AS (SELECT o.amount FROM shop.orders o "
+        "LEFT JOIN w ON w.id = o.store_id) SELECT (SELECT sum(amount) FROM v) AS m, count(*) AS n "
+        "FROM w",
     ],
 )
 def test_sql_that_counts_rows_whoever_s_they_are_does_not_run(sql):
@@ -649,12 +888,113 @@ def test_sql_that_reads_other_values_of_its_column_is_as_its_writer_wrote_it(sql
     assert not unheld_in(view, "매출은?", reads(sql), sql)
 
 
+@pytest.mark.parametrize(
+    ("question", "sql"),
+    [
+        ("c-002의 디바이스 수", "SELECT count(*) AS n FROM dw.devices"),
+        # Asked of one of its tables, it is of every one.
+        (
+            "디바이스 수",
+            "SELECT count(*) AS n FROM dw.devices d JOIN dw.tickets t ON t.device_id = d.device_id "
+            "WHERE t.customer_id = 'c-002'",
+        ),
+    ],
+)
+def test_sql_of_a_question_that_asks_for_others_is_as_its_writer_wrote_it(question, sql):
+    assert held_sql(ASKER, question, {DEVICES, TICKETS}, sql) == sql
+    assert not unheld_in(ASKER, question, {DEVICES, TICKETS}, sql)
+
+
+def test_one_of_several_values_holds_each_of_them():
+    refers = [TermRef(table=ORDERS, column="region", values=["S", "N"])]
+    view = seen_by(of_policy(SHOP.model_copy(update={"terms": [ours(refers=refers)]})))
+    count = "SELECT count(*) AS n, sum(amount) AS s FROM shop.orders"
+    runs = held_sql(view, "매출은?", {ORDERS}, count)
+    assert _ran(loaded(SHOP, SOLD), runs) == [(6, 160)]  # all but the one of no region
+    for own in ("region IN ('N', 'S')", "region IN ('S', 'N') AND amount > 5"):
+        assert held_sql(view, "매출은?", {ORDERS}, f"{count} WHERE {own}") == f"{count} WHERE {own}"
+
+
+def test_a_column_is_called_as_it_must_be_in_sql():
+    named = table(
+        "shop.lots",
+        [column("id", "bigint", "identifier"), column("group", "varchar", "code")],
+        key_columns=["id"],
+    )
+    refers = [TermRef(table="shop.lots", column="group", values=["N"])]
+    known = of_policy(snapshot([named]).model_copy(update={"terms": [ours(refers=refers)]}))
+    runs = held_sql(seen_by(known), "몇 개?", {"shop.lots"}, "SELECT count(*) AS n FROM shop.lots")
+    assert _ran(loaded(known, {"shop.lots": [(1, "N"), (2, "S"), (3, "N")]}), runs) == [(2,)]
+
+
+def test_each_of_two_is_held_by_the_tables_it_is_of_itself():
+    """Whose the sales are, one says by a column of their own; the other says it of the stores
+    alone, so every sale beside its store is counted whoever's by that one."""
+    region = ours(
+        refers=[TermRef(table=t, column="region", values=["N"]) for t in (STORES, ORDERS)]
+    )
+    first = ours(refers=[TermRef(table=STORES, column="id", values=["1"])])
+    first.term = "첫 매장"
+    kept = (
+        "SELECT sum(o.amount) AS m FROM shop.orders o LEFT JOIN shop.stores s ON s.id = o.store_id"
+    )
+    both = {STORES, ORDERS}
+    for terms in ([region, first], [first, region]):
+        said = [t.model_copy(update={"source": f"{POLICY}#1"}) for t in terms]
+        view = seen_by(SHOP.model_copy(update={"terms": said}))
+        with pytest.raises(Unreached):
+            held_sql(view, "매출은?", both, kept)
+        runs = held_sql(view, "매출은?", both, kept.replace("LEFT JOIN", "JOIN"))
+        assert _ran(loaded(SHOP, SOLD), runs) == [(10,)]
+
+
+def test_one_they_may_read_is_left_to_what_says_so_where_sql_leaves_it_out():
+    """What they see of a default is held, or said not to be, as it is for anyone."""
+    amount = ours(refers=[TermRef(table=ORDERS, column="store_id", values=["1"])])
+    amount.term = "첫 매장"
+    region = ours(refers=[TermRef(table=ORDERS, column="region", values=["N"])])
+    said = [amount, region.model_copy(update={"source": f"{POLICY}#1", "term": WORD})]
+    view = seen_by(SHOP.model_copy(update={"terms": said}))
+    runs = held_sql(view, "매출은?", {ORDERS}, "SELECT sum(amount) AS s FROM shop.orders")
+    assert _ran(loaded(SHOP, SOLD), runs) == [(40,)]  # of N in every store
+
+
+@pytest.mark.parametrize(
+    "held", ["'N' = region", "region IN ('N')", "(region = 'N') AND amount > 5", "o.region = 'N'"]
+)
+def test_sql_its_writer_held_to_it_is_as_it_was(held):
+    sql = f"SELECT sum(amount) AS s FROM shop.orders o WHERE {held}"
+    assert held_sql(shop(ORDERS), "매출은?", {ORDERS}, sql) == sql
+    assert not unheld_in(shop(ORDERS), "매출은?", {ORDERS}, sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT count(*) AS n FROM shop.orders WHERE",
+        "SELECT sum(nothing_of_it) AS n FROM shop.orders",
+        "SELECT count(*) AS n FROM shop.orders TABLESAMPLE BERNOULLI (50)",
+    ],
+)
+def test_sql_it_cannot_be_read_in_does_not_run(sql):
+    with pytest.raises(Unreached) as unreached:
+        held_sql(shop(ORDERS), "매출은?", {ORDERS}, sql)
+    assert not unreached.value.however and unheld_in(shop(ORDERS), "매출은?", {ORDERS}, sql)
+
+
+def test_sql_it_was_not_added_to_does_not_run(monkeypatch):
+    monkeypatch.setattr(withheld_defaults, "_hold", lambda *_: None)
+    with pytest.raises(Unreached):
+        held_sql(shop(ORDERS), "매출은?", {ORDERS}, "SELECT count(*) AS n FROM shop.orders")
+
+
 def test_the_rules_of_its_table_s_rows_stay_where_it_is_read_apart():
     tested = SHOP.model_copy(deep=True)
     amount = next(c for c in tested.table(ORDERS).columns if c.name == "amount")
     amount.excludes_rows_when = "60"
     refers = [TermRef(table=ORDERS, column="region", values=["S"])]
-    view = seen_by(of_policy(tested.model_copy(update={"terms": [ours(refers=refers)]})))
+    known = of_policy(tested.model_copy(update={"terms": [ours(refers=refers)]}))
+    view = seen_by(known)
     sql = (
         "SELECT s.id AS k, count(o.id) AS n FROM shop.stores s LEFT JOIN (SELECT id, store_id, "
         "amount FROM shop.orders WHERE amount IS NULL OR amount <> 60) o ON o.store_id = s.id "
@@ -665,29 +1005,108 @@ def test_the_rules_of_its_table_s_rows_stay_where_it_is_read_apart():
     runs = held_sql(view, "매출은?", {STORES, ORDERS}, protect_row_policies(view, sql))
     require_row_policies(view, runs, "s")
     assert sorted(_ran(loaded(SHOP, SOLD), runs)) == [(1, 1), (2, 1), (3, 0), (4, 0)]
+    # One that is kept from them is shown no more than the default is.
+    denied = seen_by(known, reads=False, denied=(f"{ORDERS}.amount",))
+    count = QuerySpec(
+        answerable=True, measures=[Measure(table=ORDERS, aggregation="count", label="n")]
+    )
+    asked, _ = read(denied, count, "매출 건수")
+    plan = compile_plan(denied, asked, today_is=T)
+    assert _ran(loaded(SHOP, SOLD), plan.sql) == [(2,)]
+    assert '"amount"' in plan.sql and "'S'" in plan.sql
+    assert "amount" not in plan.checked_sql and "'S'" not in plan.checked_sql
 
 
-def test_a_table_it_does_not_reach_is_read_by_no_path():
-    # Stores hold the default's kind of column, and it says nothing of them.
-    region = Concept(
-        name="region",
-        label="지역",
-        source="test",
-        bindings=[ConceptBinding(table=t, columns=["region"]) for t in (ORDERS, STORES)],
+# Stores hold the default's kind of column, and it says nothing of them.
+KINDS = Concept(
+    name="region",
+    label="지역",
+    source="test",
+    bindings=[ConceptBinding(table=t, columns=["region"]) for t in (ORDERS, STORES)],
+)
+OF_THE_ORDERS = f"{ORDERS}.region"
+OF_THE_STORES = f"{STORES}.region"
+STORES_COUNTED = QuerySpec(
+    answerable=True, measures=[Measure(table=STORES, aggregation="count", label="n")]
+)
+SOLD_BY_STORE = QuerySpec(
+    answerable=True,
+    measures=[Measure(table=ORDERS, aggregation="sum", column="amount", label="매출")],
+    dimensions=[Dimension(table=STORES, column="id", label="매장")],
+)
+BY_SQL = "SELECT s.id AS k, sum(o.amount) AS m FROM shop.orders o JOIN shop.stores s ON "
+
+
+@pytest.mark.parametrize("reads_document", [False, True])
+@pytest.mark.parametrize(
+    "denied", [(), (OF_THE_STORES,), (OF_THE_ORDERS,), (OF_THE_ORDERS, OF_THE_STORES)]
+)
+def test_a_table_it_does_not_reach_is_counted_for_nobody_before_whose_it_is_is_known(
+    reads_document, denied
+):
+    """Who sees it all is asked whose the stores are; who does not cannot be, and is not given
+    every one's: neither the figure nor why, more than that the project's default is not held."""
+    known = SHOP.model_copy(
+        update={"terms": [ours(refers=shop_refers(ORDERS))], "concepts": [KINDS]}
     )
-    refers = [TermRef(table=ORDERS, column="region", values=["N"])]
-    known = SHOP.model_copy(update={"terms": [ours(refers=refers)], "concepts": [region]})
-    view = seen_by(of_policy(known))
-    spec = QuerySpec(
-        answerable=True, measures=[Measure(table=STORES, aggregation="count", label="n")]
+    view = seen_by(of_policy(known), reads=reads_document, denied=denied)
+    for question, spec, sql in (
+        ("매장 수", STORES_COUNTED, "SELECT count(*) AS n FROM shop.stores"),
+        ("매장별 매출", SOLD_BY_STORE, f"{BY_SQL}s.id = o.store_id GROUP BY s.id"),
+    ):
+        if reads_document and not denied:
+            found = read_scope(view, spec, question, lambda _: None, [], lambda _: None)
+            assert found.asking is not None and not view._withheld_defaults
+            continue
+        asked, _ = read(view, spec, question)
+        with pytest.raises(PlanRefusal) as refused:
+            compile_plan(view, asked, today_is=T)
+        assert refused.value.code == UNREACHED and refused.value.params == {}
+        with pytest.raises(Unreached) as unreached:
+            held_sql(view, question, reads(sql), sql)
+        assert unreached.value.however
+    # Whose they are said by the asker, they are counted: by a column that they see.
+    if OF_THE_STORES not in denied:
+        north = Condition(table=STORES, column="region", op="=", value="N")
+        spec = STORES_COUNTED.model_copy(update={"filters": [north]})
+        asked, _ = read(view, spec, "지역이 N인 매장 수")
+        plan = compile_plan(view, asked, today_is=T)
+        assert _ran(loaded(SHOP, SOLD), plan.sql) == [(2,)]
+    if OF_THE_ORDERS not in denied:
+        said = STORES_COUNTED.model_copy(update={"scopes": [every("region", "every region")]})
+        asked, _ = read(view, said, "stores of every region")
+        plan = compile_plan(view, asked, today_is=T)
+        assert _ran(loaded(SHOP, SOLD), plan.sql) == [(4,)]
+
+
+def test_one_they_may_read_is_held_and_said_as_it_was_on_the_tables_it_reaches():
+    """That the stores have its kind of column is kept from them; what the default says is not."""
+    known = SHOP.model_copy(
+        update={"terms": [ours(refers=shop_refers(ORDERS))], "concepts": [KINDS]}
     )
-    asked, _ = read(view, spec, "매장 수")
-    with pytest.raises(PlanRefusal) as refused:
-        compile_plan(view, asked, today_is=T)
-    assert refused.value.code == UNREACHED
-    with pytest.raises(Unreached) as unreached:
-        held_sql(view, "매장 수", {STORES}, "SELECT count(*) AS n FROM shop.stores")
-    assert unreached.value.however
+    view = seen_by(known, denied=(OF_THE_STORES,))
+    assert view._withheld_defaults and [t.term for t in view.terms] == [OUR_COMPANY]
+    sold = SOLD_BY_STORE.model_copy(update={"dimensions": []})
+    asked, noted = read(view, sold, "매출은?")
+    assert codes(noted) == ["scope.default_filter"] and asked.defaulted == [OUR_COMPANY]
+    assert asked == with_default_filters(seen_by(known), sold, "매출은?")
+    # SQL another path writes without it is refused by what they are told of it, as anyone's is.
+    loose = "SELECT sum(amount) AS s FROM shop.orders"
+    assert held_sql(view, "매출은?", {ORDERS}, loose) == loose
+    assert ORDERS not in withheld_defaults.to_writer(view, {ORDERS, STORES})
+
+
+def test_another_they_may_read_that_does_not_reach_a_table_is_asked_of_as_it_was():
+    """What is kept of one says nothing of another: whose the stores are is asked by the one that
+    does not reach them, and the other is held."""
+    region = ours(refers=shop_refers(ORDERS))
+    first = ours(refers=[TermRef(table=STORES, column="id", values=["1"])])
+    hidden = first.model_copy(update={"term": WORD, "source": f"{POLICY}#1"})
+    view = seen_by(SHOP.model_copy(update={"terms": [region, hidden], "concepts": [KINDS]}))
+    found = read_scope(view, STORES_COUNTED, "매장 수", lambda _: None, [], lambda _: None)
+    assert found.asking is not None and says_none(found.asking)
+    count = "SELECT count(*) AS n FROM shop.stores"
+    assert _ran(loaded(SHOP, SOLD), held_sql(view, "매장 수", {STORES}, count)) == [(1,)]
 
 
 # A writer that looks at the data, and one told to write again.

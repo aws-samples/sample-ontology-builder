@@ -501,7 +501,7 @@ export default {
     default_withheld:
       'Only the rows that meet a default condition set for this project were counted. You do not have access to that condition, so the SQL and the explanation do not show it.',
     default_withheld_unreached:
-      'A default condition set for this project could not be applied to every figure of this question, so it was not answered without it. You do not have access to that condition, so it is not shown.',
+      'A default condition set for this project could not be applied to every figure of this question, so it was not answered without it. The reason involves something you do not have access to, so it is not shown in full.',
     default_withheld_unapplied:
       'The default condition set for this project was not applied to this answer, so rows that do not meet it may be counted. You do not have access to that condition, so it is not shown.',
     previous_left_out:

@@ -203,6 +203,7 @@ A default filter is the one exception. An editor sets it for everyone who asks, 
 - Its name, and which column and values it is of, are in no prompt, no note and no answer. The SQL shown is the SQL without it.
 - A question that asks for other rows of that column (another value, all of them, a figure for each) lifts it, as it does for anyone. The word that the filter is called by does not, because the member is not shown that word.
 - Where it cannot be held on every row counted, the question is not answered without it (`scope.default_withheld_unreached`).
+- A question can read a table that has the same kind of column but that the filter says nothing of. A member who sees all of this is asked which rows to count. A member who does not cannot be asked, so the question is not answered, for the same reason.
 
 The same is done for a default filter on a column kept from the member. Only the QuerySpec path answers a question on such a table.
 

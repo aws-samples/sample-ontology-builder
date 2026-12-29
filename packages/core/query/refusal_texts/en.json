@@ -234,7 +234,7 @@
   "held.unknown": "The reading referred to a definition ({{definition}}) this conversation does not hold, so it was not calculated.",
   "held.unapplied": "'{{term}}' has a definition given in this conversation, but the reading computed it another way, so it was not answered. Please ask as defined, or give the definition again.",
   "definition.unplaced": "A reference to a definition ({{at}}) was left in the spec unexpanded, so it was not calculated.",
-  "scope.default_withheld_unreached": "A default condition set for this project could not be applied to every figure of this question, so it was not answered without it. You do not have access to that condition, so it is not shown.",
+  "scope.default_withheld_unreached": "A default condition set for this project could not be applied to every figure of this question, so it was not answered without it. The reason involves something you do not have access to, so it is not shown in full.",
   "metric.sense_missing": "{{metric}}: no metric counts it as {{sense}} (only as {{have}}).",
   "sense.event_period": "{{measure}}: a value of a table of events counts only what happened in the period; no metric counts it as {{sense}}.",
   "sense.no_time": "{{measure}} has no date or time to read a period by.",

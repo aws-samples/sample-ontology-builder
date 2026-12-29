@@ -35,7 +35,7 @@ are of that table no more, that is said (scope.default_withheld_unapplied).
 """
 
 import json
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import TYPE_CHECKING
@@ -66,14 +66,14 @@ class Withheld:
     """One such default: the term by a name that says nothing (its other words, those the person
     sees it by), its refers on their tables; `unseen`: those of them that are not in their view;
     `columns`: those of its columns that are kept from them; `beside`: the name of the term as
-    they see it, where they see something of it; `uncovered`: the tables they read that it does
-    not reach, though they hold its kind of column (default_filter.uncovered)."""
+    they see it, where they see something of it; `uncovered`: the columns of its kind on tables
+    they read that it does not reach (default_filter.uncovered), theirs to read or not."""
 
     term: TermKnowledge
     unseen: frozenset[tuple[str, str]]
     columns: tuple[tuple[str, ColumnKnowledge], ...] = ()
     beside: str = ""
-    uncovered: frozenset[str] = frozenset()
+    uncovered: tuple[TermRef, ...] = ()
 
 
 def is_name(term: str) -> bool:
@@ -110,12 +110,13 @@ def _plain(
 
 def withheld(whole: KnowledgeSnapshot, view: KnowledgeSnapshot) -> tuple[Withheld, ...]:
     """The default filters of `whole` that are not wholly in `view`, a person's view of it, on the
-    tables they read. A table kept from them they ask nothing of."""
+    tables they read: a refer of one, or that it does not reach another of those tables (they are
+    asked nothing of it then, and told nothing). A table kept from them they ask nothing of."""
     from core.query.default_filter import default_filters, uncovered
 
     if not (defaults := default_filters(whole)):
         return ()
-    seen = {(t.term, r.table, r.column, tuple(sorted(r.values))) for t, r in default_filters(view)}
+    seen = {(t.term, _where(r)) for t, r in default_filters(view)}
     told = {t.term: t for t in view.terms}
     tables = {t.id: {c.name for c in t.columns} for t in view.tables}
     columns = {t.id: {c.name: c for c in t.columns} for t in whole.tables}
@@ -125,10 +126,10 @@ def withheld(whole: KnowledgeSnapshot, view: KnowledgeSnapshot) -> tuple[Withhel
             by_term.setdefault(term.term, (term, []))[1].append(ref)
     found = []
     for term, refers in by_term.values():
-        unseen = [
-            r for r in refers if (term.term, r.table, r.column, tuple(sorted(r.values))) not in seen
-        ]
-        if not unseen:
+        unseen = [r for r in refers if (term.term, _where(r)) not in seen]
+        missed = tuple(r for r in uncovered(whole, term) if r.table in tables)
+        theirs = uncovered(view, told[term.term]) if term.term in told else []
+        if not unseen and {*map(_where, missed)} <= {*map(_where, theirs)}:
             continue
         kept_from = tuple(
             (r.table or "", columns[r.table or ""][r.column or ""])
@@ -141,12 +142,14 @@ def withheld(whole: KnowledgeSnapshot, view: KnowledgeSnapshot) -> tuple[Withhel
                 unseen=frozenset((r.table or "", r.column or "") for r in unseen),
                 columns=kept_from,
                 beside=term.term if term.term in told else "",
-                uncovered=frozenset(
-                    r.table for r in uncovered(whole, term) if r.table and r.table in tables
-                ),
+                uncovered=missed,
             )
         )
     return tuple(found)
+
+
+def _where(ref: TermRef) -> tuple[str | None, str | None, tuple[str, ...]]:
+    return ref.table, ref.column, tuple(sorted(ref.values))
 
 
 def _to_decide(held: Iterable[Withheld]) -> list[Withheld]:
@@ -228,11 +231,13 @@ def as_decided(
     the question lifts it, as is one whose table it reads no more (default_filter.left_behind)."""
     from core.query.default_filter import (
         _decided,
+        _held_to,
         _placed,
         _reads,
+        _role_held,
         counted_without,
+        kept_defaults,
         left_behind,
-        uncovered_reads,
     )
 
     spec = without(spec)
@@ -268,12 +273,17 @@ def as_decided(
             left = any(is_name(t) and t not in holds for t in behind)
         except Unreached:
             left = False  # not held as it was: nothing to say of it
-    unreached = any(t.term in ours for t, _ in uncovered_reads(known, asked, question, widened))
-    if holds and not unreached:
-        # Its column there is kept from them too: nothing in their view tells it is not reached.
-        read = _reads(known, asked)
-        unreached = any(ours[t].columns and ours[t].uncovered & read for t in holds)
-    if unreached:
+    # A table read that one the question keeps does not reach: who reads it all is asked whose
+    # its rows are before any is counted (default_filter.uncovered_reads), these cannot be.
+    read = _reads(known, asked)
+    kept = {term.term for term, _ in kept_defaults(known, question, asked, widened)}
+    if any(
+        ref.table in read
+        and not _held_to(known, asked, ours[t].term, ref)
+        and not _role_held(known, asked, ref)
+        for t in kept & ours.keys()
+        for ref in ours[t].uncovered
+    ):
         holds.append(_UNREACHED)
     if holds:
         spec = spec.model_copy(update={"defaulted": [*spec.defaulted, *holds]})
@@ -426,23 +436,25 @@ def notes(spec: QuerySpec, code: str = APPLIED) -> list[Note]:
 
 def _kept(
     known: KnowledgeSnapshot,
-    ours: Collection[str],
+    ours: Mapping[str, Withheld],
     question: str,
     tables: Collection[str],
     sql: str,
     used_terms: list[str],
-) -> list[TermRef]:
-    """Where `sql` leaves out one of `ours` that its question keeps. What lifts one is as for any
-    default SQL reads (default_filter._judged), but of its own column alone: a column of its name
-    in another table, held to a value, lifts nothing. It is left out where a read of its table is
-    not held to its values there (_held_where_read): a table read twice and held once counts the
-    rows of the other read whoever's they are."""
+) -> list[tuple[str, TermRef]]:
+    """Where `sql` leaves out one of `ours` that its question keeps, by what they do not see of
+    it (what they do is held as any other is). What lifts one is as for any default SQL reads
+    (default_filter._judged), but of its own column alone: a column of its name in another table,
+    held to a value, lifts nothing. It is left out where a read of its table is not held to its
+    values there (_held_where_read): a table read twice and held once counts the rows of the
+    other read whoever's they are."""
     from core.query.default_filter import _named_other, _sql_held, default_filters
 
     left: list[tuple[str, TermRef]] = []
     lifted: set[str] = set()
     for term, ref in default_filters(known):
-        if term.term not in ours or ref.table not in tables:
+        unseen = ours[term.term].unseen if term.term in ours else frozenset()
+        if not unseen or ref.table not in tables:
             continue
         if _named_other(known, term, ref, question, used_terms):
             lifted.add(term.term)
@@ -452,10 +464,12 @@ def _kept(
         _, named, other = _sql_held(tree.sql(dialect="trino"), ref.column or "", names)
         if other or any(found != sorted(ref.values) for found in named):
             lifted.add(term.term)
-        elif not all(_held_where_read(read, ref) for read in _reads_of(tree, names)):
+        elif (ref.table, ref.column) in unseen and not all(
+            _held_where_read(read, ref) for read in _reads_of(tree, names)
+        ):
             left.append((term.term, ref))
     # Lifted on one of its columns, a term is lifted on all (default_filter._per_term).
-    return [ref for name, ref in left if name not in lifted]
+    return [(name, ref) for name, ref in left if name not in lifted]
 
 
 def _reads_of(tree: exp.Expr, names: Collection[str]) -> list[exp.Table]:
@@ -471,8 +485,8 @@ def _held_where_read(read: exp.Table, ref: TermRef) -> bool:
     select = read.parent_select
     where = select.args.get("where") if select is not None else None
     for part in _conjuncts(where.this if where is not None else None):
-        if not isinstance(part, exp.EQ | exp.In) or _value_list(part) != sorted(ref.values):
-            continue
+        if _value_list(part) != sorted(ref.values):
+            continue  # not held to values, or to others
         sides = [part.this] if isinstance(part, exp.In) else [part.left, part.right]
         if any(
             isinstance(side, exp.Column)
@@ -549,27 +563,20 @@ def _left_in(
     tables: Collection[str],
     sql: str,
     used: list[str],
-) -> tuple[KnowledgeSnapshot, list[TermRef]]:
+) -> tuple[KnowledgeSnapshot, list[tuple[str, TermRef]]]:
     """Where `sql`, reading `tables`, leaves out a withheld default its question keeps (_kept),
     with the knowledge those are read in. Unreached where a table one of them should reach is read
     and it does not (default_filter.uncovered_tables): whose its rows are is not known."""
-    from core.query.default_filter import kept_defaults, uncovered_tables
+    from core.query.default_filter import kept_defaults
 
     held = _to_decide(snapshot._withheld_defaults)
     known, ours = _known(snapshot, held), {w.term.term: w for w in held}
-    if not held:
-        return known, []
-    missing = {t.term for t, _ in uncovered_tables(known, question, set(tables), used)}
     asked = QuerySpec(answerable=True, used_terms=used)
-    for term, _ in kept_defaults(known, question, asked):
-        w = ours.get(term.term)
-        # Its column there is kept from them too: nothing in their view tells it is not reached.
-        if w is not None and w.columns and w.uncovered & {*tables}:
-            missing.add(term.term)
-    if missing & ours.keys():
+    kept = {term.term for term, _ in kept_defaults(known, question, asked)}
+    if any(ref.table in tables for t in kept & ours.keys() for ref in ours[t].uncovered):
         raise Unreached(however=True)
     left = _kept(known, ours, question, tables, sql, used)
-    if any(not (r.column or "").strip("?") for r in left):
+    if any(not (ref.column or "").strip("?") for _, ref in left):
         # A column kept from them is read by the compiler's SQL alone (scoped_sql._with_rules).
         raise Unreached(however=True)
     return known, left
@@ -613,12 +620,9 @@ def held_sql(
         tree = sqlglot.parse_one(sql, dialect="trino")
     except sqlglot.errors.SqlglotError as error:
         raise Unreached from error
-    held: dict[str, set[str]] = {}
-    for w in snapshot._withheld_defaults:
-        for ref in w.term.refers:
-            held.setdefault(ref.table or "", set()).update(r.table or "" for r in w.term.refers)
-    for ref in left:
-        _hold(tree, known, ref, held.get(ref.table or "", set()))
+    own = {w.term.term: {r.table or "" for r in w.term.refers} for w in snapshot._withheld_defaults}
+    for name, ref in left:
+        _hold(tree, known, ref, own[name])
     # A read that is now of a query of its own holds the rules of its rows there.
     runs = protect_row_policies(snapshot, tree.sql(dialect="trino"))
     if _left_in(snapshot, question, tables, runs, used)[1]:
@@ -631,7 +635,7 @@ def to_writer(snapshot: KnowledgeSnapshot, tables: Iterable[str]) -> str:
     it is of, by the names its SQL reads, and how to read them. Neither the column nor a value."""
     from core.knowledge.identifiers import physical_ids
 
-    of = {ref.table for w in snapshot._withheld_defaults for ref in w.term.refers}
+    of = {table for w in snapshot._withheld_defaults for table, _ in w.unseen}
     named = {logical: name for name, logical in physical_ids(snapshot).items()}
     read = ", ".join(sorted(named.get(t, t) for t in {*tables} & of))
     return (
