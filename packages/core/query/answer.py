@@ -7147,7 +7147,9 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             update["reason_shown"] = _off_the_days(
                 update.get("reason_shown", given.reason_shown), claimed, counted
             )
-            return made()
+            recounted = made()
+            recounted._ran = counted.ran
+            return recounted
         update["notes"] = notes
     return made()
 
@@ -7246,6 +7248,8 @@ class _Recount:
     start: date
     end: date
     column_schema: ColumnSchema | None = None
+    # As it ran, where `sql` is not that (Answer._ran).
+    ran: str = ""
 
 
 def _on_counted_days(period: Period, counted: _Recount) -> Period:
@@ -7505,6 +7509,7 @@ def _sql_to_the_data(
             rows=[list(found.rows[0])],
             start=start,
             end=end,
+            ran=runs if runs != sql else "",
         )
         if given.engine == "ontop" and counted.column_schema is not None:
             # This recount keeps the proven output layout and changes date literals
@@ -7655,4 +7660,5 @@ def _to_the_data(
         rows=rendered,
         start=start,
         end=end,
+        ran=ready.sql if withheld_defaults.names(reading.spec) else "",
     )

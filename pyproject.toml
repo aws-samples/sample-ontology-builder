@@ -68,6 +68,7 @@ files = [
     "packages/core/query/spec_attempt.py",
     "packages/core/query/spec_compilation.py",
     "packages/core/query/spec_result.py",
+    "packages/core/query/withheld_defaults.py",
     "packages/core/documents/evidence_index.py",
     "packages/core/analysis/link.py",
     "packages/core/analysis/link_axes.py",

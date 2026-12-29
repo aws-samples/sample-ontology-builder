@@ -270,7 +270,7 @@ def as_decided(
         try:
             of, before = _placed_in(snapshot, edits, _to_decide(_answering(snapshot)))
             behind = {t.term for t, _ in left_behind(of, before, asked, question)}
-            left = any(is_name(t) and t not in holds for t in behind)
+            left = any(is_name(t) for t in behind)
         except Unreached:
             left = False  # not held as it was: nothing to say of it
     # A table read that one the question keeps does not reach: who reads it all is asked whose
@@ -487,7 +487,7 @@ def _held_where_read(read: exp.Table, ref: TermRef) -> bool:
     for part in _conjuncts(where.this if where is not None else None):
         if _value_list(part) != sorted(ref.values):
             continue  # not held to values, or to others
-        sides = [part.this] if isinstance(part, exp.In) else [part.left, part.right]
+        sides = [part.this] if isinstance(part, exp.In) else [part.this, part.expression]
         if any(
             isinstance(side, exp.Column)
             and (side.table, side.name) == (read.alias_or_name, ref.column)
@@ -531,22 +531,34 @@ def _own_column_alone(
 
 
 def _of_it(
-    column: exp.Column, scope: Scope, names: Collection[str], name: str, depth: int = 0
+    column: exp.Column,
+    scope: Scope,
+    names: Collection[str],
+    name: str,
+    looked: set[tuple[int, str]] | None = None,
 ) -> bool:
-    """Whether the column is the table's own, read of it or through what is read of it."""
+    """Whether the column is the table's own, read of it or through what is read of it. `looked`:
+    the columns of what is read looked through already, for one that reads itself again."""
     source = scope.sources.get(column.table)
     if isinstance(source, exp.Table):
         return f"{source.db}.{source.name}".lower() in names and column.name.lower() == name
-    if not isinstance(source, Scope) or depth > 32:
+    looked = set() if looked is None else looked
+    if not isinstance(source, Scope) or (id(source), column.name) in looked:
         return False
+    looked.add((id(source), column.name))
     branches = _branches(source)
     # The branches of a union are read by the names of its first, each by the place it is at.
-    at = [shown.alias_or_name for shown in branches[0].expression.selects].index(column.name)
+    at = [shown.alias_or_name for shown in _shown(branches[0])].index(column.name)
     for branch in branches:
-        made = branch.expression.selects[at].unalias()
-        if isinstance(made, exp.Column) and _of_it(made, branch, names, name, depth + 1):
+        made = _shown(branch)[at].unalias()
+        if isinstance(made, exp.Column) and _of_it(made, branch, names, name, looked):
             return True
     return False
+
+
+def _shown(scope: Scope) -> list[exp.Expr]:
+    """The columns of what is read, in order: of a SELECT, or of rows written in the query."""
+    return list(getattr(scope.expression, "selects", ()))
 
 
 def _branches(scope: Scope) -> list[Scope]:
@@ -645,7 +657,7 @@ def to_writer(snapshot: KnowledgeSnapshot, tables: Iterable[str]) -> str:
     )
 
 
-def _hold(tree: exp.Expr, known: KnowledgeSnapshot, ref: TermRef, own: Collection[str]) -> None:
+def _hold(tree: exp.Expr, known: KnowledgeSnapshot, ref: TermRef, own: set[str]) -> None:
     """Every read of the refer's table held to the default's values: by the WHERE it is read
     under, or, on the side of an outer join that may be empty, before it is joined. `own`: the
     tables the default says whose rows are by a column of their own."""
@@ -705,9 +717,7 @@ def _every_row_read(select: exp.Select, read: exp.Table) -> bool:
     )
 
 
-def _others_kept(
-    known: KnowledgeSnapshot, tree: exp.Expr, read: exp.Table, own: Collection[str]
-) -> bool:
+def _others_kept(known: KnowledgeSnapshot, tree: exp.Expr, read: exp.Table, own: set[str]) -> bool:
     """Whether rows that name a row of the table `read` reads are counted whoever's that is: kept
     by an outer join `read`, or a query it is read in, is on the side of that may be empty. (Every
     sale beside the store it names, where the default says whose the stores are; never every
@@ -719,14 +729,17 @@ def _others_kept(
     ctes = {cte.alias_or_name.lower(): cte for cte in tree.find_all(exp.CTE)}
     of = physical.get(f"{read.db}.{read.name}".lower(), "")
 
-    def tables(source: exp.Expr, deep: int = 0) -> set[str]:
-        found = set()
-        for t in source.find_all(exp.Table):
-            if t.db:
-                found.add(physical.get(f"{t.db}.{t.name}".lower(), ""))
-            elif t.name.lower() in ctes and deep < 32:
-                found |= tables(ctes[t.name.lower()].this, deep + 1)
-        return found - {""}
+    def tables(source: exp.Expr) -> set[str]:
+        found, looked, sources = set[str](), set[str](), [source]
+        while sources:
+            for t in sources.pop().find_all(exp.Table):
+                name = t.name.lower()
+                if t.db:
+                    found.add(f"{t.db.lower()}.{name}")
+                elif name in ctes and name not in looked:
+                    looked.add(name)
+                    sources.append(ctes[name].this)
+        return {physical[name] for name in found & physical.keys()}
 
     left: list[exp.Expr] = [read]
     seen: set[int] = set()
@@ -742,7 +755,7 @@ def _others_kept(
             continue  # read apart, in a condition or a column: none of its rows are joined
         if _may_be_empty(select, at):
             beside = {t for i, s in enumerate(sources) if i != at for t in tables(s)}
-            if any(of in _named_rows(known, t, "") for t in beside - {*own, of}):
+            if any(of in _named_rows(known, t, "") for t in beside - own):
                 return True
         query: exp.Expr = select
         while isinstance(query.parent, exp.SetOperation):

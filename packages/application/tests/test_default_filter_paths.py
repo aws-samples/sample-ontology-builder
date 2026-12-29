@@ -12,6 +12,8 @@ from core.analysis.athena import QueryResult
 from core.knowledge.model import TermKnowledge, TermRef
 from core.query.answer import answer
 from core.query.direct import answer_directly
+from core.query.firewall import DataScope, visible
+from core.query.notes import note
 from core.query.path import Path as AnswerPath
 from core.query.path import PathAnswer
 from core.query.spec import StatedScope
@@ -146,6 +148,42 @@ def test_each_path_only_counts_the_requested_customer(database, path):
     assert result.status == "answered", result.message
     assert result.rows == [["236"]]
     assert len(ran) == 1 and "customer-a" in ran[0]
+
+
+def unread():
+    """What one who may not read the document that says the default sees."""
+    [said] = known().terms
+    terms = [said.model_copy(update={"source": "document:policy#1"})]
+    return visible(
+        known().model_copy(update={"terms": terms}), DataScope(tables=frozenset({TABLE}))
+    )
+
+
+@pytest.mark.parametrize("path", ["ontop", "direct"])
+def test_one_its_asker_may_not_read_is_in_what_runs_and_in_nothing_said(database, path):
+    ran = []
+    run_sql = runner(database, ran)
+    if path == "ontop":
+        result = ontop(SQL, run_sql)(QUESTION, unread())
+    else:
+        client, more = Writing(SQL), {"model_id": "test", "run_sql": run_sql, "today": DAY}
+        result = answer_directly(QUESTION, unread(), client=client, **more)
+    assert result.status == "answered", result.message
+    assert result.rows == [["236"]] and ran == [result.ran]
+    assert "'customer-a'" in result.ran and "customer-a" not in result.model_dump_json()
+    # Asked of every customer, it is none's: what runs is what is shown.
+    with reading([StatedScope(reading="every", of="고객사", quote="전체 고객사")]):
+        wider = ontop(SQL, run_sql)("전체 고객사 " + QUESTION, unread())
+    assert wider.rows == [["1664"]] and wider._ran == "" and wider.ran == wider.sql
+
+
+def test_ontop_sql_it_cannot_be_added_to_never_reaches_the_database(database):
+    ran = []
+    sampled = SQL.replace("dw.licenses", "dw.licenses TABLESAMPLE BERNOULLI (50)")
+    result = ontop(sampled, runner(database, ran))(QUESTION, unread())
+    assert result.status == "not_answerable" and result.rows == [] and ran == []
+    assert result.failure_code == "scope.default_filter_unapplied"
+    assert result.message == note("scope.default_withheld_unreached").text
 
 
 @pytest.mark.parametrize("path", ["ontop", "direct"])
