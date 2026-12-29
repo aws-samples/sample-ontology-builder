@@ -304,6 +304,64 @@ def test_only_the_persons_explicit_filter_can_name_the_other_value(agent):
         assert within_scope(item, scope, names).withheld == CONDITION
 
 
+@pytest.mark.parametrize(
+    "value,words",
+    [
+        ("남부", "남부의 건수"),
+        ("남부", "남부와 북부를 비교해 줘"),
+        ("南区", "北区と南区の件数"),
+        ("Harbour", "harbour의 건수"),
+        ("Harbour", "How many at HARBOUR?"),
+    ],
+)
+@pytest.mark.parametrize("agent", [False, True])
+def test_the_persons_own_filter_survives_particles_and_letter_case(value, words, agent):
+    from application.questions.answer_scope import CONDITION, relations, within_scope
+    from core.query.spec import Condition
+
+    scope, names = _region("East"), relations(_knowledge())
+    sql = f"SELECT count(*) FROM db.notes WHERE region = '{value}'"
+    item = _requested(sql, words, agent=agent)
+    item.answer.spec.filters = [Condition(table="db.notes", column="region", op="=", value=value)]
+    assert within_scope(item, scope, names).answer == item.answer
+    # The same value on a private relationship is still not the person's filter.
+    item.answer.sql = _sql(f"n.region = '{value}'")
+    assert within_scope(item, scope, names).withheld == CONDITION
+
+
+@pytest.mark.parametrize(
+    "value,words",
+    [
+        ("남부", "동남부의 건수"),
+        ("남부", "남부지점의 건수"),
+        ("남부", "남부의료원 건수"),
+        ("南区", "北区と南区役所の件数"),
+        ("南区", "東南区の件数"),
+        ("북부지점", "북부 지점의 건수"),
+        ("Harbour", "Outer-Harbour"),
+        ("Harbour", "Harbour.Group"),
+        ("Harbour", "HARBOUR_2"),
+        ("Harbour", "at Harbours"),
+        ("Harbour", "myHarbour의 건수"),
+        ("IN", "How many in total?"),
+        ("ABC", "abc의 건수"),
+        ("AB11", "ab11의 건수"),
+        ("South", "\N{LATIN SMALL LETTER LONG S}outh"),
+        ("H", "Harbour의 건수"),
+        ("61", "61.5"),
+    ],
+)
+def test_a_code_or_a_part_of_a_longer_name_does_not_reveal_the_stored_value(value, words):
+    from application.questions.answer_scope import CONDITION, relations, within_scope
+    from core.query.spec import Condition
+
+    sql = f"SELECT count(*) FROM db.notes WHERE region = '{value}'"
+    item = _requested(sql, words)
+    item.answer.spec.filters = [Condition(table="db.notes", column="region", op="=", value=value)]
+    shown = within_scope(item, _region("East"), relations(_knowledge()))
+    assert shown.withheld == CONDITION and shown.answer is None
+
+
 def test_only_a_visible_project_default_for_the_same_column_keeps_an_implicit_filter():
     from application.questions.answer_scope import CONDITION, relations, within_scope
     from core.knowledge.model import TermKnowledge, TermRef

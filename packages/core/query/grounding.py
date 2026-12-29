@@ -7,6 +7,7 @@ from typing import Any
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.prompts import text
+from core.query.names_said import KOREAN_PARTICLE
 
 
 def rules() -> str:
@@ -56,7 +57,7 @@ def _spans(text: str, word: str) -> list[tuple[int, int]]:
     if not word:
         return []
     pattern = r"(?<![\w])" + r"\s*".join(re.escape(w) for w in word.split())
-    pattern += r"(?=$|[^\w]|(?:은|는|이|가|을|를|의|에서|에|으로|로|와|과|도|만)(?:$|[^\w]))"
+    pattern += rf"(?=$|[^\w]|{KOREAN_PARTICLE}(?:$|[^\w]))"
     return [match.span() for match in re.finditer(pattern, text)]
 
 

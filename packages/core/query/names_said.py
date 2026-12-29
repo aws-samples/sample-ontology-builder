@@ -20,6 +20,31 @@ from os.path import commonprefix
 # "추가 입력").
 SPACED = 4
 
+# Korean particles attached to a word, also used in grounding._spans.
+KOREAN_PARTICLE = r"(?:은|는|이|가|을|를|의|에서|에|으로|로|와|과|도|만)"
+_SHORT_CODE = 3
+# Hiragana between Japanese names serves as a word boundary. Adjacent ideographs
+# and katakana can still be part of a longer name.
+_JAPANESE_NAME = re.compile(r"[々ァ-ヺー\u3400-\u9fff\uf900-\ufaff]")
+
+
+def explicit_code(value: str, text: str) -> bool:
+    """A stored value the reader wrote. Unlike Names (used to hide possible mentions),
+    this cannot accept parts of a longer name or changes in spacing or punctuation.
+    Keep identifiers and short codes case sensitive, even beside a particle."""
+    if not value.strip():
+        return False
+    literal = re.escape(value)
+    if value.isascii() and len(value) > _SHORT_CODE and value.isalpha():
+        literal = f"(?ai:{literal})"
+    before, after = r"(?<![\w.-])", r"(?![\w.-])"
+    if _JAPANESE_NAME.fullmatch(value[0]):
+        before = rf"(?:{before}|(?<=[ぁ-ゖ]))"
+    if _JAPANESE_NAME.fullmatch(value[-1]):
+        after = rf"(?:{after}|(?=[ぁ-ゖ]))"
+    return re.search(rf"{before}{literal}{KOREAN_PARTICLE}?{after}", text) is not None
+
+
 # Latin letters, with their marks, and digits.
 _LATIN = r"A-Za-z0-9\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u1e00-\u1eff"
 _IN_LATIN = re.compile(rf"(?:[{_LATIN}]|[\W_])+")
@@ -59,7 +84,7 @@ class Names:
         longer = []
         for code in codes:
             code = " ".join(code.split())
-            if code and in_latin(code) and len(code) <= 3:
+            if code and in_latin(code) and len(code) <= _SHORT_CODE:
                 short.add(code)
             else:
                 longer.append(code)

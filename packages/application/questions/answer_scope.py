@@ -29,7 +29,6 @@ opening on a question, the turns a follow-up is read in the light of.
 """
 
 import logging
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -52,6 +51,7 @@ from core.query.column_schema import read_schema
 from core.query.definitions_read import UNVERIFIABLE, field_sources_current
 from core.query.execution_trace import fingerprint
 from core.query.firewall import EVERYTHING, DataScope, Refused, _check_bound
+from core.query.names_said import explicit_code
 from core.query.notes import Note
 from core.query.path import Fallthrough
 from core.query.row_scope import row_view, rows_stored, unheld
@@ -322,9 +322,7 @@ def _asked_filters(question: Question) -> set[tuple[str, str]]:
         if not isinstance(f, Condition) or f.op not in ("=", "in"):
             continue
         for value in f.value if isinstance(f.value, list) else [f.value]:
-            if value.strip() and re.search(
-                r"(?<![\w.-])" + re.escape(value) + r"(?![\w.-])", words
-            ):
+            if explicit_code(value, words):
                 asked.add((f"{f.table}.{f.column.lower()}", value))
     return asked
 
