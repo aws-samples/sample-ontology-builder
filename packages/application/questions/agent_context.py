@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from copy import deepcopy
 from typing import Any
 
-from mcp_contract.model_data import model_data
+from mcp_contract.model_data import compact_split, model_data
 
 from application.questions.agent_choices import grounds_of
 from application.questions.agent_words import RESULT, tool_results, untrusted
@@ -153,6 +153,10 @@ def model_result(value: dict[str, Any], maximum: int) -> dict[str, Any]:
     value = model_data(value)
     if size(value) <= maximum:
         return value
+    if _scoped_parts(value):
+        value = compact_split(value)
+        if size(value) <= maximum:
+            return value
     # A part is left out only where the parts, however short, do not fit together.
     shown = _shortened(value, maximum, KEPT_ENTRIES) or _shortened(value, maximum, frozenset())
     if shown is not None:
@@ -174,6 +178,12 @@ def model_result(value: dict[str, Any], maximum: int) -> dict[str, Any]:
     }
 
 
+def _scoped_parts(value: dict[str, Any]) -> bool:
+    return value.get("status") == "split" and any(
+        isinstance(p, dict) and p.get("part_question") for p in value.get("part_results") or []
+    )
+
+
 def _shortened(
     value: dict[str, Any], maximum: int, entries: frozenset[str]
 ) -> dict[str, Any] | None:
@@ -182,14 +192,21 @@ def _shortened(
     shown = deepcopy(value)
     cuts: list[dict[str, Any]] = []
     shown["host_truncated"] = {"note": SHORTENED, "cuts": cuts}
+    scoped = _scoped_parts(value)
+    # First keep the question and explanation together for each calculation.
+    # Longer pairs can then give up their tails before we lose entire rows.
     only = EXPLAINS if size(shown) - maximum < _explaining(shown) else frozenset[str]()
+    if scoped:
+        only = EXPLAINS - {"reason"}
     for _ in range(200):
         over = size(shown) - maximum
         if over <= 0:
             return shown
         found = _largest(shown, entries, only)
         if found is None and only:
-            only = frozenset()
+            only = (
+                frozenset({"reason", "part_question"}) if scoped and "sql" in only else frozenset()
+            )
             continue
         if found is None:
             return None
@@ -215,6 +232,8 @@ def _shortened(
             # Escaped JSON can take more bytes than the text; the next round cuts again.
             encoded = text.encode()
             kept_text = encoded[: max(0, len(encoded) - max(over, 16))].decode(errors="ignore")
+            if scoped and key in {"reason", "part_question"} and len(kept_text) < 120:
+                kept_text = text[:120]
             keep = len(kept_text)
             container[key] = kept_text + "…"
             cut = next((c for c in cuts if c["at"] == at and "of_chars" in c), None)

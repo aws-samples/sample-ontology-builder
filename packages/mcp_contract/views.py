@@ -88,6 +88,7 @@ def answer_view(
     *,
     offset: int = 0,
     limit: int = MAX_ROWS,
+    chat: bool = False,
 ) -> dict[str, Any]:
     answer = question.get("answer") or {}
     found: dict[str, Any] = {
@@ -177,6 +178,31 @@ def answer_view(
     if question.get("parts"):
         found["parts"] = question["parts"]
         found["next_action"] = "Call get_question for each part ID."
+    # A split's requested scope comes only from this child's scoped API read.
+    # Never recover a removed question from the parent plan or a saved answer.
+    if (
+        chat
+        and question.get("parent_id")
+        and not question.get("projection_scope")
+        and not question.get("cancel_requested")
+        and question["status"] not in {"running", "cancelled"}
+        and isinstance(words := question.get("question"), str)
+        and words.strip()
+    ):
+        found["part_question"] = words[:2000]
+        if len(words) > 2000:
+            found["part_question_truncated"] = True
+        # A diagnostic plan on a fallback answer need not describe the SQL it ran.
+        if question["status"] == "answered":
+            tables = [
+                row["label"]
+                for row in (answer.get("read") or {}).get("tables") or []
+                if isinstance(row, dict) and isinstance(row.get("label"), str) and row["label"]
+            ]
+            if tables:
+                found["tables_read"] = [label[:100] for label in tables[:8]]
+                if len(tables) > 8 or any(len(label) > 100 for label in tables):
+                    found["tables_read_truncated"] = True
     if not answer:
         return bounded(found)
     notes = answer.get("notes") or []

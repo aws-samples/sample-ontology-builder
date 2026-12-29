@@ -138,7 +138,7 @@ async def project_client(
     ) as api_client:
         # Actual SDK client: tool validation, errors and resources are shared with HTTP MCP.
         # No cache may outlive a scope change; no elicitation may replay a mutating call.
-        server = build_server(KnoriaApi(api_client), wait_s=0)
+        server = build_server(KnoriaApi(api_client), wait_s=0, chat=agent is not None)
         realtime = cast(Runtime | None, getattr(api.state, "realtime", None))
         failure: BaseException | None = None
         async with Client(server, cache=None, input_required_max_rounds=0) as client:

@@ -54,7 +54,7 @@ SNAPSHOT = {
 }
 
 
-def serve(questions):
+def serve(questions, *, chat=False):
     """The Knoria API: a question is running once, then answered or asked back."""
     seen = []
 
@@ -76,7 +76,7 @@ def serve(questions):
         return httpx.Response(200, json=questions.pop(0))
 
     client = httpx.AsyncClient(base_url="http://knoria", transport=httpx.MockTransport(handle))
-    return build_server(KnoriaApi(client), wait_s=10), seen
+    return build_server(KnoriaApi(client), wait_s=10, chat=chat), seen
 
 
 def call(server, name, **arguments):
@@ -136,6 +136,35 @@ def test_a_question_is_answered_with_the_sql_knoria_compiled():
     assert found["sql"].startswith("SELECT")
     assert found["notes"] == ["테스트 유저는 뺐습니다."]
     assert json.loads(seen[0][2]) == {"question": "7월 매출"}
+
+
+def test_the_private_chat_reads_a_part_from_its_own_response_without_a_new_tool_argument():
+    part = {
+        "id": "child",
+        "parent_id": "parent",
+        "question": "Count completed jobs",
+        "status": "answered",
+        "answer": {
+            "engine": "direct",
+            "columns": ["Completed"],
+            "rows": [["4"]],
+            "spec": {"period": {"start": "2026-03-01"}},
+            "read": {"tables": [{"id": "db.jobs", "label": "Jobs"}]},
+            "reason_shown": "Only completed jobs.",
+        },
+    }
+    public, _ = serve([part])
+    internal, reads = serve([part], chat=True)
+    for server in (public, internal):
+        tool = next(t for t in anyio.run(server.list_tools) if t.name == "get_question")
+        assert "chat" not in tool.input_schema["properties"]
+    args = {"project_id": "p1", "question_id": "child"}
+    common = call(public, "get_question", **args)
+    assert "part_question" not in common and "tables_read" not in common
+    seen = call(internal, "get_question", **args)
+    assert seen == {**common, "part_question": part["question"], "tables_read": ["Jobs"]}
+    assert seen["period"] is None and seen["reason"] == "Only completed jobs."
+    assert len(reads) == 1
 
 
 def test_asked_back_the_options_come_back_and_a_choice_is_a_reply():

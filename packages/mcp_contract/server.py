@@ -120,7 +120,9 @@ ByteOffset = Annotated[int, Field(ge=0, le=MAX_DATA_BYTES)]
 Revision = Annotated[str, Field(max_length=64)]
 
 
-def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> MCPServer[Any]:
+def build_server(
+    api: Api, *, wait_s: float = ANSWER_WAIT_S, chat: bool = False, **options: Any
+) -> MCPServer[Any]:
     server = MCPServer("knoria", instructions=instructions(), **options)
 
     async def wait(project_id: str, question: dict[str, Any]) -> dict[str, Any]:
@@ -446,7 +448,7 @@ def build_server(api: Api, *, wait_s: float = ANSWER_WAIT_S, **options: Any) -> 
         the stored rows; read only the pages the answer needs. Its uri is the complete data, for
         display or programs."""
         question = await api.get(project_path(project_id) + f"/questions/{segment(question_id)}")
-        return answer_view(project_id, question, offset=row_offset, limit=row_limit)
+        return answer_view(project_id, question, offset=row_offset, limit=row_limit, chat=chat)
 
     @server.tool(annotations=ASK)
     @limited

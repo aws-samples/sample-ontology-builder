@@ -11,6 +11,59 @@ from typing import Any
 NOTE_LISTS = ("notes", "data_coverage")
 
 
+def compact_split(value: dict[str, Any]) -> dict[str, Any]:
+    """Make room for a split's rows and scope before shortening any content.
+
+    Omit transport and job details, empty optional fields and false flags.
+    Keep explicit counts (including zero), empty rows, paging and cut signals.
+    """
+    metadata = {
+        "model_id",
+        "stage",
+        "step",
+        "finished_at",
+        "elapsed_ms",
+        "billed_bytes",
+    }
+    optional = {
+        "message",
+        "column_readings",
+        "column_extremes",
+        "row_offset",
+        "sql_truncated",
+        "cancel_requested",
+        "notes_truncated",
+        "preview_clipped",
+        "evidence_truncated",
+        "period",
+        "partitions_read",
+        "data_coverage",
+        "notes",
+        "evidence",
+        "sql",
+        "reason",
+    }
+
+    def lean(item: dict[str, Any]) -> dict[str, Any]:
+        return {
+            k: v
+            for k, v in item.items()
+            if k not in metadata
+            and (k not in optional or v)
+            and not (
+                item is not value and k in {"project_id", "conversation_id"} and v == value.get(k)
+            )
+        }
+
+    return {
+        **lean(value),
+        "part_results": [
+            lean(part) if isinstance(part, dict) and part.get("part_question") else part
+            for part in value["part_results"]
+        ],
+    }
+
+
 def _worded(notes: list[Any]) -> list[Any]:
     """`notes` without the values a note's own words already say: those are for a screen to
     say it again in another language, and half of what the notes take."""

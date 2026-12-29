@@ -70,6 +70,59 @@ def test_a_running_job_directs_the_agent_to_read_its_id():
     assert found["conversation_id"] == "c"
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"withheld": "access.narrowed"},
+        {"projection_scope": "masked"},
+        {"cancel_requested": True},
+        {"status": "cancelled"},
+        {"status": "running"},
+        {"parent_id": ""},
+        {"question": ""},
+    ],
+)
+def test_no_part_context_is_restored_for_a_restricted_or_ineligible_child(change):
+    child = question(
+        [["2"]], read={"tables": [{"label": "Private labels"}]}, question="Private original"
+    )
+    child.update(parent_id="parent", question="Private question")
+    child.update(change)
+    normal = answer_view("p", child)
+    assert answer_view("p", child, chat=True) == normal
+    assert "Private" not in json.dumps(normal)
+
+
+@pytest.mark.parametrize("long", [False, True])
+def test_the_chat_budget_keeps_the_part_question_explanation_and_rows_ahead_of_large_sql(long):
+    from application.questions.agent_context import model_result, size
+
+    parts = []
+    for i in range(4):
+        words = f"조건 {i}의 작업 수 " + ("긴 질문 " * 600 if long else "")
+        child = question(
+            [[str(i)]],
+            sql="SELECT " + "x" * 6000,
+            reason_shown=f"조건 {i}의 완료 작업만 포함. " + "설명 " * (600 if long else 80),
+            read={"tables": [{"label": "작업"}]},
+        )
+        child.update(id=f"item-{i}", parent_id="parent", question=words)
+        parts.append(answer_view("p", child, chat=True))
+    value = {"status": "split", "part_results": parts}
+    shown = model_result(value, 12_000)
+    assert size(shown) <= 12_000 and len(shown["part_results"]) == len(parts)
+    for part, source in zip(shown["part_results"], parts, strict=True):
+        assert part["rows"] == source["rows"] and part["columns"] == source["columns"]
+        assert part["tables_read"] == ["작업"]
+        for field in ("part_question", "reason"):
+            if long:
+                assert part[field].startswith(source[field][:120])
+            else:
+                assert part[field] == source[field]
+        assert source["sql"].endswith("x" * 6000)
+    assert any(c["at"].endswith(".sql") for c in shown["host_truncated"]["cuts"])
+
+
 def test_a_fallback_result_does_not_claim_the_failed_specs_period_as_its_own():
     period = {"start": "2026-10-11", "end": "2026-10-11"}
     reads = [{"table": "shop.users", "key": "day", "start": "2026-07-03", "end": "2026-07-03"}]

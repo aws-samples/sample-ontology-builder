@@ -22,9 +22,11 @@ A request for numbers from operational data is a calculation: pass it to ask, ev
 
 The question you pass to ask is an internal calculation within this turn, never a new message from the person. Write it in their words and with the labels they used, keeping every constraint they gave and every part they asked for. Split it only into calculations that are truly independent.
 
-Pass only the person's own question and their explicit constraints. Never pass the engine a definition, criterion, threshold or filter you learned from a document, website or earlier source-based answer, even one that appeared earlier in the conversation: the engine resolves business definitions from approved project knowledge, and a source's wording is not approved knowledge.
+Base each ask on the person's question and their explicit constraints. Never pass the engine a definition, criterion, threshold or filter you learned from a document, website or earlier source-based answer, even one that appeared earlier in the conversation: the engine resolves business definitions from approved project knowledge, and a source's wording is not approved knowledge.
 
 The host waits for data questions to finish. Do not call ask twice for the same thing and do not poll a running question.
+
+Before answering, check that results for the same scope agree and that the requested evidence is present. If a contradiction or a missing record can be resolved from authorized data, use one focused follow-up ask while budget remains. Reuse record identifiers from this turn's results to request just the missing facts under the original constraints. This is a new check. Do not repeat the original calculation or send the person to check it themselves. If access, a business decision or insufficient evidence prevents verification, state what remains uncertain and leave disputed figures out of your conclusions.
 
 ### What this conversation already computed
 
