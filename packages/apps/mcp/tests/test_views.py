@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 
 import pytest
 from mcp_contract.views import answer_view
@@ -62,6 +63,86 @@ def test_evidence_and_split_ids_survive_the_mcp_view():
     found = answer_view("p", q)
     assert found["parts"] == ["q-a", "q-b"]
     assert "part ID" in found["next_action"]
+
+
+def _disputed():
+    sql = "SELECT private_total FROM sales"
+    note = dict(
+        engine="direct", kind="doubted", code="part.unconfirmed", sql=sql, reason="private input"
+    )
+    child = question(
+        [["645.13"], ["654.32"]],
+        engine="direct",
+        sql=sql,
+        message="private total",
+        reason_shown="private formula",
+        evidence=[{"quote": "private source"}],
+        read={"tables": [{"label": "private table"}]},
+        fallthrough=[None, note, {"kind": "unknown"}],
+    )
+    child.update(parent_id="parent", question="private question")
+    return child
+
+
+@pytest.mark.parametrize("chat", [False, True])
+def test_a_disputed_comparison_is_no_evidence_on_any_page_or_later_turn(chat):
+    from application.questions.agent_figures import earlier_results, stored_table
+
+    child = _disputed()
+    before = deepcopy(child)
+    for offset in (0, 1):
+        assert answer_view("p", child, offset=offset, limit=1, chat=chat) == {
+            "project_id": "p",
+            "question_id": "q",
+            "conversation_id": "c",
+            "status": "unverified",
+            "message": "",
+            "unconfirmed": True,
+        }
+    assert earlier_results("p", [child], 8000) == []
+    assert stored_table("p", child) is None
+    assert child == before
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"engine": "queryspec"},
+        {"sql": "SELECT corrected FROM sales"},
+        {"kind": "failed"},
+        {"code": "part.unverified"},
+        {"sql": ""},
+        {"sql": None},
+    ],
+)
+def test_only_the_warning_for_the_statement_in_use_blocks_reuse(change):
+    child = _disputed()
+    child["answer"]["fallthrough"][1].update(change)
+    for chat in (False, True):
+        view = answer_view("p", child, chat=chat)
+        assert view["status"] == "answered" and view["rows"] == child["answer"]["rows"]
+        assert "unconfirmed" not in view
+
+
+def test_same_id_and_sql_after_correction_are_read_from_the_current_answer():
+    child = _disputed()
+    assert answer_view("p", child)["status"] == "unverified"
+    child["answer"].update(rows=[["650.00"]], fallthrough=[])
+    assert answer_view("p", child)["rows"] == [["650.00"]]
+
+
+def test_a_dispute_does_not_override_withholding_or_cancellation():
+    child = _disputed()
+    for change in (
+        {"withheld": "source.access"},
+        {"cancel_requested": True},
+        {"status": "cancelled"},
+    ):
+        view = answer_view("p", {**child, **change}, chat=True)
+        assert view.items() >= change.items()
+        assert view["status"] == change.get("status", "answered")
+        assert "unconfirmed" not in view and "rows" not in view
+        assert "private" not in json.dumps(view)
 
 
 def test_a_running_job_directs_the_agent_to_read_its_id():

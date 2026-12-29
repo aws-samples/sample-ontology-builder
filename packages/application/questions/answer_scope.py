@@ -48,6 +48,7 @@ from core.query.definitions_read import UNVERIFIABLE, field_sources_current
 from core.query.execution_trace import fingerprint
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.notes import Note
+from core.query.path import Fallthrough
 from core.query.row_scope import rows_stored
 from core.sqltree import made_by_with
 
@@ -1001,9 +1002,30 @@ def _unsaid(answer: Answer) -> Answer:
         if answer.spec and own
         else None
     )
+    # Keep only the conflict marker for this allowed SQL. A fresh marker carries
+    # none of the wider scope's words, other statements or diagnostic metadata.
+    conflict = any(
+        note.kind == "doubted"
+        and note.code == "part.unconfirmed"
+        and note.engine == answer.engine
+        and note.sql.strip() == answer.sql.strip()
+        for note in answer.fallthrough
+    )
+    warnings = []
+    if conflict and answer.engine and answer.sql.strip():
+        warnings.append(
+            Fallthrough(
+                engine=answer.engine,
+                kind="doubted",
+                code="part.unconfirmed",
+                sql=answer.sql,
+                reason="",
+            )
+        )
     return answer.model_copy(
         update={
             **_cleared(answer, SAID_ANSWER),
+            "fallthrough": warnings,
             "notes": [n for n in answer.notes if _computed_note(n)],
             "spec": spec,
             "column_schema": read_schema(answer.columns, answer.column_schema),
@@ -1057,14 +1079,14 @@ def within_scope(question: Question, scope: DataScope, names: Relations) -> Ques
     for field in ("answer", "ontop"):
         result = getattr(question, field)
         if result is not None:
-            checked = (
+            schema = (
                 read_schema(result.columns, result.column_schema)
                 if result.status == "answered"
                 else None
             )
-            if checked != result.column_schema:
+            if schema != result.column_schema:
                 question = as_served(
-                    question, {field: result.model_copy(update={"column_schema": checked})}
+                    question, {field: result.model_copy(update={"column_schema": schema})}
                 )
     if question.pending_calculation is not None or question.calculation_preview is not None:
         from application.questions.calculation_preview import active
@@ -1108,9 +1130,9 @@ def within_scope(question: Question, scope: DataScope, names: Relations) -> Ques
     if question.answer is not None:
         from application.questions.membership_scope import projected as membership_projected
 
-        answer = membership_projected(question.answer, scope)
-        if answer is not question.answer:
-            question = _projected(question, scope, {"answer": answer})
+        scoped = membership_projected(question.answer, scope)
+        if scoped is not question.answer:
+            question = _projected(question, scope, {"answer": scoped})
     held: dict[str, object] = {}
     compared = question.ontop
     if compared is not None and not _within(compared.compared_within, scope):
