@@ -460,6 +460,22 @@ def test_an_unrecognised_part_of_a_number_keeps_the_whole_test_on_the_join():
     assert "EXISTS" not in c.sql and got == [(1, 28)]
 
 
+@pytest.mark.parametrize("nested,expected", [(True, (1, 28)), (False, (2, 128))])
+def test_an_unsupported_operand_without_a_column_still_keeps_the_comparison(nested, expected):
+    spec = selected()
+    compared = spec["filters"][2]["compared"]
+    difference = compared["expression"]["applied"]["of"]
+    log = {"applied": {"name": "ln", "of": {"number": 2}}}
+    if nested:
+        difference["left"] = log
+    else:
+        spec["filters"][2] = {
+            "compared": {"expression": difference["right"], "op": ">", "other": log}
+        }
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" not in c.sql and got == [expected]
+
+
 def test_different_ways_of_counting_fees_are_left_to_the_existing_plan():
     for extra in [
         {"when_missing": "unknown"},
@@ -492,6 +508,14 @@ def test_a_sibling_amount_requires_its_own_explicit_one_to_one_role(change):
         known.joins[-1].parent_unique = None
     c, got = result(known, spec)
     assert "EXISTS" not in c.sql and got == [(1, 28)]
+
+
+def test_a_condition_on_the_sibling_amount_preserves_the_matching_rows():
+    known = knowledge()
+    known.joins[-1].parent_conditions = [("fee", "f1")]
+    c, got = result(known, selected(sibling=True))
+    # Only f1 contributes, once for each of the two signed checks that pass.
+    assert "EXISTS" not in c.sql and got == [(1, 14)]
 
 
 def test_a_path_returning_to_the_start_is_left_to_the_join():

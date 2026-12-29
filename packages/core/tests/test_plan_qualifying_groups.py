@@ -13,7 +13,18 @@ from core.query.row_scope import RowScope, restricted_sql, restrictions
 from core.query.spec import QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_plan_qualifying import CHECKS, FEES, JOBS, LIMITS, ROWS, knowledge, result, selected
+from test_plan_qualifying import (
+    CHECKS,
+    FEES,
+    JOBS,
+    LIMITS,
+    LINK,
+    ROWS,
+    SENDS,
+    knowledge,
+    result,
+    selected,
+)
 from test_query_semantics import _ran, column, loaded
 
 
@@ -157,6 +168,35 @@ def test_a_sum_and_count_bound_to_different_records_keep_the_original_breakdown(
     spec["dimensions"] = [{"table": JOBS, "column": "age", "label": "Age"}]
     c = compile_plan(known, QuerySpec.model_validate(spec))
     assert "EXISTS" not in c.sql
+
+
+def test_a_sum_followed_by_a_distinct_count_of_the_same_fees_keeps_the_join():
+    known, spec, rows = grouped()
+    spec["measures"].append(
+        {"table": FEES, "aggregation": "count_distinct", "column": "fee", "label": "Fees"}
+    )
+    c, groups = result(known, spec, rows)
+    assert "EXISTS" not in c.sql
+    assert len(groups) == 3
+    assert set(groups) == {("web", 28, 2), (None, -4, 1), ("cash", None, 1)}
+
+
+def test_a_channel_reached_through_the_job_can_differ_from_the_channel_on_the_fee():
+    known, spec, rows = grouped()
+    spec["dimensions"][0]["via"] = [LINK, SENDS]
+    c, groups = result(known, spec, rows)
+    # The job has two matching checks and two web fees, one cash fee and one unnamed.
+    assert "EXISTS" not in c.sql
+    assert len(groups) == 3 and dict(groups) == {"web": 48, "cash": 24, None: 24}
+
+
+def test_ranking_individual_fees_by_key_keeps_their_matching_rows():
+    known, spec, rows = grouped()
+    spec["dimensions"][0]["column"] = "fee"
+    spec["top"] = {"n": 2}
+    c, groups = result(known, spec, rows)
+    assert "EXISTS" not in c.sql
+    assert sorted(groups) == [("f1", 14), ("f2", 14)]
 
 
 def test_a_hidden_alternative_identifier_keeps_the_ordinary_refusal():
