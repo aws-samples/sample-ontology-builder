@@ -231,18 +231,73 @@ def test_a_reply_still_to_come_is_waited_for_and_never_asked_for_twice(
     assert call["purpose"] == "record_query" and call["request_hash"]
 
 
-def test_a_reply_that_never_came_is_asked_for_by_the_question_itself(chat, worker):
-    failed, plain = threading.Event(), chat.model.converse
+def _failed_rehearsal(chat, worker, monkeypatch, *, pending):
+    """Fail the early call, never the question's own first attempt."""
+    planned = asyncio.Event()
+    ready, reading = threading.Event(), threading.Event()
+    plan, complete = AgentLoop._plan_ahead, Model.complete
+    rehearse, read, ask = ahead._rehearse, ahead.Replies.read, ahead.ask
+    plain = chat.model.converse
+    attempts, waiting = [], []
+
+    async def acknowledge(loop, turn):
+        accepted = await plan(loop, turn)
+        assert accepted
+        planned.set()
+        return accepted
+
+    def early(*args):
+        rehearse(*args)
+        ready.set()
+
+    async def reply(model, *args, **kwargs):
+        if not model.requests:
+            # A receipt alone does not mean the worker has started.
+            await asyncio.wait_for(planned.wait(), 5)
+            assert await asyncio.to_thread(ready.wait, 5)
+        return await complete(model, *args, **kwargs)
 
     def once(**request):
-        if not failed.is_set():
-            failed.set()
+        attempts.append(json.dumps(request, ensure_ascii=False))
+        if len(attempts) == 1:
+            if pending:
+                ready.set()
+                assert reading.wait(5)
             raise RuntimeError("the model could not be reached")
         return plain(**request)
 
-    chat.model.converse = once
-    [question] = chat.questions(chat.asking())
-    assert worker.ended()[0] == ["answered"] and question.status == "answered"
+    def observe(replies, request):
+        sent = read(replies, request)
+        waiting.append(sent is not None and not sent.reply.done())
+        reading.set()
+        return sent
+
+    def ordinary(runner, event):
+        # Deliver the duplicate job only once the early worker has finished.
+        worker.begun[0].result(5)
+        return ask(runner, event)
+
+    monkeypatch.setattr(AgentLoop, "_plan_ahead", acknowledge)
+    monkeypatch.setattr(Model, "complete", reply)
+    monkeypatch.setattr(ahead, "_rehearse", early)
+    monkeypatch.setattr(ahead.Replies, "read", observe)
+    monkeypatch.setattr(ahead, "ask", ordinary)
+    monkeypatch.setattr(chat.model, "converse", once)
+    turn = chat.asking()
+    [question] = chat.questions(turn)
+    assert turn.question_ids == [turn.first_question_id]
+    assert worker.ended() == (["answered"], ["answered"]) and question.status == "answered"
+    assert waiting == [pending]
+    [success] = chat.requests()
+    assert attempts == [success, success] and len(chat.queries.sql) == 1
+
+
+def test_a_reply_that_never_came_is_asked_for_by_the_question_itself(chat, worker, monkeypatch):
+    _failed_rehearsal(chat, worker, monkeypatch, pending=False)
+
+
+def test_a_reply_failing_while_the_question_waits_is_retried(chat, worker, monkeypatch):
+    _failed_rehearsal(chat, worker, monkeypatch, pending=True)
 
 
 def test_a_follow_up_reads_history_without_another_rehearsal(chat, worker, unread):
