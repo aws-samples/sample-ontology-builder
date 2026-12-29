@@ -5,13 +5,22 @@ The results are computed and shown as they are; the words beside them are a mode
 the turn read (core.query.said_figures). Most say nothing in doubt and cost nothing. When some
 do, those sentences alone go back once, with what the results hold of them computed by code;
 what comes back is held again, and a sentence still in doubt is left out: the result it misread
-stays on the screen.
+stays on the screen. A row left out of a table leaves a line of dots, or the rows beside it
+would be taken for all there are.
 """
 
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -73,6 +82,8 @@ UNSAID = {
 }
 # Between the sections of one answer held as one text. No line of any is taken with it.
 BETWEEN = "\n\x1e\n"
+_CELL = re.compile(r"(?:\\\||[^|])+")
+_DOTS = re.compile(r"[|\s]*…[|\s…]*")
 
 
 def table_of(result: Mapping[str, Any]) -> Table | None:
@@ -244,8 +255,9 @@ def put_right(
         if isinstance(item, dict) and isinstance(item.get("number"), int)
     }
     again = [str(said.get(s.number, {}).get("text") or "").strip() for s in sentences]
+    out = {i for i, words in enumerate(again) if not words}
     # Held once more as a whole: a row called the highest is right beside who is.
-    written, spans = _replaced(text, sentences, again)
+    written, spans = _replaced(text, sentences, _without(again, sentences, out))
     left = results.doubts(written)
     for i, (sentence, (start, end)) in enumerate(zip(sentences, spans, strict=True)):
         arithmetic = str(said.get(sentence.number, {}).get("arithmetic") or "")
@@ -256,27 +268,49 @@ def put_right(
             for d in left
             if start <= d.start < end
         ):
-            again[i] = ""
-    held = _replaced(text, sentences, again)[0]
-    if "" in again:
-        held = _without_empty_tables(held)
-    return held, again.count("")
+            out.add(i)
+    held = _replaced(text, sentences, _without(again, sentences, out))[0]
+    return _tidied(held) if out else held, len(out)
 
 
-def _without_empty_tables(text: str) -> str:
-    """If every row was withheld, withhold the orphan headings and alignment line too."""
+def _without(
+    again: Sequence[str], sentences: Sequence[Sentence], out: Collection[int]
+) -> list[str]:
+    """`again` with nothing in the place of those left `out`, or dots where one is a row of a
+    table: a line that says a figure of a row there is."""
+    rows = {
+        i: _CELL.sub(" … ", sentences[i].text.strip())
+        for i in out
+        if sentences[i].text.lstrip().startswith("|")
+        and any(d.kind == "paired" for d in sentences[i].doubts)
+    }
+    return [rows.get(i, "") if i in out else words for i, words in enumerate(again)]
+
+
+def _tidied(text: str) -> str:
+    """If every row was withheld, withhold the orphan headings and alignment line too. Rows
+    withheld one after another leave one line of dots."""
 
     def section(words: str) -> str:
         lines = words.split("\n")
-        omit: set[int] = set()
-        for i in range(1, len(lines)):
-            if (
-                table_rule(lines[i])
-                and "|" in lines[i - 1]
-                and (i + 1 == len(lines) or "|" not in lines[i + 1])
-            ):
-                omit.update((i - 1, i))
-        return "\n".join(line for i, line in enumerate(lines) if i not in omit)
+        kept: list[str] = []
+        at = 0
+        while at < len(lines):
+            end = at + 1
+            if "|" in lines[at] and end < len(lines) and table_rule(lines[end]):
+                while end < len(lines) and "|" in lines[end]:
+                    end += 1
+                rows = lines[at + 2 : end]
+                dots = [bool(_DOTS.fullmatch(row)) for row in rows]
+                if not all(dots):
+                    kept += lines[at : at + 2]
+                    kept += [
+                        row for i, row in enumerate(rows) if not (i and all(dots[i - 1 : i + 1]))
+                    ]
+            else:
+                kept.append(lines[at])
+            at = end
+        return "\n".join(kept)
 
     # An empty section must keep its place until words and references are rejoined.
     return BETWEEN.join(section(words) for words in text.split(BETWEEN))
@@ -405,4 +439,7 @@ def shown_so_far(text: str, results: Results) -> str:
     sentences = in_doubt(text, found)
     if not sentences:
         return text
-    return _without_empty_tables(_replaced(text, sentences, [""] * len(sentences))[0])
+    everything = range(len(sentences))
+    return _tidied(
+        _replaced(text, sentences, _without([""] * len(sentences), sentences, everything))[0]
+    )

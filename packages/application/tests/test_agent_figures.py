@@ -19,12 +19,14 @@ from application.questions.agent_figures import (
     results_read,
     shown_so_far,
     stored_table,
+    table_of,
 )
 from application.questions.agent_models import AgentTurn, ToolCall
 from application.questions.agent_words import untrusted
 from application.questions.answer_grounding import references
 from application.questions.question_store import AnsweredScope
 from core.query.firewall import EVERYTHING
+from core.query.said_figures import Results, Table
 from core.tests.test_said_figures import ABOVE, BELOW, COLUMNS, ROWS
 
 RIGHT = f"판매자는 81명이고, above {ABOVE}명, below {BELOW}명입니다."
@@ -285,7 +287,7 @@ def test_a_held_markdown_table_keeps_its_header_only_with_a_row_beneath_it():
     suspect = "| SP0452 | 0.6071 |"
     correct = "| SP0817 | 0.6071 |"
     ending = "다른 내용입니다."
-    for last, remaining in [("", ""), (correct, f"{heading}\n{correct}\n")]:
+    for last, remaining in [("", ""), (correct, f"{heading}\n| … | … |\n{correct}\n")]:
         text = "\n".join(line for line in (RIGHT, heading, suspect, last, ending) if line)
         said = turn(text)
         assert held(said).requests
@@ -344,6 +346,133 @@ def test_the_section_reference_selects_its_calculation_even_with_the_same_breakd
         assert len(writer.requests) == 1
         assert len(changed.answer_sections) == 1
         assert changed.answer_sections[0]["references"][0]["id"] == "a"
+
+
+def two_conditions(sign="<"):
+    """Two results of one breakdown, and an answer of a section on each."""
+    amounts = {"a": ["91234.56", "45678.05", "812.4"], "b": ["701.5", "8123.45", "99.99"]}
+    asked = {
+        "a": "위험 점수가 50 미만인 건의 창고별 출고 금액",
+        "b": "위험 점수가 80 이상인 건의 창고별 출고 금액",
+    }
+    names = ["북부 창고", "남부 창고", "동부 창고"]
+    messages = transcript(
+        *(
+            answer_view(
+                "p",
+                question(
+                    id=key,
+                    columns=["창고", "출고 금액"],
+                    rows=[list(row) for row in zip(names, amounts[key], strict=True)],
+                    sql=f'SELECT "k", SUM("x") FROM "db"."t" WHERE "r" {sign} 50 GROUP BY 1',
+                ),
+            )
+            for key in amounts
+        )
+    )
+    calls = [
+        ToolCall(
+            id=key,
+            name="ask",
+            arguments={"question": asked[key]},
+            status="completed",
+            question_id=key,
+        )
+        for key in amounts
+    ]
+    return messages, calls
+
+
+DOTS = "| … | … | … |"
+RANKED = """| 순위 | 창고 | 출고 금액 |
+|---|---|---|
+| 3 | 동부 창고 | 812 |
+| 2 | 남부 창고 | 45,678 |
+| 1 | 북부 창고 | 91,235 |
+| | **합계** | **137,725** |"""
+
+
+@pytest.mark.parametrize(
+    "title", ["기준 1 - 위험 점수 50 미만", "위험 점수 50점 미만", "위험 점수 < 50"]
+)
+def test_right_lines_stay_under_a_heading_that_says_whose_they_are(title):
+    messages, calls = two_conditions()
+    section = {"kinds": ["calculation"], "references": [{"kind": "calculation", "id": "a"}]}
+    text = f"**{title}**\n\n{RANKED}"
+    said = turn("", messages, calls=calls, answer_sections=[{**section, "text": text}])
+    assert not held(said).requests
+    assert said.answer_sections[0]["text"] == text
+    # One wrong amount goes, asked about once; the lines beside it stay.
+    wrong = text.replace("45,678", "45,687")
+    said = turn("", messages, calls=calls, answer_sections=[{**section, "text": wrong}])
+    assert len(held(said).requests) == 1
+    assert said.answer_sections[0]["text"].split("\n") == [
+        DOTS if "45,687" in line else line for line in wrong.split("\n")
+    ]
+
+
+def test_a_row_withheld_from_a_table_is_told_by_a_line_of_dots():
+    messages, calls = two_conditions()
+    section = {"kinds": ["calculation"], "references": [{"kind": "calculation", "id": "a"}]}
+    title = "**기준 1 - 위험 점수 50 미만**\n"
+    head, rule, east, south, north, total = RANKED.split("\n")
+
+    def left(*lines, back=None):
+        text = "\n".join([title, head, rule, *lines])
+        said = turn("", messages, calls=calls, answer_sections=[{**section, "text": text}])
+        held(said, back)
+        assert not read(messages).doubts(said.text) or back
+        return said.answer_sections[0]["text"].split("\n")[4:]
+
+    wrong_east, wrong_south = east.replace("812", "821"), south.replace("45,678", "45,687")
+    # Two one after another leave one, and a line that is no row leaves none.
+    assert left(wrong_east, wrong_south, north) == [DOTS, north]
+    assert left(north, wrong_east, wrong_south) == [north, DOTS]
+    summed = total.replace("| |", "| … |")
+    assert left(north, south, wrong_east, summed) == [north, south, DOTS, summed]
+    assert left(wrong_east, south, wrong_south.replace("45,687", "1"), north) == [DOTS, north]
+    assert left(east, south, north, total.replace("725", "752")) == [east, south, north]
+    # A row said again right stays, though the one beside it is not said again.
+    back = [(east, ""), ("", "")]
+    assert left(wrong_east, wrong_south, north, back=back) == [east, DOTS, north]
+    # A bar written within a cell does not make it two.
+    results = [["북부 창고", "a|b", "5"], ["남부 창고", "c", "7"]]
+    shown = Results([Table(["창고", "비고", "금액"], results)])
+    text = "| 창고 | 비고 | 금액 |\n|---|---|---|\n| 북부 창고 | a\\|b | 7 |\n| 남부 창고 | c | 7 |"
+    assert shown_so_far(text, shown) == text.replace("| 북부 창고 | a\\|b | 7 |", DOTS)
+
+
+def test_only_a_row_of_a_table_leaves_dots_and_the_rest_is_as_it_was():
+    paired = "SP0452의 반품률은 0.6071입니다."
+    said = turn(f"{RIGHT}\n{paired}\n가 | 나\n다 | 라")
+    held(said)
+    assert said.text == f"{RIGHT}\n가 | 나\n다 | 라"
+    # A row named without a reason, with an amount that is not its own, is one as well.
+    rows = "|seller|return_rate|\n|---|---|\n|SP0817|0.5656|\n|SP0452|0.654|"
+    said = turn(f"{RIGHT}\n{rows}")
+    held(said)
+    assert said.text == f"{RIGHT}\n{rows}".replace("|SP0817|0.5656|", "| … | … |")
+    # Where nothing is left out, not even an empty table of the writer's is touched.
+    empty = "|seller|\n|---|\n\n"
+    said = turn(f"{empty}{RIGHT}\n\n{WRONG}")
+    held(said, [(MENDED, "")])
+    assert said.text == f"{empty}{RIGHT}\n\n{MENDED}"
+
+
+def test_a_sql_cut_short_is_not_read():
+    result = {"status": "answered", "columns": ["k"], "rows": [["a"]], "sql": "SELECT 1"}
+    assert table_of(result).sql == "SELECT 1"
+    assert table_of({**result, "sql_truncated": True}).sql == ""
+    assert table_of({**result, "sql": None}).sql == ""
+
+
+def test_a_sign_in_a_heading_is_held_to_the_sql_of_the_result():
+    messages, calls = two_conditions(sign=">=")
+    section = {"kinds": ["calculation"], "references": [{"kind": "calculation", "id": "a"}]}
+    text = f"**위험 점수 < 50**\n\n{RANKED}"
+    said = turn("", messages, calls=calls, answer_sections=[{**section, "text": text}])
+    assert held(said).requests
+    assert "북부 창고" not in said.text
 
 
 def test_follow_up_can_name_each_visible_result_by_its_original_bound():
