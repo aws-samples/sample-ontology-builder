@@ -678,6 +678,9 @@ def test_a_place_is_one_number_written_alike(places, read):
         ([(90, 9), (80, 8), (70, 7), (20, 1), (10, 5)], "12354", {0, 1, 2}),
         # It is in the order of both, and they do not share the same places.
         ([(90, 9), (90, 8), (70, 7), (20, 5), (10, 1)], "11345", {0, 2, 3, 4}),
+        # The highest of one is the lowest of the other: by the one it falls in, or neither.
+        ([(90, 1), (80, 2), (70, 4), (20, 5), (10, 9)], "12345", {0, 1, 2, 3, 4}),
+        ([(90, 1), (80, 2), (70, 4), (20, 5), (10, 9)], "54321", set()),
         # It is in the order of neither, and both say the same place, or do not.
         ([(20, 5), (90, 9), (80, 8), (10, 1), (70, 7)], "41253", {0, 1, 2, 3, 4}),
         ([(20, 1), (90, 9), (80, 8), (10, 5), (70, 7)], "41253", {1, 2, 4}),

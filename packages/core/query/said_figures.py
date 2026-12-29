@@ -898,8 +898,10 @@ def _row_checks(unit: _Unit, tables: Sequence[Table]) -> list[_RowCheck]:
         available = {i: col[row] for i, col in table.values.items() if row in col}
         first = True  # no place read in this line yet
         wrong = []
-        # Reserve the cells a heading names before matching figures without a heading.
-        for n in sorted(unit.numbers, key=lambda n: (n not in roles, n.half)):
+        # Reserve the cells a heading names before matching figures without a heading, and
+        # those before a place: it may be the same number.
+        placed = {n for n in unit.numbers if n not in roles and _in_its_place(unit, n, row)}
+        for n in sorted(unit.numbers, key=lambda n: (n not in roles, n in placed, n.half)):
             matches = (
                 i
                 for i, value in available.items()
@@ -907,7 +909,7 @@ def _row_checks(unit: _Unit, tables: Sequence[Table]) -> list[_RowCheck]:
             )
             if (column := next(matches, None)) is not None:
                 del available[column]
-            elif n not in roles and first and _in_its_place(unit, n, row):
+            elif first and n in placed:
                 first = False
             else:
                 wrong.append(n)

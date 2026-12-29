@@ -273,8 +273,9 @@ def _in_their_places(
 ) -> set[int]:
     """The lines whose number is their row's place among every row of the result, by a figure
     beside it: the highest first, or the lowest where the result itself is in that order. By
-    which of two figures that differ, its order says. None are, unless more than half are:
-    the others only happen to stand where they are numbered."""
+    which of two figures that differ, its order says: by each that it is in the order of.
+    None are, unless more than half are: the others only happen to stand where they are
+    numbered."""
     written = {n: place(cell) for n, cell in cells.items()}
     if len({each and each.written for each in written.values()}) != 1:
         return set()
@@ -289,7 +290,8 @@ def _in_their_places(
         falls, rises = (order == sorted(order, reverse=down) for down in (True, False))
         ways = [_placed(said, meant, order, up) for up in (False, True) if rises or not up]
         by[i] = [placed for placed in ways if len(placed) * 2 > len(said)]
-        ordered += by[i] if falls or rises else []
+        if falls or rises:
+            ordered += by[i] or [set()]
     if not ordered and not (by and all(by.get(i) for i in figures)):
         return set()
     return set.intersection(*(ordered or [placed for ways in by.values() for placed in ways]))

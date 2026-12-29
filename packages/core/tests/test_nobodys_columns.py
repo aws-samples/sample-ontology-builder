@@ -468,6 +468,24 @@ def test_a_number_beside_a_name_or_a_figure_is_read_as_before(said):
         assert said.doubted(head, unit) == every(unit), heading
 
 
+@pytest.mark.parametrize("language", SAY)
+def test_a_place_that_is_the_number_beside_it_too(language):
+    words = SAY[language]
+    names = [words["depot"].format(chr(65 + k)) for k in range(4)]
+    counts = ["9", "2", "2", "1"]
+    asked = words["asked"].format(words["regions"][0])
+    table = Table(words["columns"][::2], list(zip(names, counts, strict=True)), question=asked)
+    head = [words["places"][0], words["columns"][0], "Outcome"]  # a heading of the writer's own
+    rows = [[f"{k}", *row] for k, row in enumerate(zip(names, counts, strict=True), 1)]
+    for order in ((0, 1, 2), (1, 2, 0), (1, 0, 2)):
+        turned = [[row[i] for i in order] for row in rows]
+        assert not doubted([head[i] for i in order], turned, [table])
+        # The number is there once: the other one is not the row's.
+        wrong = [[*row] for row in turned]
+        wrong[1][order.index(2)] = "7"
+        assert doubted([head[i] for i in order], wrong, [table]) == {1}
+
+
 def test_the_values_of_a_column_set_side_by_side_are_the_result_s():
     counts = {
         ("Cedar", "Open"): 4, ("Cedar", "Late"): 2, ("Cedar", "Held"): 9,
