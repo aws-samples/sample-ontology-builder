@@ -77,20 +77,26 @@ export function TrendChart({
 
   const selected = at ?? peak?.i;
   const canvas = useAmbient(
-    ({ ctx, height, t: time, still }) => {
+    ({ ctx, width, height, t: time, still }) => {
+      // A canvas resize can paint before the axis observer updates React.
+      // For reduced motion this may be the only frame at the new size.
+      const plot =
+        width === box.width && height === box.height
+          ? geometry
+          : trendGeometry(shown, xs.length, { ...pad, width, height });
       const reveal = still ? 1 : Math.min(1, time / 1.1);
       const eased = 1 - (1 - reveal) ** 3;
       // A hairline grid, one shade off the surface: recessive, never dashed.
       ctx.strokeStyle = `rgb(${rgbToken('pearl')} / 0.12)`;
       ctx.lineWidth = 1;
-      for (const tick of geometry.ticks) {
-        const y = Math.round(geometry.y(tick)) + 0.5;
+      for (const tick of plot.ticks) {
+        const y = Math.round(plot.y(tick)) + 0.5;
         ctx.beginPath();
         ctx.moveTo(pad.left, y);
         ctx.lineTo(width - pad.right, y);
         ctx.stroke();
       }
-      geometry.runs.forEach((runs, s) => {
+      plot.runs.forEach((runs, s) => {
         if (hidden.has(s)) return;
         const rgb = hueOf(s, series.length);
         for (const run of runs) {
@@ -100,7 +106,7 @@ export function TrendChart({
           }
           paintStrands(ctx, run, {
             rgb,
-            baseline: Math.min(geometry.baseline, height - pad.bottom),
+            baseline: Math.min(plot.baseline, height - pad.bottom),
             t: time,
             reveal: eased,
             strands: series.length === 1 ? 6 : 4,
@@ -108,7 +114,11 @@ export function TrendChart({
           });
         }
       });
-      if (peak && reveal >= 1) paintMarker(ctx, peak, hueOf(0, 1), time);
+      if (peak && reveal >= 1) {
+        const point =
+          plot === geometry ? peak : { ...peak, x: plot.x(peak.i), y: plot.y(peak.value) };
+        paintMarker(ctx, point, hueOf(0, 1), time);
+      }
     },
     [drawn],
     // A shimmer, not a motion to follow: twenty frames a second.

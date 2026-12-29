@@ -122,3 +122,11 @@
 .stored-report[data-paired] .trend-plot {
   overflow: clip;
 }
+
+/* Keep the controls and the last period visible when the app's 360px
+   minimum width exceeds the viewport. */
+@media (width < 360px) {
+  .stored-report[data-paired] {
+    max-inline-size: calc(100% - 360px + 100vw);
+  }
+}
