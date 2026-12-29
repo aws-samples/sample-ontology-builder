@@ -305,6 +305,11 @@ REGIONS = Table(
         (ONLY, "", 14, False),
         (ONLY, "Shipped value by Depot", 14, False),
         (ONLY, "Whatever the writer calls it", 14, False),
+        # A month is no word of the writer's own, though it has no digit.
+        (ONLY, "November", 14, False),
+        (ONLY, "Shipped value by Depot, October", 14, None),
+        (ONLY, "Shipped value by Depot (Oct)", 14, None),
+        (ONLY, "Octobers", 14, False),
         (ONLY, "Risk score at least 50", 14, False),
         # One of two conditions is not what the rows are of; a title without any claims none.
         (BOTH_SAID, "Risk score at least 50, delay under 3", 14, False),
@@ -318,6 +323,16 @@ REGIONS = Table(
         (BOTH_SAID, "Delay under 3 in 2026", 14, None),
         (ASKED_FOR, "위험 점수 50 이상", 14, False),
         (replace(ASKED_FOR, rows=ASKED_FOR.rows[:9]), "위험 점수 50 이상", 9, None),
+        # As many as the rows, by chance: the SQL limits a figure by it.
+        (replace(BOTH_SAID, rows=BOTH_SAID.rows[:3]), "Risk score at least 50", 3, False),
+        (
+            replace(
+                BOTH_SAID, rows=BOTH_SAID.rows[:3], sql=SQL.format(condition=">= 50 AND d < 3")
+            ),
+            "Risk score at least 50",
+            3,
+            None,
+        ),
         (ONLY, "Value for risk score at least 50", 14, False),
         # The word behind a number may be what limits it ("50 or less").
         (ONLY, "Risk score at least 50 or less", 14, None),
@@ -772,8 +787,9 @@ def test_beside_other_results_a_column_is_in_words_of_their_own(language, headin
     tables = periods(language)
     headings = [heading, *tables[0].columns]
     assert rows_said(caption, headings, tables[0], tables, 14) is said
-    # In the only result there is it says nothing of another.
-    assert rows_said(caption, headings, tables[0], tables[:1], 14) is False
+    # In the only result there is it says nothing of another, unless it is of another month.
+    alone = rows_said(caption, headings, tables[0], tables[:1], 14)
+    assert alone is (None if "November" in heading else False)
 
 
 def test_a_caption_tells_a_result_from_every_other_or_from_none():

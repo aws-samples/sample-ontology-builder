@@ -53,6 +53,8 @@ _AHEAD = re.compile(r"([-+\u2212]?)\s*([A-Z]*\$|[₩€£¥]|[A-Z]{3})?\s*([-+\u
 _MONTH = "|".join(
     sorted({*calendar.month_name[1:], *calendar.month_abbr[1:]}, key=len, reverse=True)
 )
+# The same as single words, once folded: what English says of a month without a digit.
+MONTHS = frozenset(name.casefold() for name in (*calendar.month_name[1:], *calendar.month_abbr[1:]))
 _TO = "[~\u223c\u301c\u2013-]"
 # A day, a month, a year or an hour, as the three languages write them.
 _CALENDAR = re.compile(

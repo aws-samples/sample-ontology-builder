@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from sqlglot import exp, parse_one
 from sqlglot.errors import SqlglotError
 
-from core.query.text_figures import calendar_spans, exactly, is_scale
+from core.query.text_figures import MONTHS, calendar_spans, exactly, is_scale
 from core.sqltree import DIALECT
 
 if TYPE_CHECKING:
@@ -114,8 +114,8 @@ def rows_said(
     are shown and nothing else that it does not bear out. None when a number of theirs is
     neither the question's in the same words nor the count of its rows, or when they say one
     condition of the question and leave another out. A date may be left out, and so may how
-    many rows were asked for. Beside other results, None as well when these words or those
-    of the columns' `headings` may say that the rows are another's (_of_another)."""
+    many rows were asked for. None as well when these words, or those of the columns'
+    `headings`, may say that the rows are of another month or result (_of_another)."""
     question = _plain(table.question)
     asked, dates = _words(question), calendar_spans(question)
     dated = {question[a:b].replace(" ", "") for a, b in dates}
@@ -146,17 +146,19 @@ def rows_said(
             limits |= among
             plain = False
             unread += [w.text for w in rest]
+    compared = comparisons(table.sql)
     conditions = {
         at
         for at, w in enumerate(asked)
         if w.text[0].isdigit()
-        and w.text != str(len(table.rows))
+        # As many as there are rows were asked for, unless the SQL compares by that number.
+        and (w.text != str(len(table.rows)) or Decimal(w.text) in compared)
         and not (_YEAR.fullmatch(w.text) or _within(w, dates))
     }
     if limits & conditions and conditions - limits:
         return None
     numbered = text != _plain(caption)
-    if others and _of_another(text, unread, headings, numbered, table, others):
+    if _of_another(text, unread, headings, numbered, table, others):
         return None
     return counted and plain
 
@@ -169,20 +171,23 @@ def _of_another(
     table: Table,
     others: Sequence[Table],
 ) -> bool:
-    """Whether what is written may say that `table`'s rows are another result's: by a word
-    of the caption that is not its own ("November" over the rows of October, whichever way
-    the questions say the months), or by a word of a column's heading that is another's. A
-    heading in nobody's words ("Rank", "November rank") and a number before the caption
-    ("Q4: Shipped value") say nothing only where the caption tells this result from every
-    other."""
+    """Whether what is written may say that `table`'s rows are others: by the name of a month
+    that its question has not; and beside other results, by a word of the caption that is
+    not its own, or a word of a column's heading that is another's. There a heading in
+    nobody's words ("Rank") and a number before the caption ("Q4: Shipped value") say
+    nothing only where the caption tells this result from every other."""
     own, theirs = _vocabulary(table), [_vocabulary(t) for t in others]
     above = [w.text for w in _words(text)]
-    told = all(any(own(word) and not other(word) for word in above) for other in theirs)
     strange = [w.text for heading in headings for w in _words(_plain(heading)) if not own(w.text)]
-    return (
+    if any(word in MONTHS and not own(word) for word in (*unread, *strange)):
+        return True
+    return bool(others) and (
         not all(map(own, unread))
         or any(other(word) for other in theirs for word in strange)
-        or (bool(strange or numbered) and not told)
+        or (
+            bool(strange or numbered)
+            and any(all(other(word) for word in above if own(word)) for other in theirs)
+        )
     )
 
 
