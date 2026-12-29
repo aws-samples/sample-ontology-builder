@@ -19,23 +19,42 @@ export function answerTrend(
 ): { xs: string[]; series: Series[] } | null {
   const columnKinds: ColumnKind[] = formats.map((f) => f.kind);
   const timeAt = columnKinds.indexOf('time');
-  if (timeAt < 0 || measureAt < 0 || answer.rows.length < 2) return null;
+  if (
+    timeAt < 0 ||
+    timeAt !== columnKinds.lastIndexOf('time') ||
+    measureAt < 0 ||
+    answer.rows.length < 2
+  )
+    return null;
   const groupAt = columnKinds.flatMap((kind, index) => (kind === 'label' ? [index] : []));
-  const times = [...new Set(answer.rows.map((row) => String(row[timeAt])))].sort((a, b) =>
-    a.localeCompare(b),
-  );
-  const groups = new Map<string, Map<string, number | null>>();
+  const times = new Set<string>();
+  const groups = new Map<string, { key: (string | null)[]; byTime: Map<string, number | null> }>();
   for (const row of answer.rows) {
-    const name = groupAt.map((index) => row[index] ?? '-').join(' · ');
-    if (!groups.has(name)) groups.set(name, new Map());
-    groups.get(name)!.set(String(row[timeAt]), figure(row[measureAt], formats[measureAt]));
+    const time = row[timeAt];
+    if (!time) return null;
+    times.add(time);
+    const key = groupAt.map((index) => row[index]);
+    const name = key.map((value) => value ?? '-').join(' · ');
+    const group = groups.get(name);
+    // A legend must name one group, and a point must represent one row.
+    // Keep the table when drawing would merge groups or overwrite a value.
+    if (group && (group.byTime.has(time) || key.some((value, i) => value !== group.key[i])))
+      return null;
+    const byTime = group?.byTime ?? new Map<string, number | null>();
+    if (!group) {
+      if (groups.size === MOST_SERIES) return null;
+      groups.set(name, { key, byTime });
+    }
+    byTime.set(time, figure(row[measureAt], formats[measureAt]));
   }
-  if (groups.size > MOST_SERIES) return null;
+  const ordered = [...times].sort((a, b) => a.localeCompare(b));
+  const xs = ordered.map((time) => timeText(time, formats[timeAt].grain));
+  if (new Set(xs).size !== xs.length) return null;
   return {
-    xs: times.map((time) => timeText(time, formats[timeAt].grain)),
-    series: [...groups].map(([name, byTime]) => ({
+    xs,
+    series: [...groups].map(([name, { byTime }]) => ({
       name,
-      values: times.map((time) => byTime.get(time) ?? null),
+      values: ordered.map((time) => byTime.get(time) ?? null),
     })),
   };
 }

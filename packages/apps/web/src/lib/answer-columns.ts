@@ -19,6 +19,8 @@ export type ColumnFormat = {
   reading: Reading;
   /** Decimal places requested for this measure in its displayed unit. */
   decimals?: number;
+  /** A short table cell may need the same digits as its detail view. */
+  compact?: false;
   /** A time column's grain (day, month, year). */
   grain: string | null;
 };
@@ -69,6 +71,10 @@ export function answerColumns(
   const measures = spec?.measures.length ?? 0;
   const firstMeasure = answer.columns.length - measures;
   const readings = measureReadings(answer, snapshot);
+  const sqlReadings =
+    !spec &&
+    answer.column_readings?.length === answer.columns.length &&
+    (!engineTypes.length || engineTypes.length === answer.columns.length);
   const dimensionOf = (label: string) => spec?.dimensions.find((d) => d.label === label);
   return answer.columns.map((label, index) => {
     const told = engineTypes[index];
@@ -91,6 +97,15 @@ export function answerColumns(
         grain: null,
       };
     }
+    // sql_readings marks unscaled shares only. Keep their digits in both
+    // views, respecting any key role or text type on the returned column.
+    if (
+      sqlReadings &&
+      readings[index] === 'percent' &&
+      (!answer.column_schema || role === 'measure' || role === 'unknown') &&
+      (!told || engineNumber(told))
+    )
+      return { kind: 'measure', numeric: true, reading: 'percent', grain: null, compact: false };
     const dimension = dimensionOf(label);
     if (dimension?.time_grain) {
       return { kind: 'time', numeric: false, reading: 'number', grain: dimension.time_grain };
@@ -133,7 +148,7 @@ export function cellText(value: string | null, format: ColumnFormat, full = fals
   if (format.kind === 'time') return timeText(value, format.grain);
   const number = figure(value, format);
   if (number === null) return value;
-  return answerNumber(value, format.reading, format.decimals, full);
+  return answerNumber(value, format.reading, format.decimals, full || format.compact === false);
 }
 
 const collator = () => new Intl.Collator(i18n.language, { numeric: true });

@@ -7,6 +7,7 @@ import {
   compareCells,
   csvCell,
   engineNumber,
+  figure,
   TEXT,
   type ColumnFormat,
 } from './answer-columns';
@@ -264,6 +265,93 @@ test('a numeric-looking group key is never formatted as an omitted sort measure 
     column_schema: { version: 1, columns: [{ role: 'dimension' }] },
   });
   expect(malformed).toEqual(legacy);
+});
+
+test.each(['direct', 'ontop'] as const)(
+  'a share in %s SQL with no spec keeps the server unit in the card and table',
+  (engine) => {
+    const reply = answer({
+      engine,
+      columns: ['Branch', 'Share'],
+      column_types: ['bigint', engine === 'direct' ? 'double' : 'xsd:decimal'],
+      column_readings: ['', 'percent'],
+      rows: [['00017', '0.1275']],
+    });
+    const [branch, share] = answerColumns(reply);
+    expect(cellText('00017', branch)).toBe('00017');
+    expect(share).toMatchObject({ kind: 'measure', numeric: true, reading: 'percent' });
+    for (const full of [false, true]) {
+      expect(cellText('0.1275', share, full)).toBe('12.75%');
+      expect(cellText('0', share, full)).toBe('0%');
+      expect(cellText('1', share, full)).toBe('100%');
+      expect(cellText(null, share, full)).toBe('-');
+      expect(cellText('12.75%', share, full)).toBe('12.75%');
+    }
+    expect(figure('0.1275', share)).toBe(0.1275);
+    expect(csvCell('0.1275', share)).toBe('0.1275');
+    expect(reply.rows).toEqual([['00017', '0.1275']]);
+  },
+);
+
+test('the server can describe a share without an engine type or a known output role', () => {
+  const reply = answer({ columns: ['Group', 'Value'], column_readings: ['', 'percent'] });
+  const [key, value] = answerColumns(reply);
+  expect(cellText('001', key)).toBe('001');
+  expect(cellText('0.1275', value)).toBe('12.75%');
+  for (const role of ['unknown', 'measure'] as const) {
+    const [, named] = answerColumns({
+      ...reply,
+      column_schema: { version: 1, columns: [{ role: 'dimension' }, { role }] },
+    });
+    expect(cellText('0.1275', named)).toBe('12.75%');
+  }
+});
+
+test('an already scaled SQL amount or an uncertain layout must not be rescaled', () => {
+  const original = answer({
+    engine: 'direct',
+    columns: ['Group', 'Share (%)'],
+    column_types: ['bigint', 'double'],
+  });
+  for (const column_readings of [undefined, [], ['', ''], ['', 'number'], ['', 'percent', '']]) {
+    const [, value] = answerColumns({ ...original, column_readings });
+    expect(cellText('12.75', value)).toBe('12.75');
+    expect(cellText('0.1275', value, true)).toBe('0.1275');
+  }
+  const share = { ...original, column_readings: ['', 'percent'] };
+  const projection = answerColumns({
+    ...share,
+    column_schema: { version: 1, columns: [{ role: 'measure' }] },
+  });
+  expect(cellText('0.1275', projection[1])).toBe('0.1275');
+  for (const types of [['bigint', 'varchar'], ['bigint']]) {
+    const [, value] = answerColumns(share, undefined, types);
+    expect(cellText('00017', value)).toBe('00017');
+  }
+});
+
+test('a conflicting share marker cannot format a key, its label or its kind as a percentage', () => {
+  const result = answer({
+    engine: 'ontop',
+    columns: ['Key', 'Label', 'Kind', 'Share'],
+    column_types: ['bigint', 'bigint', 'bigint', 'double'],
+    column_schema: {
+      version: 1,
+      columns: [
+        { role: 'dimension' },
+        { role: 'dimension_label', of: 0 },
+        { role: 'dimension_kind', of: 0 },
+        { role: 'measure' },
+      ],
+    },
+    column_readings: ['percent', 'percent', 'percent', 'percent'],
+  });
+  const formats = answerColumns(result);
+  for (const key of formats.slice(0, 3)) {
+    expect(key.kind).toBe('label');
+    expect(cellText('001', key)).toBe('001');
+  }
+  expect(cellText('0.1275', formats[3])).toBe('12.75%');
 });
 
 test('USD amount cells retain their cents and numeric ordering across table and overview views', async () => {
