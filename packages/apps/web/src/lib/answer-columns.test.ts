@@ -153,6 +153,20 @@ test.each([
   },
 );
 
+test('an ID under the name its count had inside is still an ID, and the count an amount', () => {
+  const direct = answer({
+    engine: 'direct',
+    sql: `SELECT q.code, q.n FROM (
+      SELECT COUNT(*) AS code, s.store_id AS n FROM shop.stores s GROUP BY s.store_id
+    ) AS q (n, code)`,
+    columns: ['code', 'n'],
+    column_types: ['bigint', 'bigint'],
+    rows: [['10042', '2']],
+  });
+  for (const knowledge of [stores, undefined])
+    expect(answerColumns(direct, knowledge).map((f) => Boolean(f.amount))).toEqual([false, true]);
+});
+
 test('what a spec lists, or groups its measures by, is an amount by the same rule', () => {
   const [columns, types] = [
     ['store_id', 'region_id', 'seats', 'rating'],

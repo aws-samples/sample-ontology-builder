@@ -64,23 +64,51 @@ function split(parts: Part[], at: (part: Part) => boolean): Part[][] {
   return found.filter((some) => some.length);
 }
 const listed = (parts: Part[]) => split(parts, (part) => part === ',');
+/** `*` or `t.*`: columns it does not list. */
+const isEvery = (item: { parts: Part[] }) => item.parts.at(-1) === '*';
+
+/**
+ * A query's columns under the names a list gives them ("AS q (n, code)"), by their places:
+ * what each was called inside is gone. Nothing is known of them where the places cannot be
+ * told: another number of names, more than a name in one, or a `*`, which counts no columns.
+ */
+function renamed(query: Query | null, list: Part | undefined): Query | null {
+  if (list === undefined) return query;
+  const names = Array.isArray(list) ? listed(list) : [];
+  if (
+    names.length !== query?.items.length ||
+    query.items.some(isEvery) ||
+    names.some((one) => one.length > 1)
+  )
+    return null;
+  return {
+    ...query,
+    items: query.items.map((item, i) => ({ ...item, name: nameOf(names[i][0]) })),
+  };
+}
 
 function sourceOf(from: Part[], named: Named): Source {
   let at = 0;
   while (from[at + 1] === '.') at += 2;
   const [first, after] = [from[at], from.slice(at + 1)];
-  const alias = nameOf(after.filter(isName).at(-1)) || nameOf(first);
-  if (Array.isArray(first)) return { alias, query: queryOf(first, named) };
-  // A function's rows (unnest) have columns of their own, of which nothing is known.
-  if (after.some(Array.isArray)) return { alias, query: null };
   const own = nameOf(first);
-  return at === 0 && named.has(own) ? { alias, query: named.get(own) } : { alias, table: own };
+  const alias = nameOf(after.filter(isName).at(-1)) || own;
+  const query = Array.isArray(first) ? queryOf(first, named) : at ? undefined : named.get(own);
+  if (query === undefined)
+    // A stored table, but not where its columns are named again or a function (unnest) gives
+    // them: which is which, only the database knows.
+    return after.some(Array.isArray) ? { alias, query: null } : { alias, table: own };
+  // After its alias a list, and no more: match_recognize gives columns of its own.
+  const [, list, more] = word(after[0]) === 'as' ? after.slice(1) : after;
+  return { alias, query: more === undefined ? renamed(query, list) : null };
 }
 
 /** What is selected and the name it is given, with "as" or without. */
 function itemOf(item: Part[]): Query['items'][number] {
   const [before, last] = [item.at(-2), item.at(-1)];
-  const bare = isName(last) && word(last) !== 'end' && (Array.isArray(before) || isName(before));
+  // What stands before a bare name ends an expression: a name, a number or a parenthesis.
+  const ended = Array.isArray(before) || isName(before) || /^\d/.test(word(before));
+  const bare = isName(last) && word(last) !== 'end' && ended;
   const words = word(before) === 'as' ? 2 : bare ? 1 : 0;
   return { name: nameOf(last), parts: item.slice(0, item.length - words) };
 }
@@ -91,10 +119,13 @@ function queryOf(all: Part[], outer: Named): Query | null {
   if (word(parts[0]) === 'with') {
     let at = 1;
     do {
-      const [name, as, body] = parts.slice(at, at + 3);
+      const [name, next] = parts.slice(at, at + 2);
+      const list = Array.isArray(next) ? next : undefined;
+      at += list ? 2 : 1;
+      const [as, body] = parts.slice(at, at + 2);
       if (word(as) !== 'as' || !Array.isArray(body)) return null;
-      named.set(nameOf(name), queryOf(body, named));
-      at += 4;
+      named.set(nameOf(name), renamed(queryOf(body, named), list));
+      at += 3;
     } while (parts[at - 1] === ',');
     parts = parts.slice(at - 1);
   }
@@ -102,10 +133,13 @@ function queryOf(all: Part[], outer: Named): Query | null {
   if (word(parts[0]) !== 'select' || parts.some((part) => UNIONS.has(word(part)))) return null;
   const from = parts.findIndex((part) => word(part) === 'from');
   if (from < 0) return null;
+  const items = listed(parts.slice(word(parts[1]) === 'distinct' ? 2 : 1, from));
+  // "q.* AS (n, code)" names columns it does not list.
+  if (items.some((item) => word(item.at(-2)) === 'as' && Array.isArray(item.at(-1)))) return null;
   const rest = parts.slice(from + 1);
   const end = rest.findIndex((part) => CLAUSES.has(word(part)));
   return {
-    items: listed(parts.slice(word(parts[1]) === 'distinct' ? 2 : 1, from)).map(itemOf),
+    items: items.map(itemOf),
     sources: split(
       end < 0 ? rest : rest.slice(0, end),
       (part) => part === ',' || JOINS.has(word(part)),
@@ -115,8 +149,6 @@ function queryOf(all: Part[], outer: Named): Query | null {
     }),
   };
 }
-
-const isEvery = (item: { parts: Part[] }) => item.parts.at(-1) === '*';
 
 /** The column `name` of a query's sources (of the one called `of`). */
 function columnOf(query: Query, name: string, of: string | null, depth: number): Said {
