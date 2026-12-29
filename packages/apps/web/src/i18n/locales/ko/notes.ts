@@ -262,6 +262,8 @@ export default {
       '{{other}}의 다음 기간은 {{end}}까지인데 데이터가 {{newest}}까지만 있어, 돌아온 대상이 적게 잡힐 수 있습니다.',
     within: '{{other}}의 행은 질문 기간({{start}}~{{end}}) 안의 것만 봤습니다.',
     ever: '{{other}}의 행은 기간과 상관없이 모두 봤습니다.',
+    own_days:
+      '{{other}}의 행에는 질문 기간을 걸지 않고, 따로 정한 {{dates}} 조건에 맞는 것만 봤습니다.',
     latest: '{{other}}의 행은 기간을 지정하지 않아 최신 데이터({{latest}})만 봤습니다.',
     undated: '{{other}}에는 날짜가 없어 기간으로 거르지 않고 모든 행을 봤습니다.',
     conditions: '{{other}}의 행은 {{conditions}}인 것만 봤습니다.',

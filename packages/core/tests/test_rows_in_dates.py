@@ -171,12 +171,16 @@ def between(name: str, first: date, last: date) -> Condition:
 
 OWN_WORD = {
     # Every guest booked in June, two of them for July; the third came in June.
-    "days of the other date": ([between("booked_on", *JUNE)], 3, "rows_in.ever"),
-    "days of the other date and a room": ([between("booked_on", *JUNE), LOFT], 1, "rows_in.ever"),
+    "days of the other date": ([between("booked_on", *JUNE)], 3, "rows_in.own_days"),
+    "days of the other date and a room": (
+        [between("booked_on", *JUNE), LOFT],
+        1,
+        "rows_in.own_days",
+    ),
     "a day of the other date": (
         [Condition(table="hut.stays", column="booked_on", op=">=", value="2026-07-30")],
         1,
-        "rows_in.ever",
+        "rows_in.own_days",
     ),
     # Days of the date named, or of both: of July too.
     "days of the date named": ([between("came_on", d(7, 8), d(8, 31))], 2, "rows_in.within"),
@@ -200,7 +204,7 @@ def test_days_their_own_conditions_say_of_the_other_date_are_theirs_alone(filter
     of it. The days say which rows are meant, not the question's period."""
     got, notes = found(asked("question", whose(*filters), days(JULY, on("came_on"))))
     assert got == [(expected,)]
-    assert said in notes
+    assert said in notes and ("rows_in.ever" in notes) == (said == "rows_in.ever")
 
 
 def test_a_tree_of_conditions_says_the_days_of_the_other_date_as_well():
@@ -210,7 +214,7 @@ def test_a_tree_of_conditions_says_the_days_of_the_other_date_as_well():
     for present, expected in ((True, 2), (False, 1)):
         there = whose(kept=[either], present=present)
         got, notes = found(asked("question", there, days(JULY, on("came_on"))))
-        assert got == [(expected,)] and "rows_in.ever" in notes
+        assert got == [(expected,)] and "rows_in.own_days" in notes
 
 
 def test_of_a_table_of_one_date_its_own_conditions_are_asked_within_the_period_still():
@@ -425,7 +429,7 @@ def test_days_they_say_are_read_as_in_a_question_of_no_period():
     got, notes = found(
         asked("question", whose(between("booked_on", *JUNE)), july), stays(**BY_THE_DAY), rows
     )
-    assert got == [(3,)] and "rows_in.ever" in notes
+    assert got == [(3,)] and "rows_in.own_days" in notes
     of_a_day = asked("question", whose(between("booked_on", d(6, 1), d(6, 1))), july)
     assert found(of_a_day, stays(**BY_THE_DAY), rows)[0] == [(1,)]
     made = compile_plan(known(stays(**BY_THE_DAY)), of_a_day, today_is=TODAY)

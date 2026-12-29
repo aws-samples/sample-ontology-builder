@@ -61,6 +61,7 @@ from core.query.plan.bound import (
 )
 from core.query.plan.check import conditions_of, keeps_null, readings
 from core.query.plan.date_parts import read_as
+from core.query.plan.days_said import dates_said
 from core.query.plan.expression import (
     columns_of,
     compared_in,
@@ -318,6 +319,14 @@ def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
     named = s.table.label or s.table.name
     filters = [n for n in walk(s.other) if isinstance(n, Filter)]
     said: list[Note] = []
+    # Of days of its own that a condition says ("those with a receipt of 12 November"), it is not
+    # every row of it that was read, whatever the period.
+    dates = dates_said((c for f in filters for c in conditions_of(f)), s.table)
+    ever = note("rows_in.ever", other=named)
+    if dates:
+        ever = note(
+            "rows_in.own_days", other=named, dates=", ".join(x.label or x.name for x in dates)
+        )
     if s.period is not None:
         # Read in days of their own: said by rows_in.own_period (_own_days).
         pass
@@ -331,7 +340,7 @@ def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
         for f in filters
     ):
         if period is not None or s.table.day_key is not None:
-            said.append(note("rows_in.ever", other=named))
+            said.append(ever)
     elif period is not None and not s.days_said:
         dated = any(isinstance(f.predicate, InPeriod | PartitionWindow) for f in filters)
         if dated:
@@ -341,14 +350,14 @@ def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
         else:
             # Its rows have no date, or it has one and they are asked of every day.
             has_dates = any(_is_time(c) for c in s.table.knowledge.columns)
-            said.append(note("rows_in.ever" if has_dates else "rows_in.undated", other=named))
+            said.append(ever if has_dates else note("rows_in.undated", other=named))
     else:
         pins = [f.predicate for f in filters if isinstance(f.predicate, Pin)]
         if pins and s.table.day_key is None:
             latest = ", ".join(f"{c.name}={v}" for c, v in pins[0].values)
             said.append(note("rows_in.latest", other=named, latest=latest))
         elif s.days_said:
-            said.append(note("rows_in.ever", other=named))
+            said.append(ever)
     if any(
         isinstance(f.predicate, EveryPartition) and f.predicate.reason == "lag_unmeasured"
         for f in filters

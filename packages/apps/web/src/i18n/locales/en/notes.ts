@@ -266,6 +266,8 @@ export default {
       'The next period in {{other}} runs to {{end}} but the data ends on {{newest}}: fewer may show as returning.',
     within: "Rows of {{other}} are read within the question's period ({{start}}–{{end}}) only.",
     ever: 'Rows of {{other}} are read whatever their period.',
+    own_days:
+      "Rows of {{other}} are read by the days asked of {{dates}}, not by the question's period.",
     latest:
       'Rows of {{other}}: no period was given, so only the newest data ({{latest}}) was read.',
     undated: '{{other}} has no date, so every row of it was read, whatever the period.',

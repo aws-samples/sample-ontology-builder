@@ -930,6 +930,7 @@ COMPUTED_NOTES = frozenset(
         "near.no_place",
         "rows_in.within",
         "rows_in.ever",
+        "rows_in.own_days",
         "rows_in.latest",
         "rows_in.undated",
         "rows_in.conditions",

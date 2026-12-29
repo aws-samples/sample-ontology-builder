@@ -213,6 +213,12 @@ def _met_whole(dates: Iterable[BoundColumn]) -> None:
             raise Unsupported("plan.unplanned", field=f"{x.table.id}.{x.name}")
 
 
+def dates_said(conditions: Iterable[BoundCondition], table: BoundTable) -> list[BoundColumn]:
+    """The dates of a table that conditions on its rows say days of, each once."""
+    each = {x.name: x for c in conditions for x in _said(c, table) if x.table.id == table.id}
+    return list(each.values())
+
+
 def _says(c: BoundCondition, table: BoundTable) -> bool:
     """Whether a condition, or one in it, says a day."""
     return any(True for _ in _said(c, table))
