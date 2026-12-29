@@ -110,20 +110,25 @@ def heading_of(caption: str, tables: Sequence[Table], shown: int) -> Heading | N
 
 
 def rows_said(
-    caption: str, headings: Sequence[str], table: Table, tables: Sequence[Table], shown: int
+    caption: str,
+    headings: Sequence[str],
+    table: Table,
+    tables: Sequence[Table],
+    shown: int,
+    asked_for: str,
 ) -> bool | None:
     """Of words above rows that can only be `table`'s, whether they say how many of its rows
     are shown and nothing else that it does not bear out. None when a number of theirs is
     neither the question's in the same words nor the count of its rows, or when they say one
     condition of the question and leave another out. A date may be left out, and so may how
     many rows were asked for. None as well when these words, or those of the columns'
-    `headings`, may say that the rows are of another month or result (_of_another)."""
+    `headings`, may say that the rows are another month's or result's, or what else the
+    person `asked_for` (_of_another)."""
     question = _plain(table.question)
     asked, dates = _words(question), calendar_spans(question)
     dated = {question[a:b].replace(" ", "") for a, b in dates}
     limits: set[int] = set()
     counted, plain = False, True
-    others = [t for t in tables if t is not table]
     text = _unnumbered(caption, tables)
     unread: list[str] = []  # words of the caption that nothing here has read
     for part in _parts(text):
@@ -157,8 +162,9 @@ def rows_said(
     }
     if limits & conditions and conditions - limits:
         return None
+    others = [t for t in tables if t is not table]
     numbered = text != _plain(caption)
-    if _of_another(text, unread, headings, numbered, table, others):
+    if _of_another(text, unread, headings, numbered, table, others, asked_for):
         return None
     return counted and plain
 
@@ -170,19 +176,24 @@ def _of_another(
     numbered: bool,
     table: Table,
     others: Sequence[Table],
+    asked_for: str,
 ) -> bool:
-    """Whether what is written may say that `table`'s rows are others: by the name of a month
-    that its question has not; and beside other results, by a word of the caption that is
-    not its own, or a word of a column's heading that is another's. There a heading in
-    nobody's words ("Rank") and a number before the caption ("Q4: Shipped value") say
-    nothing only where the caption tells this result from every other."""
-    own, theirs = _vocabulary(table), [_vocabulary(t) for t in others]
+    """Whether what is written may say that `table`'s rows are others: by a month's name, or
+    a word of the caption the person asked with, that its question has not ("Lyon" over the
+    rows of Paris); and beside other results, by any word of the caption that is not its
+    own, or a word of a column's heading that is another's. There a heading in nobody's
+    words ("Rank") and a number before the caption ("Q4: Shipped value") say nothing only
+    where the caption tells this result from every other."""
+    own, *theirs = (_vocabulary(t.question, *t.columns) for t in (table, *others))
     above = [w.text for w in _words(text)]
+    foreign = [word for word in unread if not own(word)]
     strange = [w.text for heading in headings for w in _words(_plain(heading)) if not own(w.text)]
-    if any(word in MONTHS and not own(word) for word in (*unread, *strange)):
+    if any(word in MONTHS for word in (*foreign, *strange)):
+        return True
+    if any(map(_vocabulary(asked_for), foreign)):
         return True
     return bool(others) and (
-        not all(map(own, unread))
+        bool(foreign)
         or any(other(word) for other in theirs for word in strange)
         or (
             bool(strange or numbered)
@@ -191,11 +202,12 @@ def _of_another(
     )
 
 
-def _vocabulary(table: Table) -> Callable[[str], bool]:
-    """Whether a word is one of the question's or of a column's name. Where a script may
-    leave out spaces, each letter has to stand beside another as it does there."""
-    text = " ".join(_plain(str(said)) for said in (table.question, *table.columns))
-    words = {m[0] for m in _WORD.finditer(text)}
+def _vocabulary(*texts: object) -> Callable[[str], bool]:
+    """Whether a word is one of the texts', in Latin letters whatever ending of another
+    script is at it (B의). Where a script may leave out spaces, each letter has to stand
+    beside another as it does there."""
+    text = " ".join(_plain(str(each)) for each in texts)
+    words = {m[0] for m in _WORD.finditer(text)} | {*re.findall("[a-z]+", text)}
 
     def says(word: str) -> bool:
         pairs = [word[k : k + 2] in text for k in range(len(word) - 1)]

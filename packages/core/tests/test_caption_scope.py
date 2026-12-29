@@ -481,7 +481,7 @@ REGIONS = Table(
 def test_a_number_above_the_only_result_is_its_question_s_or_a_count(
     table, caption, shown, counted
 ):
-    assert rows_said(caption, [], table, [table], shown) is counted
+    assert rows_said(caption, [], table, [table], shown, table.question) is counted
 
 
 @pytest.mark.parametrize(
@@ -499,7 +499,7 @@ def test_a_number_above_the_only_result_is_its_question_s_or_a_count(
 )
 def test_a_number_is_said_with_its_sign_and_what_scales_it(question, caption, said):
     table = replace(ONLY, question=question)
-    assert rows_said(caption, [], table, [table], 14) is said
+    assert rows_said(caption, [], table, [table], 14, table.question) is said
     other = replace(ONLY, question="Value by Depot, 80 or less", reference="b")
     assert (heading_of(caption, [table, other], 14) is None) is (said is None)
 
@@ -519,7 +519,7 @@ def test_a_number_is_said_with_its_sign_and_what_scales_it(question, caption, sa
 )
 def test_a_sign_stands_for_the_words_between_a_name_and_its_number(question, said):
     table = replace(SIGNED, question=question)
-    assert rows_said("Risk < 50", [], table, [table], 14) is said
+    assert rows_said("Risk < 50", [], table, [table], 14, table.question) is said
     # A percentage is said as one, whatever comes after it; and a number may be one digit.
     for number, caption in (
         ("50% in all", "Risk < 50%"),
@@ -530,7 +530,7 @@ def test_a_sign_stands_for_the_words_between_a_name_and_its_number(question, sai
         sql = SQL.format(condition=f"< {number.partition('%')[0].replace(',', '')}")
         table = replace(SIGNED, question=question.replace("50", number, 1), sql=sql)
         if question.endswith("50"):
-            assert rows_said(caption, [], table, [table], 14) is said
+            assert rows_said(caption, [], table, [table], 14, table.question) is said
 
 
 @pytest.mark.parametrize(
@@ -820,8 +820,9 @@ def test_a_month_tells_two_results_of_one_year_apart(language, caption):
 def test_beside_other_results_every_word_above_the_rows_is_their_own(language, caption, said):
     tables = periods(language)
     shown = 5 if said else 14
-    assert rows_said(caption, tables[0].columns, tables[0], tables, shown) is said
-    assert rows_said(caption, tables[0].columns, tables[0], tables[::-1], shown) is said
+    first, asked = tables[0], " / ".join(t.question for t in tables)
+    assert rows_said(caption, first.columns, first, tables, shown, asked) is said
+    assert rows_said(caption, first.columns, first, tables[::-1], shown, asked) is said
 
 
 @pytest.mark.parametrize(
@@ -845,10 +846,10 @@ def test_beside_other_results_every_word_above_the_rows_is_their_own(language, c
 )
 def test_beside_other_results_a_column_is_in_words_of_their_own(language, heading, caption, said):
     tables = periods(language)
-    headings = [heading, *tables[0].columns]
-    assert rows_said(caption, headings, tables[0], tables, 14) is said
+    first, headings = tables[0], [heading, *tables[0].columns]
+    assert rows_said(caption, headings, first, tables, 14, first.question) is said
     # In the only result there is it says nothing of another, unless it is of another month.
-    alone = rows_said(caption, headings, tables[0], tables[:1], 14)
+    alone = rows_said(caption, headings, first, tables[:1], 14, first.question)
     assert alone is (None if "November" in heading else False)
 
 
@@ -867,4 +868,50 @@ def test_a_caption_tells_a_result_from_every_other_or_from_none():
         ("October: Value by Depot", [value, refunds, november], False),
         ("October: Value by Depot", [value, november, refunds], False),
     ):
-        assert rows_said(caption, headings, value, tables, 14) is said, (caption, len(tables))
+        found = rows_said(caption, headings, value, tables, 14, value.question)
+        assert found is said, (caption, len(tables))
+
+
+@pytest.mark.parametrize(
+    ("asked", "question", "right", "wrong"),
+    [
+        (
+            "서울과 부산의 창고별 출고 금액을 비교해 줘",
+            "서울의 창고별 출고 금액",
+            ("서울 창고별 출고 금액", "서울", "창고별 출고 현황", "서울 창고의 실적"),
+            (
+                "부산 창고별 출고 금액",
+                "부산",
+                "출고 금액 (부산)",
+                "1. 부산: 출고 금액",
+                "서울, 부산",
+            ),
+        ),
+        (
+            "제품군 A와 B의 창고별 출고 금액",
+            "제품군 A의 창고별 출고 금액",
+            ("제품군 A", "제품군 A 창고별 출고 금액", "제품군 A의 출고 금액"),
+            ("제품군 B", "제품군 B 창고별 출고 금액", "B: 출고 금액", "제품군 B의 출고 금액"),
+        ),
+        (
+            "東京と大阪の倉庫別の出荷金額を比べて",
+            "東京の倉庫別の出荷金額",
+            ("東京の倉庫別の出荷金額", "東京", "出荷の実績"),
+            ("大阪の倉庫別の出荷金額", "大阪", "出荷金額(大阪)"),
+        ),
+        (
+            "Compare the value by Depot of Paris with Lyon",
+            "Value by Depot in Paris",
+            ("Paris: Value by Depot", "Value by Depot", "Highest first"),
+            ("Lyon: Value by Depot", "Lyon", "Value by Depot (Lyon)", "2) Lyon"),
+        ),
+    ],
+)
+def test_the_only_result_is_not_what_else_the_person_asked_for(asked, question, right, wrong):
+    table = replace(KOREAN, question=question, sql="")
+    for caption in right:
+        assert rows_said(caption, [], table, [table], 14, asked) is False, caption
+    for caption in wrong:
+        assert rows_said(caption, [], table, [table], 14, asked) is None, caption
+        # Nobody asked for it: it is in the writer's own words.
+        assert rows_said(caption, [], table, [table], 14, question) is False, caption

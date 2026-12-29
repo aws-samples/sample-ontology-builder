@@ -359,7 +359,9 @@ class Results:
         ]
         # Whether a figure is this row's is settled where the whole line is read back.
         doubted = {each.start for each in found}
-        proved = {start for table in written for start in _proved(table, tables, doubted)}
+        proved = {
+            start for table in written for start in _proved(table, tables, doubted, self.asked)
+        }
         return sorted(
             (d for d in found if d.kind not in FIGURES or d.start not in proved),
             key=lambda each: each.start,
@@ -972,7 +974,9 @@ def _written(
     return found
 
 
-def _source(written: _WrittenTable, tables: Sequence[Table], shown: int) -> Heading | None:
+def _source(
+    written: _WrittenTable, tables: Sequence[Table], shown: int, asked: str
+) -> Heading | None:
     """The one result a table is of: the one its section or its caption leaves, and where
     the caption could be another's too, the one it says itself."""
     if written.uncertain or (written.named and re.search(r"\d", written.caption)):
@@ -982,11 +986,13 @@ def _source(written: _WrittenTable, tables: Sequence[Table], shown: int) -> Head
     if len(only) != 1:
         return None
     [source] = only
-    counted = rows_said(written.caption, written.headings, tables[source], tables, shown)
+    counted = rows_said(written.caption, written.headings, tables[source], tables, shown, asked)
     return None if counted is None else Heading(source, counted)
 
 
-def _proved(written: _WrittenTable, tables: Sequence[Table], doubted: set[int]) -> set[int]:
+def _proved(
+    written: _WrittenTable, tables: Sequence[Table], doubted: set[int], asked: str
+) -> set[int]:
     """Where the lines stand that are read back whole from the result the table is of. Rows
     it does not show have to be told of, or it would be taken for all of them."""
     lines = written.units[1:]
@@ -994,7 +1000,7 @@ def _proved(written: _WrittenTable, tables: Sequence[Table], doubted: set[int]) 
         written.uncited
         or not table_rule(written.units[0].said)
         or not doubted.intersection(u.start for u in lines)
-        or not (of := _source(written, tables, sum(any(u.rows) for u in lines)))
+        or not (of := _source(written, tables, sum(any(u.rows) for u in lines), asked))
     ):
         return set()
     cells = [_cells(u.said) for u in lines]
