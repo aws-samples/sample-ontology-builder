@@ -1192,8 +1192,11 @@ NONE_KEPT = KeptByCode()
 
 def kept_told(kept: KeptByCode) -> list[str]:
     """What a reading is told of what it is given so, beside it."""
-    of = {"kept-rules": kept.rules or kept.clauses, "ruled-rows": kept.rows}
-    return [text(f"knowledge/calculation/{name}") for name, some in of.items() if some]
+    said = {
+        "knowledge/calculation/kept-rules": kept.rules or kept.clauses,
+        "knowledge/calculation/ruled-rows": kept.rows,
+    }
+    return [text(name) for name, some in said.items() if some]
 
 
 def read(
