@@ -124,7 +124,7 @@ def unread(monkeypatch):
 
 
 def test_a_question_asked_as_it_was_written_is_answered_by_what_was_planned_ahead(
-    app, chat, worker, unread
+    app, chat, worker, unread, monkeypatch
 ):
     app.state.plan_ahead = False
     plain = chat.asking()
@@ -132,6 +132,7 @@ def test_a_question_asked_as_it_was_written_is_answered_by_what_was_planned_ahea
     assert plain.question_ids == [plain.question_id_for("call-1")] and not worker.begun
 
     app.state.plan_ahead = True
+    _rehearsal_first(chat, monkeypatch, lambda: worker.begun[0].result(5))
     turn = chat.asking()
     assert turn.question_ids == [turn.first_question_id]
     # The worker begun with the turn answered it; the question's own left it to that one.
@@ -202,6 +203,30 @@ def test_a_worker_that_never_comes_loses_the_question_nothing(chat, worker, lost
     assert worker.ended() == ([], ["answered"]) and len(chat.queries.sql) == 1
 
 
+def _rehearsal_first(chat, monkeypatch, ended):
+    """Whatever the host runs first: the agent asks once the early request was sent, and the
+    question's own job is delivered once the early worker is done with it (`ended`)."""
+    sent = threading.Event()
+    converse, complete, ask = chat.model.converse, Model.complete, ahead.ask
+
+    def asked_of(**request):
+        sent.set()
+        return converse(**request)
+
+    async def reply(model, *args, **kwargs):
+        if not model.requests:
+            assert await asyncio.to_thread(sent.wait, 5), "no request was sent ahead"
+        return await complete(model, *args, **kwargs)
+
+    def ordinary(runner, event):
+        ended()
+        return ask(runner, event)
+
+    monkeypatch.setattr(chat.model, "converse", asked_of)
+    monkeypatch.setattr(Model, "complete", reply)
+    monkeypatch.setattr(ahead, "ask", ordinary)
+
+
 def test_a_reply_still_to_come_is_waited_for_and_never_asked_for_twice(
     app, chat, worker, unread, monkeypatch
 ):
@@ -209,16 +234,17 @@ def test_a_reply_still_to_come_is_waited_for_and_never_asked_for_twice(
     came, plain, read = threading.Event(), chat.model.converse, ahead.Replies.read
 
     def seen(self, request):
-        sent = read(self, request)
+        kept = read(self, request)
         came.set()
-        return sent
+        return kept
 
     def slow(**request):
-        assert came.wait(20), "no run came to the request"
+        assert came.wait(5), "no run came to the request"
         return plain(**request)
 
     monkeypatch.setattr(ahead.Replies, "read", seen)
     chat.model.converse = slow
+    _rehearsal_first(chat, monkeypatch, lambda: worker.begun[0].result(5))
     app.state.question_runner.model_client = lambda: ObservedClient(chat.model)
     turn = chat.asking()
     assert worker.ended()[0] == ["answered"] and len(chat.requests()) == 1 and unread == []
@@ -300,7 +326,8 @@ def test_a_reply_failing_while_the_question_waits_is_retried(chat, worker, monke
     _failed_rehearsal(chat, worker, monkeypatch, pending=True)
 
 
-def test_a_follow_up_reads_history_without_another_rehearsal(chat, worker, unread):
+def test_a_follow_up_reads_history_without_another_rehearsal(chat, worker, unread, monkeypatch):
+    _rehearsal_first(chat, monkeypatch, lambda: worker.begun[0].result(5))
     before = chat.asking()
     chat.requests()
     follow = "그중 이번 달만"
@@ -377,6 +404,7 @@ def test_what_is_planned_is_what_the_question_is_recorded_as(app, chat, worker, 
 
     monkeypatch.setattr(ahead, "rehearsed", rehearsed)
     monkeypatch.setattr(app.state.questions, "reserve", reserved)
+    _rehearsal_first(chat, monkeypatch, lambda: worker.begun[0].result(5))
     first = chat.asking(response_language="ko")
     said = "나는 홍길동이야. 그중 이번 달만"
     chat.asking(said, question=said, conversation_id=first.conversation_id)
@@ -408,16 +436,18 @@ def test_local_starter_reuses_the_request_and_releases_its_slot(chat, app, monke
         app.state.question_runner, turns=app.state.agent_service.turns
     )
     app.state.question_starter = starter
-    seen = []
+    seen, ended = [], threading.Event()
     begin = ahead.begin
 
     def record(runner, turns, event):
         # Another request with the only speculative worker occupied starts as usual.
         assert not starter.ahead("different-project", "another-turn")
         seen.append(begin(runner, turns, event))
+        ended.set()
         return seen[-1]
 
     monkeypatch.setattr(ahead, "begin", record)
+    _rehearsal_first(chat, monkeypatch, lambda: ended.wait(5))
     try:
         with using_budget(Budget()):
             turn = chat.asking()
