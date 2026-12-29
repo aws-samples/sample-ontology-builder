@@ -739,7 +739,17 @@ test('an answer with data seen arriving takes its card as it comes; on its way t
   expect(reply.querySelector('.question-progress')).toBeNull();
 });
 
-test('what the documents say about an answer is quoted with the document it is from', () => {
+async function openEvidence(count = 1) {
+  const label = i18n.t('answer.documentsSay', { ns: 'project' });
+  const trigger = within(
+    screen.getByRole('group', { name: i18n.t('answer.information', { ns: 'project' }) }),
+  ).getByRole('button', { name: `${label} ${count}` });
+  expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
+  await userEvent.click(trigger);
+  return screen.getByRole('dialog', { name: label });
+}
+
+test('the answer keeps the documents behind one action and opens the quote with its source', async () => {
   render(
     <AnswerCard
       question={question({
@@ -762,13 +772,18 @@ test('what the documents say about an answer is quoted with the document it is f
       })}
     />,
   );
-  const said = screen.getByRole('region', { name: '문서에서' });
+  expect(screen.queryByText('NPU는 첫 결제일이')).not.toBeInTheDocument();
+  const said = await openEvidence();
+  expect(said).toHaveAccessibleName('문서 근거');
   expect(said).toHaveTextContent('정의');
   expect(said).toHaveTextContent('NPU는 첫 결제일이 기준일인 유저다.');
   expect(said).toHaveTextContent('운영 정책.pdf · 2번째 조각');
+  await userEvent.click(within(said).getByRole('button', { name: '닫기' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByText('NPU는 첫 결제일이')).not.toBeInTheDocument();
 });
 
-test('one passage of a document is one card, its words tagged by what they are, its quote once', () => {
+test('one passage of a document is one card, its words tagged by what they are, its quote once', async () => {
   const quote = '대여 건수: 대여(rental) 기록의 수입니다. 기간은 대여일(rental_date)로 나눕니다.';
   const passage = {
     document_id: 'd1',
@@ -800,7 +815,7 @@ test('one passage of a document is one card, its words tagged by what they are, 
       })}
     />,
   );
-  const said = screen.getByRole('region', { name: '문서에서' });
+  const said = await openEvidence();
   const cards = said.querySelectorAll('li.answer-document');
   expect(cards).toHaveLength(1);
   expect(
@@ -812,7 +827,37 @@ test('one passage of a document is one card, its words tagged by what they are, 
   expect(said).toHaveTextContent('DVD 대여점 운영 지표 정의서.docx · 4번째 조각');
 });
 
-test("an explanation in the quote's script is folded under it, one in another is shown", () => {
+test('a short formula has a readable preview and keeps its exact source and competing rule', async () => {
+  const quote = 'R = \\frac{\\text{total}}{\\text{Max}(1, \\frac{\\text{hours}}{24})}';
+  const evidence = [
+    quote,
+    'W = \\text{R} \\times (\\text{units} + 1)',
+    'W = \\text{R} \\times (\\text{units} - 1)',
+    'T = \\frac{1}{\\sqrt{\\text{duration}}}',
+    'B = \\frac{9 + 3}{\\text{days} - 1}',
+  ].map((text) => ({
+    document_id: 'd',
+    document: 'metrics.txt',
+    kind: 'metric' as const,
+    segment: 0,
+    about: text[0],
+    text,
+    quote: text,
+  }));
+  render(<AnswerCard question={question({ answer: { ...answer, evidence } })} />);
+  const said = await openEvidence(5);
+  expect(within(said).getByText('R = (total ÷ Max(1, (hours ÷ 24)))')).toBeVisible();
+  expect(within(said).getByText('W = R × (units + 1)')).toBeVisible();
+  expect(within(said).getByText('W = R × (units - 1)')).toBeVisible();
+  expect(within(said).getByText(evidence[3].quote)).toBeVisible();
+  expect(within(said).getByText('B = ((9 + 3) ÷ (days - 1))')).toBeVisible();
+  const source = within(said).getByText(quote);
+  expect(source).not.toBeVisible();
+  await userEvent.click(within(said).getAllByText('문서 인용문')[0]);
+  expect(source).toBeVisible();
+});
+
+test("an explanation in the quote's script is folded under it, one in another is shown", async () => {
   expect(scriptOf('대여 건수: 대여(rental) 기록의 수입니다.')).toBe('hangul');
   expect(scriptOf('An **active vendor** has orders.')).toBe('latin');
   render(
@@ -837,7 +882,7 @@ test("an explanation in the quote's script is folded under it, one in another is
       })}
     />,
   );
-  const said = screen.getByRole('region', { name: '문서에서' });
+  const said = await openEvidence();
   expect(within(said).getByText('최근 6개월 이내 주문이 있는 활성 공급업체.')).toBeVisible();
   expect(said.querySelector('details')).toBeNull();
 });
@@ -862,12 +907,17 @@ test("a document's evidence reads its text prepared with the analysis in the rea
   );
   try {
     await act(() => i18n.changeLanguage('en'));
-    const said = screen.getByRole('region', { name: 'From the documents' });
+    const said = await openEvidence();
+    expect(said).toHaveAccessibleName('Document evidence');
     expect(said).toHaveTextContent(evidence.texts.en);
     // The quote stays the document's own words.
     expect(said).toHaveTextContent(evidence.quote);
+    await act(() => i18n.changeLanguage('ja'));
+    expect(said).toHaveAccessibleName('文書の根拠');
+    expect(said).toHaveTextContent(evidence.quote);
     await act(() => i18n.changeLanguage('ko'));
-    expect(screen.getByRole('region', { name: '문서에서' })).toHaveTextContent(evidence.text);
+    expect(said).toHaveAccessibleName('문서 근거');
+    expect(said).toHaveTextContent(evidence.text);
   } finally {
     await act(() => i18n.changeLanguage('ko'));
   }
@@ -1235,10 +1285,10 @@ test('a figure repeats its full digits only when its main display is abbreviated
   expect(container.querySelector('.answer-figure small')).toHaveTextContent('1,234,567');
 });
 
-const byMonth = (values: (string | null)[]) =>
+const byMonth = (values: (string | null)[], decimals?: number) =>
   answered({
     spec: {
-      measures: [{ metric: null, label: '매출', divide_by: null }],
+      measures: [{ metric: null, label: '매출', divide_by: null, decimals }],
       dimensions: [{ table: 'db.items', column: 'day', label: '월', time_grain: 'month' }],
       period: null,
       reason: '',
@@ -1289,6 +1339,29 @@ test('a line of no values at all draws no point and names no peak', () => {
 test('the peak named is the highest value, never a gap', () => {
   render(<AnswerCard question={byMonth(['40', null, '90', '20'])} />);
   expect(screen.getByText('최고 90')).toBeInTheDocument();
+});
+
+test('requested decimals apply to the peak, tooltip and live readout, but not axis ticks', async () => {
+  const user = userEvent.setup();
+  const values = ['64.34', '78.472', '38.612'];
+  const { container, rerender } = render(<AnswerCard question={byMonth(values)} />);
+  const ticks = () => [...container.querySelectorAll('.trend-tick-y')].map((t) => t.textContent);
+  const original = ticks();
+  expect(original.length).toBeGreaterThan(0);
+  expect(screen.getByText('최고 78.47')).toBeInTheDocument();
+
+  rerender(<AnswerCard question={byMonth(values, 3)} />);
+  expect(ticks()).toEqual(original);
+  expect(screen.getByText('최고 78.472')).toBeInTheDocument();
+  screen.getByRole('group', { name: '매출 추이' }).focus();
+  await user.keyboard('{Home}');
+  expect(container.querySelector('.trend-tooltip-row strong')).toHaveTextContent(/^64\.340$/);
+  expect(container.querySelector('.trend [aria-live="polite"]')).toHaveTextContent('매출 64.340');
+
+  rerender(<AnswerCard question={byMonth(values, 0)} />);
+  expect(screen.getByText('최고 78')).toBeInTheDocument();
+  expect(container.querySelector('.trend-tooltip-row strong')).toHaveTextContent(/^64$/);
+  expect(container.querySelector('.trend [aria-live="polite"]')).toHaveTextContent(/매출 64$/);
 });
 
 test('measures displayed together do not imply a shared scale or a part–whole relationship', () => {
@@ -1428,7 +1501,7 @@ test('an explanation with no source quote remains visible instead of leaving emp
         })}
       />,
     );
-    const region = screen.getByRole('region', { name: 'From the documents' });
+    const region = await openEvidence();
     expect(within(region).getByText('Analysis explanation · Korean')).toBeVisible();
     expect(within(region).getByText('구매 금액은 세금을 제외합니다.')).toBeVisible();
     expect(region.querySelector('blockquote')).toBeNull();

@@ -182,7 +182,7 @@ export default {
     reasonMore: 'More',
     reasonLess: 'Less',
     shareOf: '{{part}} is {{share}} of {{whole}}',
-    documentsSay: 'From the documents',
+    documentsSay: 'Document evidence',
     statementKind: { definition: 'Definition', rule: 'Rule', metric: 'Metric', fact: 'Fact' },
     documentAt: '{{document}} · part {{segment}}',
     appliedAnswer: 'Answer used for this question',

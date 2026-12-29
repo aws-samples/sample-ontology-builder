@@ -54,6 +54,8 @@ export function measuresOf(derived: Derived): number[] {
 export type Measure = {
   metric: string | null;
   label: string;
+  /** Requested places in the displayed unit, including percentages. */
+  decimals?: number | null;
   divide_by: string | null;
   /** How an ad-hoc measure (one without a metric) adds up, over which table and column. */
   aggregation?: string | null;

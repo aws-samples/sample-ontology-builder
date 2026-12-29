@@ -1,6 +1,6 @@
 import i18n from '../i18n';
 import { measureReadings, returnedRole } from './answer-values';
-import { compactKo, fullKo, fullNumber, toNumber, usd, type Reading } from './format';
+import { answerNumber, toNumber, type Reading } from './format';
 import type { KnowledgeSnapshot } from './knowledge';
 import type { Answer } from './questions';
 
@@ -17,6 +17,8 @@ export type ColumnFormat = {
   kind: ColumnKind;
   numeric: boolean;
   reading: Reading;
+  /** Decimal places requested for this measure in its displayed unit. */
+  decimals?: number;
   /** A time column's grain (day, month, year). */
   grain: string | null;
 };
@@ -38,6 +40,20 @@ function knownType(snapshot: KnowledgeSnapshot | undefined, table: string, colum
   return snapshot?.tables.find((t) => t.id === table)?.columns.find((c) => c.name === column)?.type;
 }
 
+/** Match precision by the returned label. Reordered outputs and hidden sort
+ * measures make a positional guess unsafe, especially across fallback paths. */
+function requestedDecimals(answer: Answer, label: string): number | undefined {
+  const spec = answer.spec;
+  if (!spec || spec.dimensions.some((d) => d.label === label)) return undefined;
+  const named = spec.measures.filter((m) => m.label === label);
+  if (named.length !== 1 || answer.columns.indexOf(label) !== answer.columns.lastIndexOf(label))
+    return undefined;
+  const places = named[0].decimals;
+  return places != null && Number.isInteger(places) && places >= 0 && places <= 6
+    ? places
+    : undefined;
+}
+
 /**
  * Each column's format. What says so, first to last: the engine's type for the column (the
  * answer's column_types, '' where the engine did not say); the spec (a measure is a figure,
@@ -57,9 +73,12 @@ export function answerColumns(
   return answer.columns.map((label, index) => {
     const told = engineTypes[index];
     const role = returnedRole(answer, index);
-    const measure = role && role !== 'unknown' ? role === 'measure' : index >= firstMeasure;
+    const decimals = requestedDecimals(answer, label);
+    const measure =
+      role && role !== 'unknown' ? role === 'measure' : decimals != null || index >= firstMeasure;
     if ((spec && measure) || readings[index] === 'usd') {
       return {
+        ...(decimals != null && measure ? { decimals } : {}),
         kind: 'measure',
         numeric: told ? engineNumber(told) : true,
         reading: readings[index] ?? 'number',
@@ -108,9 +127,7 @@ export function cellText(value: string | null, format: ColumnFormat, full = fals
   if (format.kind === 'time') return timeText(value, format.grain);
   const number = figure(value, format);
   if (number === null) return value;
-  if (format.reading === 'usd') return usd(value);
-  if (full && format.reading === 'number') return fullNumber(value);
-  return full ? fullKo(number, format.reading) : compactKo(number, format.reading);
+  return answerNumber(value, format.reading, format.decimals, full);
 }
 
 const collator = () => new Intl.Collator(i18n.language, { numeric: true });

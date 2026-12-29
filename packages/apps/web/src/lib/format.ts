@@ -30,14 +30,18 @@ function percentText(share: number, digits: number, fraction: number): string {
 /** Keep the source decimal string for Intl, including values above Number.MAX_SAFE_INTEGER. */
 const numericText = (value: string): value is `${number}` => toNumber(value) !== null;
 
+function fractionPlaces(value: number | string) {
+  const [mantissa, exponent = '0'] = String(value).trim().toLowerCase().split('e');
+  const fraction = (mantissa.split('.')[1] ?? '').replace(/0+$/, '');
+  return fraction.length - Number(exponent);
+}
+
 /** Format a returned decimal before converting it to a binary JS number. */
 export function fullNumber(value: number | string): string {
   if (typeof value === 'string' && !numericText(value)) return value;
   // Keep the engine's notation if the significant fraction exceeds Intl's
   // fixed-point limit (for example 1e-120).
-  const [mantissa, exponent = '0'] = String(value).trim().toLowerCase().split('e');
-  const fraction = (mantissa.split('.')[1] ?? '').replace(/0+$/, '');
-  if (fraction.length - Number(exponent) > 100) return String(value);
+  if (fractionPlaces(value) > 100) return String(value);
   return numberFormat({ maximumFractionDigits: 100 }).format(value);
 }
 
@@ -91,6 +95,36 @@ export function fullKo(value: number, reading: Reading = 'number'): string {
   if (reading === 'usd') return usd(value);
   if (reading === 'percent') return percentText(value, 6, 2);
   return fullNumber(value);
+}
+
+/** Requested precision takes precedence over compact units. The detail view
+ * keeps any extra digits the engine supplied, even on an older saved answer. */
+export function answerNumber(
+  value: string,
+  reading: Reading,
+  decimals: number | undefined,
+  full: boolean,
+): string {
+  if (!numericText(value)) return value;
+  if (decimals != null) {
+    if (full && fractionPlaces(value) > 100) return value;
+    return numberFormat({
+      style: reading === 'usd' ? 'currency' : reading === 'percent' ? 'percent' : 'decimal',
+      currency: 'USD',
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: full ? 100 : decimals,
+    }).format(value);
+  }
+  if (reading === 'usd') return usd(value);
+  const n = Number(value);
+  if (full) return reading === 'number' ? fullNumber(value) : fullKo(n, reading);
+  // Keep short, exact fractions legible in a table. Long fractions can be
+  // shortened on the card, with all digits available in the detailed result.
+  if (reading === 'number' && Math.abs(n) < SHORT_FROM) {
+    if (fractionPlaces(value) <= 6) return fullNumber(value);
+    if (Math.abs(n) >= 1) return numberFormat({ maximumFractionDigits: 3 }).format(value);
+  }
+  return compactKo(n, reading);
 }
 
 export function percent(share: number): string {

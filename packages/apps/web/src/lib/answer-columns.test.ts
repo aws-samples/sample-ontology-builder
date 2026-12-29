@@ -289,3 +289,127 @@ test('USD amount cells retain their cents and numeric ordering across table and 
     await act(() => i18n.changeLanguage(previous));
   }
 });
+
+test.each(['ko', 'en', 'ja'])(
+  'a ranked table keeps the requested places in %s after projection',
+  async (language) => {
+    const previous = i18n.language;
+    await act(() => i18n.changeLanguage(language));
+    try {
+      const spec = specOf([['code', null]], ['hidden', 'weighted', 'raw', 'factor']);
+      const ranked = answer({
+        spec: {
+          ...spec,
+          measures: spec.measures.map((m, i) => ({ ...m, decimals: [0, 3, null, null][i] })),
+        },
+        columns: ['code', 'factor', 'raw', 'weighted'],
+        column_schema: {
+          version: 1,
+          columns: [
+            { role: 'dimension' },
+            { role: 'measure' },
+            { role: 'measure' },
+            { role: 'measure' },
+          ],
+        },
+        column_types: ['bigint', 'double', 'decimal(10,5)', 'decimal(10,5)'],
+        rows: [
+          ['00123', '2.431489123764225', '68.21300', '272.85200'],
+          ['00124', '4', '52.39', '157.18'],
+        ],
+      });
+      const formats = answerColumns(ranked);
+      const shown = ranked.rows.map((row) => row.map((v, i) => cellText(v, formats[i])));
+      expect(shown).toEqual([
+        ['00123', '2.431', '68.213', '272.852'],
+        ['00124', '4', '52.39', '157.180'],
+      ]);
+      expect(cellText(ranked.rows[0][1], formats[1], true)).toBe('2.431489123764225');
+      expect(cellText(ranked.rows[1][3], formats[3], true)).toBe('157.180');
+      expect(csvCell(ranked.rows[0][3], formats[3])).toBe('272.85200');
+    } finally {
+      await act(() => i18n.changeLanguage(previous));
+    }
+  },
+);
+
+test('zero places, shares and large exact amounts respect explicit places in their own units', () => {
+  const spec = specOf([], ['rank', 'share', 'amount', 'score']);
+  const [rank, share, amount, score] = answerColumns(
+    answer({
+      spec: {
+        ...spec,
+        measures: spec.measures.map((m, i) => ({ ...m, decimals: [0, 3, 3, 3][i] })),
+      },
+      columns: ['rank', 'share', 'amount', 'score'],
+      column_readings: ['number', 'percent', 'usd', 'number'],
+    }),
+  );
+  expect(cellText('120000.0', rank)).toBe('120,000');
+  expect(cellText('0.91470', share)).toBe('91.470%');
+  expect(cellText('0.91470', share, true)).toBe('91.470%');
+  expect(cellText('9007199254740993.4565', amount)).toBe('US$9,007,199,254,740,993.457');
+  expect(cellText('9007199254740993.4565', amount, true)).toBe('US$9,007,199,254,740,993.4565');
+  expect(cellText('0', score)).toBe('0.000');
+  expect(cellText('-0.0001', score)).toBe('0.000');
+  expect(cellText('n/a', score)).toBe('n/a');
+  expect(cellText(null, score)).toBe('-');
+  expect(cellText('100000.123499999999999999', score)).toBe('100,000.123');
+});
+
+test('missing, ambiguous or malformed requested places leave returned digits intact', () => {
+  for (const decimals of [-1, 7, 1.5, null]) {
+    const spec = specOf([], ['score']);
+    const [format] = answerColumns(
+      answer({
+        spec: { ...spec, measures: [{ ...spec.measures[0], decimals }] },
+        columns: ['score'],
+      }),
+    );
+    expect(cellText('1.23456', format)).toBe('1.23456');
+  }
+  const spec = specOf([], ['A', 'A']);
+  const formats = answerColumns(
+    answer({
+      spec: { ...spec, measures: spec.measures.map((m, i) => ({ ...m, decimals: i })) },
+      columns: ['A', 'B'],
+    }),
+  );
+  expect(formats.map((f) => cellText('9.12345', f))).toEqual(['9.12345', '9.12345']);
+});
+
+test('a fallback query may interleave measures with ranks and append an extra output', () => {
+  const spec = specOf(
+    [
+      ['id', null],
+      ['event', null],
+    ],
+    ['base', 'weighted', 'rank', 'position'],
+  );
+  const reply = answer({
+    engine: 'direct',
+    spec: {
+      ...spec,
+      measures: spec.measures.map((m, i) => ({ ...m, decimals: i < 2 ? 3 : null })),
+    },
+    columns: ['id', 'event', 'weighted', 'rank', 'base', 'position', 'overlap'],
+    column_types: ['bigint', 'varchar', 'double', 'bigint', 'double', 'bigint', 'bigint'],
+    rows: [['0001', 'B', '157.18', '11', '52.39', '5', '1']],
+  });
+  const formats = answerColumns(reply);
+  expect(reply.rows[0].map((v, i) => cellText(v, formats[i]))).toEqual([
+    '0001',
+    'B',
+    '157.180',
+    '11',
+    '52.390',
+    '5',
+    '1',
+  ]);
+  const schema: Answer['column_schema'] = {
+    version: 1,
+    columns: reply.columns.map(() => ({ role: 'dimension' })),
+  };
+  const labels = answerColumns({ ...reply, column_schema: schema });
+  expect(cellText('0001', labels[2])).toBe('0001');
+});

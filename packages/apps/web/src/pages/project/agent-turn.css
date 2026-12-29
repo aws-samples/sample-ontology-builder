@@ -436,3 +436,61 @@
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
+
+.calculation-results-inline,
+.calculation-results-inline > div {
+  display: contents;
+}
+.calculation-results {
+  min-width: 0;
+  border-block: 1px solid var(--line);
+}
+.calculation-results > div:not([hidden]) {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding-bottom: 16px;
+}
+.calculation-results-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 10px 3px;
+  min-height: 44px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+}
+.calculation-results-toggle span {
+  color: var(--ink);
+}
+.calculation-results-toggle small {
+  font-size: var(--text-2xs);
+  font-weight: 400;
+}
+.calculation-results-check {
+  color: var(--warning-ink);
+}
+.calculation-results-toggle:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.calculation-results-toggle svg {
+  flex: none;
+}
+.calculation-results-toggle svg:last-child {
+  margin-left: auto;
+}
+.calculation-results-toggle[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+
+/* Status updates are live announcements, not a second copy of the reply. */
+.current-stage .visually-hidden,
+.question-main > .visually-hidden[role='status'] {
+  -webkit-user-select: none;
+  user-select: none;
+}

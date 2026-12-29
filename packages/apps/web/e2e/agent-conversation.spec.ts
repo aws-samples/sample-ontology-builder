@@ -2878,3 +2878,88 @@ for (const width of [1440, 390]) {
     }
   });
 }
+
+for (const width of [390, 1440]) {
+  test(`a finished comparison has one reply and expandable sources at ${width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: 940 });
+    const c = await conversation(page, '각 매장의 주문 건수와 평점을 비교해 주세요.');
+    try {
+      const grades = {
+        ...c.child,
+        question: '매장별 고객 평점',
+        answer: {
+          ...c.child.answer,
+          question: '매장별 고객 평점',
+          engine: 'direct',
+          columns: ['매장', '평점'],
+          column_types: ['varchar', 'double'],
+          rows: [
+            ['북부', '3.789'],
+            ['남부', '3.126'],
+          ],
+          evidence: [
+            {
+              document_id: 'doc-score',
+              document: '매장 평점 기준',
+              segment: 0,
+              kind: 'metric',
+              quote: '평점은 구매자가 남긴 점수의 평균입니다.',
+              text: '구매자의 평균 점수',
+              about: '평점',
+            },
+          ],
+        },
+      };
+      const counts = {
+        ...c.child,
+        question: '매장별 주문 수',
+        id: 'query-orders',
+        answer: {
+          ...c.child.answer,
+          question: '매장별 주문 수',
+          columns: ['매장', '주문 수'],
+          column_types: ['varchar', 'bigint'],
+          rows: [
+            ['북부', '23'],
+            ['남부', '27'],
+          ],
+        },
+      };
+      await c.progress({
+        question_ids: [grades.id, counts.id],
+        narration: [
+          { sequence: 1, source: 'agent', kind: 'preface', text: '두 매장 자료를 확인하겠습니다.' },
+        ],
+      });
+      await c.finish(
+        [grades, counts],
+        '북부 매장은 평점이 높고 남부 매장은 주문이 많습니다.\n\n| 매장 | 평점 | 주문 수 |\n|---|---:|---:|\n| 북부 | 3.789 | 23 |\n| 남부 | 3.126 | 27 |',
+      );
+      const toggle = page.getByRole('button', { name: /계산 결과 2개와 근거/ });
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      const thread = page.locator('.question-thread');
+      await expect(thread.getByRole('table')).toHaveCount(1);
+      await expect(thread.locator('.agent-answer-tail')).toContainText('3.789');
+      await expect(thread.getByText('두 매장 자료를 확인하겠습니다.')).not.toBeVisible();
+      await expect(page.locator('.question-composer .conversation-progress')).toHaveCount(0);
+      await expect(thread.locator('.current-stage-settled')).toHaveCount(1);
+      await expect(thread.getByRole('button', { name: '답변 복사' })).toHaveCount(1);
+      expect(await thread.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await page.screenshot({ path: info.outputPath('compact.png'), animations: 'disabled' });
+      await toggle.press('Enter');
+      await expect(thread.getByRole('table')).toHaveCount(3);
+      const docs = thread.getByRole('button', { name: /문서 근거/ });
+      await docs.click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toContainText('평점은 구매자가 남긴 점수의 평균입니다.');
+      await page.keyboard.press('Escape');
+      await expect(docs).toBeFocused();
+      await toggle.click();
+      await expect(thread.getByRole('table')).toHaveCount(1);
+    } finally {
+      await c.clean();
+    }
+  });
+}

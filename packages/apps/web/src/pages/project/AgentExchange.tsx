@@ -23,6 +23,7 @@ import { certifiedResults } from './certified-results';
 import { useResponseTiming } from './useResponseTiming';
 import { calculationPreviews } from './calculation-previews';
 import { CalculationPreview } from './CalculationPreview';
+import { CalculationResults } from './CalculationResults';
 import { usePreviewClock } from './usePreviewClock';
 import { draftIsConsumed, publicNarration } from './AgentResponse';
 import { documentAnswerPassages } from './document-references';
@@ -38,7 +39,8 @@ type Shared = Pick<
  * so explaining a visible number cannot push that number down the page.
  */
 export function AgentExchange({
-  exchange: { question, turn, results },
+  exchange: { question, turn, results: children },
+  summaryResults,
   pickedId,
   replyFailedFor,
   live,
@@ -59,6 +61,7 @@ export function AgentExchange({
   ...shared
 }: Shared & {
   exchange: Exchange;
+  summaryResults?: Question[];
   pickedId?: string;
   replyFailedFor?: string;
   live?: LiveTurn;
@@ -86,6 +89,7 @@ export function AgentExchange({
   questionOrder?: ReadonlyMap<string, number>;
 }) {
   const { t } = useTranslation('project');
+  const results = summaryResults ?? children;
   const { t: agentText } = useTranslation('agent');
   const [groupedIds, setGroupedIds] = useState<string[]>([]);
   const runningTurn =
@@ -279,6 +283,15 @@ export function AgentExchange({
     responseBelow && !holdReply && turn?.status === 'completed' && question.status === 'chat'
       ? (question.answer?.message ?? '')
       : '';
+  const fold = Boolean(
+    summaryResults &&
+    proseBelow.trim() &&
+    !holdResults &&
+    !requestWork &&
+    !requestChoosing &&
+    responseHost === undefined &&
+    shown.length === results.length,
+  );
   const resultSlot = (result: Question) => (
     <AnswerSlot
       {...shared}
@@ -321,7 +334,7 @@ export function AgentExchange({
           live={turn?.withheld ? undefined : live}
           embedded
           responseMode="answer"
-          prefaceThrough={boundary}
+          prefaceThrough={fold ? 0 : boundary}
           showAppliedAnswer={false}
           showHistory={false}
           showProgress={
@@ -408,7 +421,7 @@ export function AgentExchange({
             ['answered', 'not_answerable', 'failed', 'cancelled'].includes(question.status))
         }
         responseMode={responseBelow || holdReply ? 'preface' : 'all'}
-        prefaceThrough={boundary}
+        prefaceThrough={fold ? 0 : boundary}
         canReply={canSubmitChoice}
         showProgress={
           !persistentProgress &&
@@ -421,7 +434,7 @@ export function AgentExchange({
         live={turn?.withheld ? undefined : live}
       />
 
-      {persistentProgress && turn && readable && (
+      {!fold && persistentProgress && turn && readable && (
         <AgentCalculationContext
           turn={requestWork?.turn ?? turn}
           active={awaitingResults || Boolean(requestWork) || question.status === 'running'}
@@ -429,7 +442,7 @@ export function AgentExchange({
           snapshot={shared.snapshot}
         />
       )}
-      {!persistentProgress && turn?.status === 'completed' && readable && !holdResults && (
+      {!fold && !persistentProgress && turn?.status === 'completed' && readable && !holdResults && (
         <CompletedCalculation questions={shown} snapshot={shared.snapshot} />
       )}
       {requestHeader}
@@ -466,68 +479,80 @@ export function AgentExchange({
           </div>
         </details>
       )}
+      {fold && response}
       {shown.length > 0 && (
-        <div className="agent-results">
-          {grouped.length > 0 && shared.act.replyBatch && (
-            <ClarificationGroup
-              questions={grouped}
-              snapshot={shared.snapshot}
-              canReply={canSubmitChoice}
-              busy={shared.replying}
-              failed={groupIds.includes(replyFailedFor ?? '')}
-              onReply={shared.act.reply}
-              onReplyBatch={shared.act.replyBatch}
-              choiceHost={choiceHost}
-              historyId={`group-${question.id}`}
-              historyLabel={question.question}
-            />
-          )}
-          {shown
-            .filter(
-              (result) =>
-                !groupIds.includes(result.id) &&
-                !consolidated?.resultIds.has(result.id) &&
-                (!holdResults ||
-                  certifiedIds.has(result.id) ||
-                  ['needs_clarification', 'clarified'].includes(result.status)),
-            )
-            .map((result) => {
-              if (emptyIds.has(result.id))
-                return result.id === empties[0]?.question.id ? (
-                  <EmptyResults
-                    key="empty-results"
-                    items={empties}
-                    renderDetails={resultSlot}
-                    onTrace={shared.act.trace}
-                    onUntrace={shared.act.untrace}
-                  />
-                ) : null;
-              return (
-                <div
-                  className="agent-result"
-                  key={result.id}
-                  data-result-id={result.id}
-                  data-certified-result={certifiedIds.has(result.id) || undefined}
-                >
-                  {result.status === 'running' && !result.withheld && (
-                    <p className="agent-result-pending-subject">
-                      {questionLabels(result.question, shared.snapshot)}
-                    </p>
-                  )}
-                  {resultSlot(result)}
-                </div>
-              );
-            })}
-          {!settled && early.length > 0 && (
-            <p className="agent-results-status" role="status">
-              {agentText('readyResults')}
-            </p>
-          )}
-        </div>
+        <CalculationResults
+          fold={fold}
+          results={shown}
+          basis={<CompletedCalculation questions={shown} snapshot={shared.snapshot} />}
+        >
+          <div className="agent-results">
+            {grouped.length > 0 && shared.act.replyBatch && (
+              <ClarificationGroup
+                questions={grouped}
+                snapshot={shared.snapshot}
+                canReply={canSubmitChoice}
+                busy={shared.replying}
+                failed={groupIds.includes(replyFailedFor ?? '')}
+                onReply={shared.act.reply}
+                onReplyBatch={shared.act.replyBatch}
+                choiceHost={choiceHost}
+                historyId={`group-${question.id}`}
+                historyLabel={question.question}
+              />
+            )}
+            {shown
+              .filter(
+                (result) =>
+                  !groupIds.includes(result.id) &&
+                  !consolidated?.resultIds.has(result.id) &&
+                  (!holdResults ||
+                    certifiedIds.has(result.id) ||
+                    ['needs_clarification', 'clarified'].includes(result.status)),
+              )
+              .map((result) => {
+                if (emptyIds.has(result.id))
+                  return result.id === empties[0]?.question.id ? (
+                    <EmptyResults
+                      key="empty-results"
+                      items={empties}
+                      renderDetails={resultSlot}
+                      onTrace={shared.act.trace}
+                      onUntrace={shared.act.untrace}
+                    />
+                  ) : null;
+                return (
+                  <div
+                    className="agent-result"
+                    key={result.id}
+                    data-result-id={result.id}
+                    data-certified-result={certifiedIds.has(result.id) || undefined}
+                  >
+                    {fold && (
+                      <h3 className="request-result-title">
+                        {questionLabels(result.question, shared.snapshot)}
+                      </h3>
+                    )}
+                    {result.status === 'running' && !result.withheld && (
+                      <p className="agent-result-pending-subject">
+                        {questionLabels(result.question, shared.snapshot)}
+                      </p>
+                    )}
+                    {resultSlot(result)}
+                  </div>
+                );
+              })}
+            {!settled && early.length > 0 && (
+              <p className="agent-results-status" role="status">
+                {agentText('readyResults')}
+              </p>
+            )}
+          </div>
+        </CalculationResults>
       )}
       {!persistentProgress && responseBelow && requestProgress}
       {responseHost === undefined
-        ? response
+        ? !fold && response
         : responseHost && createPortal(response, responseHost, question.id)}
       {groupAnswer ? responseHost && createPortal(end, responseHost, `${question.id}:end`) : end}
     </div>

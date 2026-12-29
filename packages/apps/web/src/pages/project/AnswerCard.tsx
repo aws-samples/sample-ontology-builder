@@ -29,7 +29,9 @@ import {
 } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { pickText, textForms } from '../../lib/display-text';
+import { Dialog } from '../../components/Dialog';
 import { ModelMarkdown } from '../../components/ModelMarkdown';
+import { DocumentQuote } from './DocumentQuote';
 import { AgentResponse } from './AgentResponse';
 import { locale } from '../../i18n';
 import { answerKnowledgeLanguage, answerLanguage } from '../../lib/answer-language';
@@ -182,6 +184,7 @@ export function CalculationResult({
           series={chart.series}
           label={answer.columns[measureAt]}
           reading={formats[measureAt].reading}
+          decimals={formats[measureAt].decimals}
         />
       )}
       {chart && (
@@ -319,7 +322,8 @@ function saying(item: DocumentEvidence): Saying {
 function passages(evidence: DocumentEvidence[]): Passage[] {
   const found = new Map<string, Passage>();
   for (const item of evidence) {
-    const key = `${item.document_id}:${item.segment}:${bare(item.quote)}`;
+    // Two rules in one segment can differ by just an operator or decimal point.
+    const key = `${item.document_id}:${item.segment}:${item.quote.trim()}`;
     const passage = found.get(key) ?? {
       key,
       document: item.document,
@@ -354,8 +358,35 @@ function passages(evidence: DocumentEvidence[]): Passage[] {
  */
 function DocumentsSay({ evidence }: { evidence: DocumentEvidence[] }) {
   const { t } = useTranslation('project');
+  const [open, setOpen] = useState(false);
   if (!evidence.length) return null;
   const read = passages(evidence);
+  const label = t('answer.documentsSay');
+  return (
+    <>
+      <button
+        type="button"
+        className="answer-documents-toggle"
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <FileText size={14} aria-hidden="true" />
+        <span>{label}</span> <span className="answer-notes-count">{read.length}</span>
+      </button>
+      <Dialog
+        open={open}
+        title={label}
+        onClose={() => setOpen(false)}
+        className="answer-documents-dialog"
+      >
+        <DocumentPassages read={read} />
+      </Dialog>
+    </>
+  );
+}
+
+function DocumentPassages({ read }: { read: Passage[] }) {
+  const { t } = useTranslation('project');
   const explanationLabel = (s: Saying) =>
     s.language
       ? t('answer.analysisExplanationIn', {
@@ -363,12 +394,7 @@ function DocumentsSay({ evidence }: { evidence: DocumentEvidence[] }) {
         })
       : t('answer.analysisExplanation');
   return (
-    <section className="answer-documents" aria-label={t('answer.documentsSay')}>
-      <h4>
-        <FileText size={13} aria-hidden="true" />
-        {t('answer.documentsSay')}
-        <span className="answer-documents-count">{read.length}</span>
-      </h4>
+    <section className="answer-documents" aria-label={t('answer.documentsSay')} tabIndex={0}>
       <ul>
         {read.map((passage) => (
           <li key={passage.key} className="answer-document">
@@ -385,9 +411,7 @@ function DocumentsSay({ evidence }: { evidence: DocumentEvidence[] }) {
               ))}
             </div>
             {passage.quote ? (
-              <blockquote className="answer-document-quote" aria-label={t('answer.documentQuote')}>
-                <ModelMarkdown text={passage.quote} />
-              </blockquote>
+              <DocumentQuote text={passage.quote} />
             ) : (
               // No quote: the analysis' words are the passage's, said to be the analysis'.
               passage.sayings.map((s) => (
@@ -748,11 +772,11 @@ function AnswerCardContent({
               />
               {/* What to heed and how it was read come after the answer, not before it. */}
               <AnsweredBy answer={answer} />
-              <DocumentsSay evidence={answer.evidence ?? []} />
               {/* One row: the way into the answer first, then what to read beside it. */}
               <footer className="answer-footer">
                 <div className="answer-context" role="group" aria-label={t('answer.information')}>
                   <DetailsButton question={question} onOpen={onOpenDesk} />
+                  <DocumentsSay key={question.id} evidence={answer.evidence ?? []} />
                   <AnswerNotes notes={answer.notes ?? []} compact />
                   {assumed.length > 0 && (
                     <button

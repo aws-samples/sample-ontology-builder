@@ -6,6 +6,7 @@ import {
   isValidElement,
   useContext,
   useMemo,
+  useRef,
   type CSSProperties,
   type ReactNode,
 } from 'react';
@@ -14,6 +15,7 @@ import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkGfm from 'remark-gfm';
 import { el, type CopyNode } from '../lib/copied-answer';
 import { rehypeMarks, type TextMark } from './markdown-marks';
+import { useScrollEdges } from './useScrollEdges';
 import './ui.css';
 import './streaming-text.css';
 
@@ -99,7 +101,25 @@ function Prose({ children, offset = 0 }: { children: ReactNode; offset?: number 
   return animate ? revealedChildren(children, passage, offset) : children;
 }
 
+/** Keep the native table semantics. Only a table with more columns off screen
+ * needs a keyboard stop for horizontal scrolling. */
+function MarkdownTable({ children }: { children?: ReactNode }) {
+  const table = useRef<HTMLTableElement>(null);
+  const edges = useScrollEdges(table);
+  return (
+    <table
+      ref={table}
+      tabIndex={edges.left || edges.right ? 0 : undefined}
+      data-more-left={edges.left || undefined}
+      data-more-right={edges.right || undefined}
+    >
+      {children}
+    </table>
+  );
+}
+
 const components: Components = {
+  table: MarkdownTable,
   p: ({ children, node }) => (
     <p>
       <Prose offset={node?.position?.start.offset}>{children}</Prose>

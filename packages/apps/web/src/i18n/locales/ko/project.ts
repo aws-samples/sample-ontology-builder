@@ -177,7 +177,7 @@ export default {
     reasonMore: '더 보기',
     reasonLess: '접기',
     shareOf: '{{part}} = {{whole}}의 {{share}}',
-    documentsSay: '문서에서',
+    documentsSay: '문서 근거',
     statementKind: { definition: '정의', rule: '규칙', metric: '지표', fact: '사실' },
     documentAt: '{{document}} · {{segment}}번째 조각',
     appliedAnswer: '이 질문에만 쓴 답',

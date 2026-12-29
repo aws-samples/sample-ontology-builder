@@ -9,6 +9,10 @@ export default {
     answer: 'Answer',
     waiting: 'Waiting for your choice',
   },
+  results: {
+    summary: '{{count}} calculation results and sources',
+    direct: 'Includes direct SQL',
+  },
   preview: {
     title: 'Calculation result',
     folded: 'See the checked calculation',

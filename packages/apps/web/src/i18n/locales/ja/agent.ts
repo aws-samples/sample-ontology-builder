@@ -9,6 +9,10 @@ export default {
     answer: '回答整理',
     waiting: '選択を待っています',
   },
+  results: {
+    summary: '計算結果 {{count}} 件と根拠',
+    direct: '直接 SQL を含む',
+  },
   preview: {
     title: '計算結果',
     folded: '検証した計算結果を見る',

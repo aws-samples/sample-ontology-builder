@@ -180,7 +180,7 @@ export default {
     reasonMore: 'もっと見る',
     reasonLess: '閉じる',
     shareOf: '{{part}} = {{whole}}の{{share}}',
-    documentsSay: 'ドキュメントより',
+    documentsSay: '文書の根拠',
     statementKind: { definition: '定義', rule: 'ルール', metric: '指標', fact: '事実' },
     documentAt: '{{document}} · {{segment}}番目の断片',
     appliedAnswer: 'この質問だけに使った回答',

@@ -392,3 +392,35 @@
 .answer-refine-time button {
   justify-self: start;
 }
+
+/* A wide answer scrolls inside its table. The rest of the conversation keeps its width. */
+.answer-chat-text.agent-prose {
+  grid-template-columns: minmax(0, 1fr);
+}
+.agent-prose table {
+  width: fit-content;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+.agent-prose :is(th, td) {
+  border: 0;
+  padding: 7px 12px;
+  vertical-align: top;
+}
+.agent-prose th {
+  color: var(--muted);
+  background: rgb(var(--shine-rgb) / 5%);
+  font-weight: 600;
+}
+.agent-prose td {
+  border-top: 1px solid var(--line);
+}
+.agent-prose tbody tr:hover {
+  background: var(--hover);
+}

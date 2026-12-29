@@ -40,6 +40,7 @@ import { AnswerExplorer } from './AnswerExplorer';
 import { documentAnswerPassages } from './document-references';
 import type { SlotActions } from './AnswerSlot';
 import { AgentExchange } from './AgentExchange';
+import { canSummarize } from './CalculationResults';
 import { RequestResults } from './RequestResults';
 import { orderRequestResults, requestResultGroups } from './request-results';
 import { exchangesOf } from './agent-thread';
@@ -226,22 +227,52 @@ export function Conversation({
   if (placedFamilies.scope !== selectionBucket || inlineFamilies.size !== placedFamilies.ids.size)
     setPlacedFamilies({ scope: selectionBucket, ids: inlineFamilies });
   const placementKey = [...inlineFamilies].sort().join('\0');
-  const resultGroups = useMemo(
-    () =>
-      requestResultGroups(
-        shownThread,
-        turns,
-        exchanges,
-        progress,
-        requestWorking,
-        progressIndex,
-      ).filter(
-        (group) => !inlineFamilies.has(progressIndex.familyKey(group.plan.questions[0]) ?? ''),
-      ),
+  const { resultGroups, summaries } = useMemo(() => {
+    const groups = requestResultGroups(
+      shownThread,
+      turns,
+      exchanges,
+      progress,
+      requestWorking,
+      progressIndex,
+    ).filter(
+      (group) => !inlineFamilies.has(progressIndex.familyKey(group.plan.questions[0]) ?? ''),
+    );
+    // One reply may carry its own supporting tables. Keep shared requests and
+    // applied conditions in their original group with their access checks.
+    const groupById = new Map(groups.map((group) => [group.id, group]));
+    const byId = new Map<string, Question[]>();
+    for (const exchange of exchanges) {
+      const { question, results } = exchange;
+      const family = familyLayout.byQuestion.get(question.id);
+      if (family?.owner.id !== question.id || !canSummarize(exchange, family.progress)) continue;
+      const group = groupById.get(question.id);
+      if (group) {
+        if (
+          group.afterId !== question.id ||
+          group.plan.conditions.length ||
+          group.plan.questions.length !== results.length ||
+          !results.every(({ id }) => group.plan.resultIds.has(id))
+        )
+          continue;
+        byId.set(question.id, group.plan.questions);
+      } else if (inlineFamilies.has(progressIndex.familyKey(question) ?? '')) {
+        byId.set(question.id, results);
+      }
+    }
+    return { summaries: byId, resultGroups: groups.filter(({ id }) => !byId.has(id)) };
     // The key changes only when another family receives a visible certified result.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [shownThread, turns, exchanges, progress, requestWorking, progressIndex, placementKey],
-  );
+  }, [
+    shownThread,
+    turns,
+    exchanges,
+    progress,
+    requestWorking,
+    progressIndex,
+    familyLayout,
+    placementKey,
+  ]);
   const consolidated = useMemo(
     () => ({
       resultIds: new Set(resultGroups.flatMap((group) => [...group.plan.resultIds])),
@@ -643,6 +674,7 @@ export function Conversation({
                 <Fragment key={cards[exchange.question.id] ?? exchange.question.id}>
                   <AgentExchange
                     exchange={exchange}
+                    summaryResults={summaries.get(exchange.question.id)}
                     holdResults={heldRequestIds.has(exchange.question.id)}
                     ownsRequestProgress={ownsFamily}
                     requestChoosing={ownsFamily && Boolean(family?.progress?.pending.length)}
@@ -773,7 +805,9 @@ export function Conversation({
           )}
           <QuestionComposer
             status={
-              !unread && !readUnavailable ? (
+              !unread &&
+              !readUnavailable &&
+              !(activeFamily && summaries.has(activeFamily.owner.id)) ? (
                 <ConversationProgress
                   progress={progress}
                   onViewAnswer={(id) => openDesk(id)}

@@ -7,6 +7,10 @@ export default {
     answer: '답변 정리',
     waiting: '선택을 기다리는 중',
   },
+  results: {
+    summary: '계산 결과 {{count}}개와 근거',
+    direct: '직접 SQL 포함',
+  },
   preview: {
     title: '계산 결과',
     folded: '검증한 계산 결과 보기',

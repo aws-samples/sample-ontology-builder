@@ -9,21 +9,21 @@
   box-shadow: inset 0 1px 0 rgb(var(--sheen-rgb) / 6%);
 }
 
-.result-scroll:focus-visible {
+:is(.result-scroll, .agent-prose table):focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
 
 /* More beyond an edge: that edge fades, so a column cut off reads as one that goes on. */
-.result-scroll[data-more-right] {
+:is(.result-scroll, .agent-prose table)[data-more-right] {
   mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
 }
 
-.result-scroll[data-more-left] {
+:is(.result-scroll, .agent-prose table)[data-more-left] {
   mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent);
 }
 
-.result-scroll[data-more-left][data-more-right] {
+:is(.result-scroll, .agent-prose table)[data-more-left][data-more-right] {
   mask-image: linear-gradient(
     to right,
     transparent,

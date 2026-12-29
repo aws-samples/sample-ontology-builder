@@ -76,7 +76,7 @@ test('a table keeps the screen’s separators, percents, dates, minus signs and 
   expect(copiedText([table])).toBe(
     [
       '월\t매장\t매출\t증감률\t객단가',
-      '2026년 8월\t성수 본점\t184,203,100\t7.03%\t12,345.68',
+      '2026년 8월\t성수 본점\t184,203,100\t7.03%\t12,345.678',
       '2026년 8월\t값 없음\t-61,500,000\t-100%\t-',
       '2026년 7월\t001\t0\t-\t0.0457',
     ].join('\n'),
@@ -137,4 +137,10 @@ test('a long text and a long table come whole, and nothing gives nothing', () =>
   expect(made.text.split('\n')).toHaveLength(1000 + 1 + 2);
   expect(made.html.match(/<tr>/g)).toHaveLength(1001);
   expect(copied([])).toEqual({ text: '', html: '' });
+});
+
+test('requested places survive copying even for figures above the compact threshold', () => {
+  const score = { ...number, decimals: 3 };
+  expect(copiedCell('157.18', score)).toBe('157.180');
+  expect(copiedCell('100000.567', score)).toBe('100,000.567');
 });

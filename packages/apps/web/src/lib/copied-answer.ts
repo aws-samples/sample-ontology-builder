@@ -179,7 +179,10 @@ export const copied = (nodes: CopyNode[]): Copied => ({
  */
 export function copiedCell(value: string | null, format: ColumnFormat): string {
   const number = figure(value, format);
-  return number !== null && format.reading === 'number' && Math.abs(number) >= SHORT_FROM
+  return number !== null &&
+    format.reading === 'number' &&
+    format.decimals == null &&
+    Math.abs(number) >= SHORT_FROM
     ? wholeDigits(value!)
     : cellText(value, format);
 }

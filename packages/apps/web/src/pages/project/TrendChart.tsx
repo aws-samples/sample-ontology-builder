@@ -4,7 +4,7 @@ import { useAmbient } from '../../components/useAmbient';
 import { hueOf } from '../../components/viz/palette';
 import { rgbToken } from '../../lib/theme';
 import { paintMarker, paintStrands } from '../../components/viz/strands';
-import { compactKo, type Reading } from '../../lib/format';
+import { answerNumber, compactKo, type Reading } from '../../lib/format';
 import type { Series } from '../../lib/answer-trend';
 import { nearestTime, timeTicks, trendGeometry, type Box } from '../../lib/trend';
 
@@ -25,11 +25,13 @@ export function TrendChart({
   series,
   label,
   reading,
+  decimals,
 }: {
   xs: string[];
   series: Series[];
   label: string;
   reading: Reading;
+  decimals?: number;
 }) {
   const { t } = useTranslation('project');
   const frame = useRef<HTMLDivElement>(null);
@@ -53,7 +55,8 @@ export function TrendChart({
   const drawn = `${JSON.stringify(shown)}|${xs.length}`;
   // As many time labels as fit, one per 90px at most, always the first and the last.
   const labelled = new Set(timeTicks(xs.length, geometry.x));
-  const say = (v: number) => compactKo(v, reading);
+  const say = (v: number) =>
+    decimals == null ? compactKo(v, reading) : answerNumber(String(v), reading, decimals, false);
   const flat = series.length === 1 ? geometry.runs[0].flat() : [];
   const peak = flat.length ? flat.reduce((a, b) => (b.value > a.value ? b : a)) : null;
 
@@ -144,7 +147,7 @@ export function TrendChart({
         <div className="trend-axis" aria-hidden="true">
           {geometry.ticks.map((tick) => (
             <span key={tick} className="trend-tick-y" style={{ top: geometry.y(tick) }}>
-              {say(tick)}
+              {compactKo(tick, reading)}
             </span>
           ))}
           {xs.map((x, i) =>
