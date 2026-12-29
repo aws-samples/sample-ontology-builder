@@ -68,6 +68,28 @@ def test_each_figure_of_a_one_row_answer_is_expected_within_a_small_share_of_its
     assert [c.tolerance for c in checks[1:]] == [0.12, 0.00335]
 
 
+def test_sql_that_does_not_show_what_it_was_counted_by_is_no_reference():
+    """Counted by the project's default filter its asker may not read, the SQL shown is without
+    it (core/query/withheld_defaults): its result is of other rows than the answer's."""
+    apart = [Note(code="scope.default_withheld")]
+    assert kinds(expected_checks(answer(["건수"], [["3"]], apart)))[1:] == [("number", "", 3, 3)]
+    listed = answer(["region", "n"], [["N", "3"], ["S", "1"]], apart)
+    assert kinds(expected_checks(listed))[1:] == [("row_count", "", 2, 2)]
+    asked = Question(
+        id="q",
+        project_id="p",
+        question="지역별 매출 건수",
+        asked_by="u",
+        asked_at=datetime(2026, 11, 1, tzinfo=UTC),
+        status="answered",
+        answer=listed,
+    )
+    assert reference_of(asked).observed_sql == ""
+    cut = answer(["region", "n"], [["N", "3"]], [*apart, Note(code="answer.truncated")])
+    with pytest.raises(ValueError):
+        reference_of(asked.model_copy(update={"answer": cut}))
+
+
 def test_a_lone_figure_needs_no_column_so_a_relabelled_column_still_reads():
     [_, number] = expected_checks(answer(["건수"], [["3"]]))
     assert (number.column, number.minimum) == ("", 3)

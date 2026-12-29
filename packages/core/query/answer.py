@@ -45,6 +45,7 @@ from core.query import (
     told_parts,
     uncounted_rows,
     whole_list,
+    withheld_defaults,
 )
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
@@ -449,9 +450,17 @@ class Answer(BaseModel):
     # query counted without it (outside_default), run only when the answer kept says
     # nothing or looks one entity up (_outside_asked), never on a reading set aside.
     _count_outside: Outside | None = PrivateAttr(default=None)
+    # The SQL as it ran, where that is not the one shown: it held the project's default filters
+    # that the person may not read (query/withheld_defaults). In-process only.
+    _ran: str = PrivateAttr(default="")
     # The specifications it was stored with that this release cannot read, by field
     # (application/questions/later_specs.py): not the answer's here, written back with it.
     _unread: dict[str, Any] = PrivateAttr(default_factory=dict)
+
+    @property
+    def ran(self) -> str:
+        """The SQL whose rows these are: what is counted beside them is counted on it."""
+        return (self._ran or self.sql) if self.sql else ""
 
     @field_validator("column_schema", mode="before")
     @classmethod
@@ -965,7 +974,7 @@ def _missed_dates(
     def count(asked: QuerySpec) -> list[list[str | None]] | None:
         probe = with_default_filters(held, asked, question)
         kept = uncounted_rows.for_probe(snapshot, probe, spec)
-        return rows(kept) if kept is not None else None
+        return rows(withheld_defaults.beside(kept, spec)) if kept is not None else None
 
     return other_date.missed(snapshot, written, count)
 
@@ -2723,7 +2732,7 @@ def _spec_path(
         # is told of them.
         may_tell = not (lacking_told or authored.replayed)
         lost = (
-            empty_items.emptied(state.snapshot, result.sql, run_sql, rows.scanned_bytes)
+            empty_items.emptied(state.snapshot, result.ran, run_sql, rows.scanned_bytes)
             if not unavailable
             else []
         )
@@ -2796,7 +2805,10 @@ def _spec_path(
             state.snapshot, spec, question, today, reading.read, run_sql
         )
         # A name it filtered by that several rows hold (two playlists named "Music"): said.
-        found.notes += shared_name_notes(state.snapshot, spec, run_sql)
+        held = withheld_defaults.with_conditions(state.snapshot, spec)
+        found.notes += shared_name_notes(
+            state.snapshot, spec, run_sql, held=held[1] if held is not None else None
+        )
         matched_reading = read_matches(spec, rows_of, values_read=state.values_read)
         matched, asking = matched_reading.notes, matched_reading.asking
         if matched_reading.correction is not None:
@@ -3550,6 +3562,7 @@ def _shown(
     so far; the SQL shown is what the person asked for: a rule they may not see is
     applied, and neither its column nor its table is shown to them."""
     shown = compiled.checked_sql or compiled.sql
+    result._ran = compiled.sql if withheld_defaults.names(spec) else ""
     result.sql = shown
     result.sql_pretty = sqlglot.parse_one(shown, dialect="trino").sql(dialect="trino", pretty=True)
     # What the model said of a denominator the plan narrowed (D32 ratio.defined), as counted.
@@ -3922,16 +3935,18 @@ def _spec_read(
     typed = len(found.types) - ready.carried
     rows = replace(found, rows=own[: spec.limit], types=found.types[:typed] if typed > 0 else ())
     columns, types, rendered, schema = _render(spec, ready, rows, snapshot)
+    shown = ready.checked_sql or ready.sql
     return {
-        "sql": ready.sql,
-        "sql_pretty": _pretty(ready.sql),
+        "sql": shown,
+        "sql_pretty": _pretty(shown),
         "columns": columns,
         "column_types": types,
         "column_schema": schema,
         "rows": rendered,
         "spec": spec,
-        "read": answer_read(snapshot, ready.sql, None, source_id=snapshot.table(table).source_id),
+        "read": answer_read(snapshot, shown, None, source_id=snapshot.table(table).source_id),
         "notes": default_filter_notes(snapshot, spec),
+        "ran": ready.sql if withheld_defaults.names(spec) else "",
     }
 
 
@@ -3961,6 +3976,8 @@ def _later_outside(
     window = got.result_window
     if window is not None and (not isinstance(window, ResultWindow) or not window.matches(got.sql)):
         return None
+    if got._ran:
+        return None  # held to one they may not read too: read again, its condition would be shown
     tables = _tables_of(got.read) if got.read is not None else _logical_reads(snapshot, got.sql)
     held = held_defaults(snapshot, question, tables, got.sql, used)
     scoped = scope_defaults(snapshot, held)
@@ -4107,9 +4124,11 @@ def _in_copies(
         return None
     said = note("scope.lookup_in_copy", value=outside.lookup, table=where)
     # The scope it was read in is the copy's: the first table's default said no more.
-    kept = [n for n in given.notes if not n.code.startswith("scope.default_filter")]
-    notes = [*kept, *read.pop("notes", []), said]
+    of_scope = ("scope.default_filter", withheld_defaults.APPLIED)
+    kept = [n for n in given.notes if not n.code.startswith(of_scope)]
+    notes, ran = [*kept, *read.pop("notes", []), said], read.pop("ran", "")
     found = given.model_copy(update={**read, "notes": notes, "total_rows": None})
+    found._ran = ran
     found._count_outside = None
     return found
 
@@ -5134,7 +5153,7 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
         return _asked_after(given, prefix_asks)
     # A value a scale it reads gives no number, held by rows it read (query/value_gaps.py).
     number_asked, uncounted = unnumbered(
-        snapshot, given.sql, options.get("run_sql"), given.scanned_bytes
+        snapshot, given.ran, options.get("run_sql"), given.scanned_bytes
     )
     if number_asked is not None:
         unread = Fallthrough(
@@ -5149,7 +5168,7 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     days_asked, earlier = rows_before(
         snapshot,
         own_spec,
-        given.sql,
+        given.ran,
         options.get("run_sql"),
         given.scanned_bytes,
         options.get("today"),
@@ -5180,7 +5199,10 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     scoped = (
         []
         if given.engine == "queryspec"
-        else unapplied_notes(snapshot, question, tables, given.sql, used)
+        else [
+            *unapplied_notes(snapshot, question, tables, given.sql, used),
+            *([note(withheld_defaults.APPLIED)] if given._ran else []),
+        ]
     )
     # A document's definition the question was read with: whose, source-based.
     by_spec = given.spec if given.engine == "queryspec" else None
@@ -5799,6 +5821,7 @@ def _cascade(
                 "said": said,
             }
         )
+        answered._ran = got._ran
         answered._count_rows = _later_counter(run_sql, got) if cut else None
         answered._count_outside = _later_outside(seen, question, got, used, run_sql)
         answered._outputs = tuple(got.outputs)
@@ -5903,6 +5926,21 @@ def _cascade(
                         kind=DEFAULT_UNAPPLIED,
                         code=DEFAULT_UNAPPLIED,
                         reason=required_conditions(seen, default_missed),
+                        sql=got.sql,
+                    )
+                )
+                continue
+            if got.status == "answered" and withheld_defaults.unheld_in(
+                seen, question, _logical_reads(seen, got.ran), got.ran, used
+            ):
+                # One of those they may not read, that no path is told of: what ran holds it.
+                scope_refused = True
+                passed.append(
+                    Fallthrough(
+                        engine=path.engine,
+                        kind=DEFAULT_UNAPPLIED,
+                        code=DEFAULT_UNAPPLIED,
+                        reason=note(withheld_defaults.UNREACHED).text,
                         sql=got.sql,
                     )
                 )
@@ -6486,7 +6524,7 @@ def _later_counter(
         cap = window.limit + 1
     else:
         cap = ROWS_SHOWN if limit_of(got.sql) == ROWS_SHOWN else ROWS_SHOWN + 1
-    sql = counting(got.sql, cap) if tables else None
+    sql = counting(got.ran, cap) if tables else None
     return partial(_row_total, run_sql, tables[0], sql) if sql is not None else None
 
 
@@ -7410,9 +7448,12 @@ def _sql_to_the_data(
             day = date.fromisoformat(literal[:10]) - back
             return f"'{day.isoformat()}{literal[10:]}'"
 
-        sql = given.sql.replace(quoted[0], moved(r.low)).replace(quoted[1], moved(r.high))
+        sql, runs = (
+            s.replace(quoted[0], moved(r.low)).replace(quoted[1], moved(r.high))
+            for s in (given.sql, given.ran)
+        )
         try:
-            found = run_sql(r.table, sql)
+            found = run_sql(r.table, runs)
         except Exception:
             log.exception("answer.data_clock_unread")
             return None

@@ -21,6 +21,7 @@ from core.query.relative_days import resolved
 from core.query.service_choice import person_words, service_choice
 from core.query.settle import by_sense, settle
 from core.query.spec import QuerySpec, column_leaves, condition_columns
+from core.query.withheld_defaults import as_decided
 
 
 def _simple(spec: QuerySpec) -> bool:
@@ -145,6 +146,8 @@ def clock_tables(
             return None
 
         prepared = with_default_filters(known, candidate, question)
+        # Those its person may not read, whose tables the query reads too.
+        prepared, _ = as_decided(known, candidate, prepared, question)
         if not _simple(prepared):
             return None
         # An empty scoped lookup may execute and return another regional copy

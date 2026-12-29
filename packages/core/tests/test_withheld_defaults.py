@@ -1,0 +1,858 @@
+"""A project's default filter its asker may not read (query/withheld_defaults.py). A person set it
+for everyone who asks; what it says is a document's, or of a column kept from the asker. Their
+question is counted as anyone's is, whichever path answers it, and they are told that it was and
+nothing it says: neither they nor a model that writes for them.
+
+Synthetic: test_default_filter's devices and tickets of two customers, c-001 the default. Beside
+them, what SQL counts is held to the same SQL over data that holds the default's rows alone."""
+
+import json
+import sys
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from core.analysis.athena import QueryResult
+from core.knowledge.impact import Asked, reread
+from core.knowledge.model import Concept, ConceptBinding, TermRef
+from core.knowledge.sql import hidden_rule_reads
+from core.query import withheld_defaults
+from core.query.answer import answer
+from core.query.default_filter import default_filter_notes, with_default_filters
+from core.query.direct import answer_directly
+from core.query.explore import Explore, held_now
+from core.query.explored import Premise
+from core.query.firewall import DataScope, guard_sql, source_columns, visible
+from core.query.path import Path as LaterPath
+from core.query.path import PathAnswer
+from core.query.plan import PlanRefusal, answer_rows, compile_plan
+from core.query.previous_answer import PreviousAnswer, following, payload
+from core.query.refusals import to_person
+from core.query.spec import (
+    Condition,
+    Dimension,
+    InnerQuery,
+    Measure,
+    QuerySpec,
+    RelativePeriod,
+    RowsIn,
+)
+from core.query.spec_attempt import read_scope
+from core.query.withheld_defaults import Unreached, held_sql, names, unheld_in
+
+sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).parents[2] / "application" / "tests"))
+from test_chosen_relationship import SENDER, again, took
+from test_default_filter import (
+    BY_CUSTOMER,
+    DEVICES,
+    OWN,
+    REGION_A,
+    ROWS,
+    SVC_X,
+    TICKETS,
+    T,
+    Writing,
+    WritingAfter,
+    _each_region,
+    _refer,
+    _regions,
+    devices,
+    every,
+    knowing,
+    left_out,
+    ours,
+)
+from test_explore import Writer, look, record, results
+from test_join_choices import CLIENTS, of_gold, post
+from test_join_choices import answered as by_relationship
+from test_query_semantics import _plain, _ran, column, join, loaded, snapshot, table
+from test_scope_choice import QUESTION as WHOSE
+from test_scope_choice import _asked as asked_whose
+from test_scope_choice import _picked as picked_of
+
+POLICY = "document:policy"
+APPLIED, UNREACHED = "scope.default_withheld", "scope.default_withheld_unreached"
+UNAPPLIED = "scope.default_withheld_unapplied"
+PLAIN = "svc-x 디바이스 수"
+# What the default says, none of which its asker may be told: words no prompt has of its own.
+WORD, MEANING = "쟈랑구역", "쟈랑구역은 우리가 맡은 고객사"
+SAID = (WORD, "c-001")
+
+
+def of_policy(known):
+    """The knowledge with its default filters said by a document, in its words."""
+    said = {"source": f"{POLICY}#1", "term": WORD, "meaning": MEANING}
+    terms = [t.model_copy(update=said) if t.default_filter else t for t in known.terms]
+    return known.model_copy(update={"terms": terms})
+
+
+def seen_by(known, *, reads=False, denied=()):
+    """What a person of every table sees: one who may read the document, or may not."""
+    documents = frozenset({POLICY}) if reads else frozenset()
+    tables = frozenset(t.id for t in known.tables)
+    scope = DataScope(tables=tables, documents=documents, denied_columns=frozenset(denied))
+    return visible(known, scope)
+
+
+KNOWN = of_policy(knowing())
+READER, ASKER = seen_by(KNOWN, reads=True), seen_by(KNOWN)
+
+
+def read(view, spec, question=PLAIN, edits=None):
+    """The spec as the answer path reads it within the asker's scope, and what it says of it."""
+    found = read_scope(view, spec, question, lambda _: None, [], lambda _: None, edits)
+    assert found.asking is None
+    return found.spec, [*default_filter_notes(view, found.spec), *found.notes]
+
+
+def counted(view, spec, rows=ROWS):
+    compiled = compile_plan(view, spec, today_is=T)
+    own, _ = answer_rows(compiled, [list(r) for r in _ran(loaded(KNOWN, rows), compiled.sql)])
+    return sorted(tuple(_plain(v) for v in r) for r in own)
+
+
+def codes(notes):
+    return [n.code for n in notes if n.code.startswith("scope.default")]
+
+
+def told(*parts) -> str:
+    return json.dumps(
+        [p.model_dump(mode="json") if hasattr(p, "model_dump") else p for p in parts],
+        ensure_ascii=False,
+        default=str,
+    )
+
+
+def says_none(*parts, but=()):
+    said = told(*parts)
+    return not [w for w in SAID if w not in but and w in said]
+
+
+TICKETS_COUNTED = QuerySpec(
+    answerable=True, measures=[Measure(table=TICKETS, aggregation="count", label="n")]
+)
+INNER = QuerySpec(
+    answerable=True,
+    over=InnerQuery(
+        measures=[Measure(table=TICKETS, aggregation="count", label="t")],
+        dimensions=[Dimension(table=TICKETS, column="device_id", label="d")],
+    ),
+    measures=[Measure(table="over", aggregation="sum", column="m0", label="n")],
+)
+LISTED = QuerySpec(
+    answerable=True,
+    dimensions=[Dimension(table=DEVICES, column="device_id", label="디바이스"), BY_CUSTOMER],
+    filters=[SVC_X],
+)
+
+
+@pytest.mark.parametrize(
+    ("question", "spec"),
+    [
+        (PLAIN, devices()),
+        ("티켓 수", TICKETS_COUNTED),
+        ("디바이스마다 센 티켓 수의 합", INNER),
+        ("svc-x 디바이스 목록", LISTED),
+        ("티켓이 있는 svc-x 디바이스 수", devices(rows_in=[RowsIn(table=TICKETS, within="ever")])),
+        ("c-001의 svc-x 디바이스 수", devices()),
+    ],
+)
+def test_who_may_not_read_it_is_counted_as_who_may_and_is_told_only_that_it_was(question, spec):
+    read_by, said = read(READER, spec, question)
+    asked, noted = read(ASKER, spec, question)
+    assert {*codes(said)} == {"scope.default_filter"} and codes(noted) == [APPLIED]
+    theirs, plan = compile_plan(READER, read_by, today_is=T), compile_plan(ASKER, asked, today_is=T)
+    assert plan.sql == theirs.sql
+    assert counted(ASKER, asked) == counted(READER, read_by) != counted(ASKER, spec)
+    # What is shown is the question as they asked it: the same query without the default.
+    assert plan.checked_sql == compile_plan(ASKER, spec, today_is=T).sql
+    assert says_none(asked, noted, plan.checked_sql, plan.explain, plan.explain_json)
+    # Nor is it in what they see of the knowledge, whatever is made of that.
+    assert says_none(ASKER.model_dump(mode="json", exclude={"tables"}))
+    assert withheld_defaults.names(read_by) == [] and len(names(asked)) == 1
+
+
+@pytest.mark.parametrize(
+    ("question", "spec"),
+    [
+        ("c-002의 svc-x 디바이스 수", devices()),
+        ("svc-x 디바이스 수", devices(OWN.model_copy(update={"value": "c-002"}))),
+        ("전체 고객사의 svc-x 디바이스 수", devices(scopes=[every("고객사", "전체 고객사")])),
+        ("svc-x 디바이스 수", devices(dimensions=[BY_CUSTOMER])),
+    ],
+)
+def test_a_question_of_other_rows_is_counted_as_it_asks_and_nothing_is_said_of_it(question, spec):
+    asked, noted = read(ASKER, spec, question)
+    assert codes(noted) == [] and names(asked) == []
+    read_by, _ = read(READER, spec, question)
+    assert (
+        compile_plan(ASKER, asked, today_is=T).sql == compile_plan(READER, read_by, today_is=T).sql
+    )
+
+
+def test_one_its_own_condition_holds_already_hides_nothing():
+    own = devices(OWN)
+    asked, noted = read(ASKER, own, "c-001의 svc-x 디바이스 수")
+    assert asked == own and codes(noted) == []
+
+
+def test_a_default_every_asker_may_read_is_said_as_it_was():
+    known = knowing()
+    for view in (known, seen_by(known), READER):
+        asked, noted = read(view, devices())
+        assert asked == with_default_filters(view, devices(), PLAIN)
+        assert codes(noted) == ["scope.default_filter"] and not view._withheld_defaults
+
+
+# What decides it is what they see: no answer tells which words are the default's.
+
+
+@pytest.mark.parametrize("word", [WORD, "뷁뷁"])
+def test_its_own_word_is_read_as_a_word_that_is_nobody_s(word):
+    asked, noted = read(
+        ASKER, devices(scopes=[left_out(word, f"{word} 제외")]), f"{word} 제외 svc-x 디바이스 수"
+    )
+    assert codes(noted) == [APPLIED] and counted(ASKER, asked) == [(2,)]
+
+
+CUSTOMER = (f"{DEVICES}.customer_id", f"{TICKETS}.customer_id")
+KEPT = seen_by(KNOWN, reads=True, denied=CUSTOMER)
+
+
+def test_one_of_a_column_kept_from_them_is_read_for_the_count_alone():
+    # They may read the document, and not the column it is of: the default is theirs no more.
+    asked, noted = read(KEPT, devices())
+    plan = compile_plan(KEPT, asked, today_is=T)
+    assert codes(noted) == [APPLIED] and counted(KEPT, asked) == [(2,)]
+    assert "customer_id" in plan.sql and "customer_id" not in told(plan.checked_sql, asked, noted)
+    assert says_none(asked, noted, plan.checked_sql, plan.explain)
+    # What runs reads the column for that alone; what they ask does not.
+    assert hidden_rule_reads(KEPT)[DEVICES] == ("s", {"customer_id"})
+    guard_sql(plan.checked_sql, source_columns(KEPT, "s"))
+    # No SQL another path writes can be given it.
+    with pytest.raises(Unreached) as unreached:
+        held_sql(KEPT, PLAIN, {DEVICES}, "SELECT count(*) AS n FROM dw.devices")
+    assert unreached.value.however
+
+
+@pytest.mark.parametrize("scopes", [[every("고객사", "전체 고객사")], [every("뷁뷁", "전체 뷁뷁")]])
+def test_the_name_and_the_values_of_a_column_kept_from_them_decide_nothing(scopes):
+    for value in ("c-002", "c-999"):
+        question = f"{scopes[0].quote} {value} svc-x 디바이스 수"
+        asked, noted = read(KEPT, devices(scopes=scopes), question)
+        assert codes(noted) == [APPLIED] and counted(KEPT, asked) == [(2,)]
+
+
+# The question after it.
+
+
+def test_a_question_that_edits_an_answer_keeps_what_that_was_counted_by():
+    first, _ = read(ASKER, devices())
+    by_service = devices(dimensions=[Dimension(table=DEVICES, column="service", label="s")])
+    asked, noted = read(ASKER, by_service, "서비스별로는?", edits=first)
+    assert names(asked) == names(first) and codes(noted) == [APPLIED]
+    # Counted of every customer before, it still is, and that is said: this question asks for none.
+    every_one, _ = read(ASKER, devices(scopes=[every("고객사", "전체 고객사")]), "전체 고객사의 수")
+    asked, noted = read(ASKER, by_service, "서비스별로는?", edits=every_one)
+    assert names(asked) == [] and codes(noted) == [UNAPPLIED]
+    assert says_none(noted, asked)
+    # Asking it again is no edit's: held.
+    asked, noted = read(ASKER, by_service, "서비스별로는?")
+    assert codes(noted) == [APPLIED]
+
+
+def answered(view, spec, question=PLAIN, figure=lambda _sql: "2", **options):
+    """The question answered by the spec path alone, and each SQL it ran."""
+    ran = []
+
+    def run_sql(_table, sql, *_checked, **_options):
+        ran.append(sql)
+        return QueryResult(["m0"], [[figure(sql)]], 0)
+
+    given = answer(
+        question,
+        view,
+        client=WritingAfter(spec.model_dump(mode="json", exclude={"defaulted", "combined"})),
+        model_id="m",
+        run_sql=run_sql,
+        check=False,
+        **{"today": T} | options,
+    )
+    assert given.status == "answered", given.message
+    return given, ran
+
+
+def test_an_answer_keeps_that_it_was_counted_so_for_the_question_after_it():
+    given, ran = answered(ASKER, devices())
+    assert len(ran) == 1 and "'c-001'" in ran[0]
+    assert codes(given.notes) == [APPLIED] and says_none(given)
+    by_service = devices(dimensions=[Dimension(table=DEVICES, column="service", label="s")])
+    asked, noted = read(ASKER, by_service, "서비스별로는?", edits=given.spec)
+    assert names(asked) == names(given.spec) != [] and codes(noted) == [APPLIED]
+    # Counted of every customer before, it says nothing of it, and neither does its spec.
+    every_one = devices(scopes=[every("고객사", "전체 고객사")])
+    given, ran = answered(ASKER, every_one, "전체 고객사의 svc-x 디바이스 수")
+    assert "'c-001'" not in ran[0] and names(given.spec) == [] and codes(given.notes) == []
+
+
+def test_what_each_choice_of_a_question_back_counts_is_of_the_same_rows():
+    """Asked whose devices by a default they read (our customer's, or every one's), each choice
+    beside its figure: both of active devices alone, which a document they may not read says are
+    counted. By hand, svc-x: ours d1, d2 (d6 is not active), every one's d1, d2, d4, d5 (nor d7)."""
+    active = ours(refers=[TermRef(table=DEVICES, column="state", values=["ACTIVE"])])
+    active = active.model_copy(update={"term": WORD, "meaning": MEANING, "source": f"{POLICY}#1"})
+    more = [("d6", "c-001", "svc-x", "INACTIVE"), ("d7", "c-002", "svc-x", "INACTIVE")]
+    rows = {**ROWS, DEVICES: [*ROWS[DEVICES], *more]}
+    known = knowing(ours(), active)
+    asked = asked_whose(seen_by(known), WHOSE, rows=rows)
+    assert asked.status == "needs_clarification", asked.message
+    assert [o.description.split(": ")[-1] for o in asked.clarification.options] == ["2", "4"]
+    assert says_none(asked, but=("c-001",)) and "ACTIVE" not in told(asked)
+    # Every one's picked, the other still holds.
+    given = asked_whose(seen_by(picked_of(known, asked, 1)), WHOSE, rows=rows)
+    assert given.rows == [["4"]] and "ACTIVE" not in given.sql
+    assert codes(given.notes) == [APPLIED, "scope.default_filter_picked_all"]
+
+
+def test_a_relationship_its_person_chose_is_the_one_it_is_read_by_too():
+    """Parcels have a sender and a receiver: by whose country was asked, and the person said. By
+    hand, of gold senders alone: a (KR) 2, c (US) 1, d (JP) 1."""
+    gold = ours(refers=[TermRef(table=CLIENTS, column="grade", values=["gold"])])
+    known = of_policy(post().model_copy(update={"terms": [gold]}))
+    by_country = of_gold(filters=[])
+    for view in (seen_by(known, reads=True), seen_by(known)):
+        asked = by_relationship(by_country, known=view)
+        assert asked.status == "needs_clarification", asked.message
+        given, _ = again([took(asked, SENDER)], by_country, known=view)
+        assert given.status == "answered", given.message
+        assert given.rows == [["KR", "2"], ["JP", "1"], ["US", "1"]]
+    assert codes(given.notes) == [APPLIED] and "gold" not in given.sql
+
+
+def test_days_counted_again_to_the_data_s_newest_are_of_the_same_rows():
+    orders = table(
+        "shop.sales",
+        [
+            column("order_id", "string", "identifier"),
+            column("region", "string", "code"),
+            column("order_date", "date", "time"),
+        ],
+        newest_date="2025-09-21",
+        earliest_date="2011-04-16",
+    )
+    said = ours(refers=[TermRef(table="shop.sales", column="region", values=["N"])])
+    view = seen_by(of_policy(snapshot([orders]).model_copy(update={"terms": [said]})))
+    sold = Measure(table="shop.sales", aggregation="count", label="n")
+    asked = QuerySpec(
+        answerable=True,
+        measures=[sold],
+        period_relative=RelativePeriod(relative="last_n_months", n=6),
+    )
+    # Days the data does not hold; counted again over as many days of those it does.
+    given, ran = answered(
+        view,
+        asked,
+        "최근 6개월 판매 건수",
+        figure=lambda sql: "79" if "2025-" in sql else None,
+        today=date(2026, 10, 22),
+        count_to_the_data=True,
+    )
+    assert given.rows == [["79"]]
+    assert "period.counted_to_data" in {n.code for n in given.notes}
+    assert len(ran) == 2 and "2025-09-21" in ran[1]
+    assert all("'N'" in sql for sql in ran)
+    assert codes(given.notes) == [APPLIED] and "'N'" not in told(given)
+
+
+def test_leave_to_read_it_given_or_taken_between_two_questions_changes_what_is_said_alone():
+    first, _ = read(ASKER, devices())
+    by_service = devices(dimensions=[Dimension(table=DEVICES, column="service", label="s")])
+    asked, noted = read(READER, by_service, "서비스별로는?", edits=first)
+    assert codes(noted) == ["scope.default_filter"] and counted(READER, asked) == [("svc-x", 2)]
+    # One it was counted with that is another by now: held as it is now.
+    changed = ours(refers=[TermRef(table=DEVICES, column="customer_id", values=["c-002"])])
+    now = seen_by(of_policy(knowing(changed)))
+    asked, noted = read(now, by_service, "서비스별로는?", edits=first)
+    assert codes(noted) == [APPLIED] and names(asked) != names(first)
+
+
+def test_a_change_of_it_is_weighed_on_the_answers_counted_with_it():
+    asked, _ = read(ASKER, devices())
+    of = [Asked("q", PLAIN, asked)]
+    other = ours(refers=[TermRef(table=DEVICES, column="customer_id", values=["c-002"])])
+    [moved] = reread(KNOWN, of_policy(knowing(other)), of)
+    assert moved.how == "changes" and not moved.error
+    assert "'c-001'" in moved.before_sql and "'c-002'" in moved.after_sql
+    # Said by another document, it counts the same rows; no default any more, every one.
+    said = [t.model_copy(update={"source": "document:other#1"}) for t in KNOWN.terms]
+    [same] = reread(KNOWN, KNOWN.model_copy(update={"terms": said}), of)
+    assert same.how == "same" and "'c-001'" in same.after_sql
+    plain = [t.model_copy(update={"default_filter": False}) for t in KNOWN.terms]
+    [gone] = reread(KNOWN, KNOWN.model_copy(update={"terms": plain}), of)
+    assert gone.how == "changes" and "'c-001'" not in gone.after_sql
+
+
+def test_the_model_is_shown_the_answer_before_without_a_word_of_it():
+    first, _ = read(ASKER, devices())
+    before = PreviousAnswer(
+        question=PLAIN, engine="queryspec", sql="SELECT 1", spec=first, columns=("n",)
+    )
+    with following(before):
+        for view in (None, ASKER):
+            said = payload("spec", snapshot=view)["previous_answer"]
+            assert "defaulted" not in said["spec"] and says_none(said)
+            assert "withheld-default" not in json.dumps(said)
+
+
+# A question it cannot be held on.
+
+
+def test_one_that_cannot_be_held_is_refused_and_not_said():
+    known = of_policy(_regions(ours(refers=[_refer(REGION_A)])))
+    view = seen_by(known)
+    asked, noted = read(view, _each_region(), "지역별 디바이스 수")
+    assert codes(noted) == [APPLIED]
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(view, asked, today_is=T)
+    assert refused.value.code == UNREACHED and refused.value.params == {}
+    assert says_none(refused.value.text, refused.value.params)
+    for language in ("en", "ja"):
+        assert to_person(UNREACHED, {}, language)
+
+
+def refused_then(*sqls, ontop=None, view=None):
+    """The spec path refused by the default; then a path writing each SQL in turn."""
+    view = view or seen_by(of_policy(_regions(ours(refers=[_refer(REGION_A)]))))
+    written = _each_region().model_dump(mode="json", exclude={"defaulted", "combined"})
+    model, ran = WritingAfter(written, *sqls), []
+
+    def run_sql(_table, sql, *_checked, **_options):
+        ran.append(sql)
+        return QueryResult(["n"], [["2"]], 0)
+
+    def direct(q, seen, _periods):
+        return answer_directly(q, seen, client=model, model_id="m", run_sql=run_sql, today=T)
+
+    later = [LaterPath("direct", direct)] if sqls else []
+    if ontop is not None:
+        later.insert(0, LaterPath("ontop", lambda *_: ontop))
+    given = answer(
+        "지역 a 디바이스 수",
+        view,
+        client=model,
+        model_id="m",
+        run_sql=run_sql,
+        today=T,
+        later=later,
+    )
+    return given, model, ran
+
+
+def test_through_the_answer_the_spec_path_s_refusal_says_none_of_it():
+    given, model, ran = refused_then()
+    assert given.status != "answered" and ran == []
+    assert given.refusal is not None and given.refusal.code == UNREACHED
+    assert says_none(given) and codes(given.notes) == []
+    # The one request is that of a project with no default at all.
+    none = seen_by(_regions().model_copy(update={"terms": []}))
+    _, other, _ = refused_then(view=none)
+    assert told(*model.calls) == told(*other.calls)
+
+
+def test_a_later_path_s_sql_runs_with_it_and_neither_its_writer_nor_its_reader_is_told():
+    loose = 'SELECT count(*) AS n FROM "dw"."devices_a"'
+    given, model, ran = refused_then(loose)
+    assert (given.status, given.engine) == ("answered", "direct"), given.message
+    assert len(ran) == 1 and "'c-001'" in ran[0]
+    assert "c-001" not in given.sql and "c-001" in given.ran
+    assert codes(given.notes) == [APPLIED] and says_none(given)
+    # The column's own values are theirs to read; which of them is the default's is not.
+    assert says_none(*model.calls, but=("c-001",)) and "= 'c-001'" not in told(*model.calls)
+    # Written once: nothing was wrong with it.
+    assert len(model.calls) == 2
+
+
+def test_an_answer_that_did_not_run_with_it_is_never_given():
+    # A path that ran its SQL as it wrote it (`ran`: the SQL whose rows these are).
+    ontop = PathAnswer(
+        status="answered",
+        sql='SELECT count(*) AS n FROM "dw"."devices_a"',
+        columns=["n"],
+        rows=[["4"]],
+    )
+    given, _, _ = refused_then(ontop=ontop)
+    assert given.status != "answered" and given.rows == []
+    [_, fell] = given.fallthrough
+    assert (fell.engine, fell.kind) == ("ontop", "scope.default_filter_unapplied")
+    assert says_none(given)
+
+
+# SQL another path wrote.
+
+STORES, ORDERS, ITEMS, GOODS = "shop.stores", "shop.orders", "shop.items", "shop.goods"
+SHOP = snapshot(
+    [
+        table(
+            STORES,
+            [column("id", "bigint", "identifier"), column("region", "varchar", "code")],
+            role="dimension",
+            key_columns=["id"],
+            key_verified=True,
+        ),
+        table(
+            ORDERS,
+            [
+                column("id", "bigint", "identifier"),
+                column("store_id", "bigint", "identifier"),
+                column("region", "varchar", "code"),
+                column("amount", "bigint", "measure"),
+            ],
+            key_columns=["id"],
+            key_verified=True,
+        ),
+        table(
+            ITEMS,
+            [
+                column("order_id", "bigint", "identifier"),
+                column("good_id", "bigint", "identifier"),
+                column("qty", "bigint", "measure"),
+            ],
+        ),
+        table(GOODS, [column("id", "bigint", "identifier")], key_columns=["id"]),
+    ],
+    [
+        join(ORDERS, STORES, ("store_id", "id")),
+        join(ITEMS, ORDERS, ("order_id", "id")),
+        join(ITEMS, GOODS, ("good_id", "id")),
+    ],
+)
+SOLD = {
+    STORES: [(1, "N"), (2, "S"), (3, "N"), (4, None)],
+    ORDERS: [
+        (1, 1, "N", 10),
+        (2, 1, "S", 20),
+        (3, 2, "N", 30),
+        (4, 2, "S", 40),
+        (5, 3, "N", None),
+        (6, 9, "S", 60),
+        (7, None, None, 70),
+    ],
+    ITEMS: [(1, 1, 1), (2, 1, 2), (3, 2, 3), (4, 2, 4), (6, 3, 5), (None, 1, 6)],
+    GOODS: [(1,), (2,), (3,), (4,)],
+}
+
+
+def shop(*of):
+    refers = [TermRef(table=t, column="region", values=["N"]) for t in of]
+    return seen_by(of_policy(SHOP.model_copy(update={"terms": [ours(refers=refers)]})))
+
+
+def only_theirs(*of):
+    """The data with the default's rows of its tables alone."""
+    at = {STORES: 1, ORDERS: 2}
+    return {t: [r for r in rows if t not in of or r[at[t]] == "N"] for t, rows in SOLD.items()}
+
+
+def reads(sql):
+    return {t for t in (STORES, ORDERS, ITEMS, GOODS) if t in sql}
+
+
+OF_ORDERS = [
+    "SELECT count(*) AS n, sum(amount) AS s FROM shop.orders",
+    "SELECT o.store_id AS k, sum(o.amount) AS s FROM shop.orders o WHERE o.amount > 5 GROUP BY 1",
+    # An alternative of its own is none of the default's.
+    "SELECT count(*) AS n FROM shop.orders WHERE amount > 50 OR store_id = 1",
+    "SELECT count(*) AS n FROM shop.orders o JOIN shop.stores s ON s.id = o.store_id",
+    # A column of its name in another table, held to a value, lifts nothing.
+    "SELECT sum(o.amount) AS s FROM shop.orders o JOIN shop.stores s ON s.id = o.store_id "
+    "WHERE s.region = 'S'",
+    # Every store beside its sales: what a store with none of the default's shows is none.
+    "SELECT s.id AS k, count(o.id) AS n FROM shop.stores s LEFT JOIN shop.orders o "
+    "ON o.store_id = s.id GROUP BY s.id",
+    "SELECT s.id AS k, sum(o.amount) AS m FROM shop.orders o RIGHT JOIN shop.stores s "
+    "ON o.store_id = s.id GROUP BY s.id",
+    "WITH w AS (SELECT store_id, amount AS a FROM shop.orders) SELECT s.id AS k, sum(w.a) AS m "
+    "FROM shop.stores s LEFT JOIN w ON w.store_id = s.id GROUP BY s.id",
+    "SELECT count(*) AS n FROM shop.stores s WHERE NOT EXISTS (SELECT 1 FROM shop.orders o "
+    "WHERE o.store_id = s.id)",
+    "SELECT count(*) AS n FROM shop.stores WHERE id IN (SELECT store_id FROM shop.orders)",
+    "SELECT (SELECT max(amount) FROM shop.orders) AS m, count(*) AS n FROM shop.goods",
+    "SELECT count(*) AS n FROM (SELECT id FROM shop.orders UNION ALL SELECT id FROM shop.goods) u",
+    # Read twice and held once by its writer, each read is held.
+    "SELECT count(*) AS n FROM shop.orders a JOIN shop.orders b ON b.store_id = a.store_id "
+    "WHERE a.region = 'N'",
+    "SELECT o.id AS k, sum(i.qty) AS q FROM shop.items i JOIN shop.orders o ON o.id = i.order_id "
+    "GROUP BY o.id",
+]
+
+
+@pytest.mark.parametrize("sql", OF_ORDERS)
+def test_sql_another_path_wrote_counts_the_default_s_rows_of_its_table_alone(sql):
+    view = shop(ORDERS)
+    runs = held_sql(view, "매출은?", reads(sql), sql)
+    guard_sql(runs, source_columns(view, "s"))
+    want = _ran(loaded(SHOP, only_theirs(ORDERS)), sql)
+    assert sorted(map(str, _ran(loaded(SHOP, SOLD), runs))) == sorted(map(str, want))
+    assert not unheld_in(view, "매출은?", reads(sql), runs)
+    assert unheld_in(view, "매출은?", reads(sql), sql)
+    # Held already, it is as it was.
+    assert held_sql(view, "매출은?", reads(sql), runs) == runs
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # Every sale is counted, whoever's the store it names is.
+        "SELECT s.id AS k, sum(o.amount) AS m FROM shop.orders o LEFT JOIN shop.stores s "
+        "ON s.id = o.store_id GROUP BY s.id",
+        "SELECT sum(o.amount) AS m FROM shop.stores s RIGHT JOIN shop.orders o "
+        "ON s.id = o.store_id",
+        "SELECT sum(o.amount) AS m FROM shop.orders o LEFT JOIN (SELECT id FROM shop.stores) s "
+        "ON s.id = o.store_id",
+        "WITH w AS (SELECT id FROM shop.stores) SELECT sum(i.qty) AS q FROM shop.items i "
+        "JOIN shop.orders o ON o.id = i.order_id FULL JOIN w ON w.id = o.store_id",
+    ],
+)
+def test_sql_that_counts_rows_whoever_s_they_are_does_not_run(sql):
+    view = shop(STORES)
+    with pytest.raises(Unreached) as unreached:
+        held_sql(view, "매출은?", reads(sql), sql)
+    assert not unreached.value.however  # its writer is told how to read the table
+    said = withheld_defaults.to_writer(view, reads(sql))
+    assert STORES in said and ORDERS not in said and "region" not in said and "'N'" not in said
+    # The sales a default says whose they are by a column of their own are held by it.
+    both = shop(STORES, ORDERS)
+    if ITEMS not in sql:
+        runs = held_sql(both, "매출은?", reads(sql), sql)
+        want = _ran(loaded(SHOP, only_theirs(STORES, ORDERS)), sql)
+        assert sorted(map(str, _ran(loaded(SHOP, SOLD), runs))) == sorted(map(str, want))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT sum(amount) AS s FROM shop.orders WHERE region = 'S'",
+        "SELECT region, sum(amount) AS s FROM shop.orders GROUP BY region",
+        "SELECT sum(amount) AS s FROM shop.orders WHERE NOT region = 'N'",
+        # Called something else on the way, it is the table's own still.
+        "SELECT sum(w.a) AS s FROM (SELECT region AS r, amount AS a FROM shop.orders) w "
+        "WHERE w.r = 'S'",
+        "SELECT w.r, count(*) AS n FROM (SELECT 'x' AS r, id AS i FROM shop.goods UNION ALL "
+        "SELECT region, id FROM shop.orders) w GROUP BY w.r",
+    ],
+)
+def test_sql_that_reads_other_values_of_its_column_is_as_its_writer_wrote_it(sql):
+    view = shop(ORDERS)
+    assert held_sql(view, "매출은?", reads(sql), sql) == sql
+    assert not unheld_in(view, "매출은?", reads(sql), sql)
+
+
+def test_the_rules_of_its_table_s_rows_stay_where_it_is_read_apart():
+    tested = SHOP.model_copy(deep=True)
+    amount = next(c for c in tested.table(ORDERS).columns if c.name == "amount")
+    amount.excludes_rows_when = "60"
+    refers = [TermRef(table=ORDERS, column="region", values=["S"])]
+    view = seen_by(of_policy(tested.model_copy(update={"terms": [ours(refers=refers)]})))
+    sql = (
+        "SELECT s.id AS k, count(o.id) AS n FROM shop.stores s LEFT JOIN (SELECT id, store_id, "
+        "amount FROM shop.orders WHERE amount IS NULL OR amount <> 60) o ON o.store_id = s.id "
+        "GROUP BY s.id"
+    )
+    from core.query.row_policy import protect_row_policies, require_row_policies
+
+    runs = held_sql(view, "매출은?", {STORES, ORDERS}, protect_row_policies(view, sql))
+    require_row_policies(view, runs, "s")
+    assert sorted(_ran(loaded(SHOP, SOLD), runs)) == [(1, 1), (2, 1), (3, 0), (4, 0)]
+
+
+def test_a_table_it_does_not_reach_is_read_by_no_path():
+    # Stores hold the default's kind of column, and it says nothing of them.
+    region = Concept(
+        name="region",
+        label="지역",
+        source="test",
+        bindings=[ConceptBinding(table=t, columns=["region"]) for t in (ORDERS, STORES)],
+    )
+    refers = [TermRef(table=ORDERS, column="region", values=["N"])]
+    known = SHOP.model_copy(update={"terms": [ours(refers=refers)], "concepts": [region]})
+    view = seen_by(of_policy(known))
+    spec = QuerySpec(
+        answerable=True, measures=[Measure(table=STORES, aggregation="count", label="n")]
+    )
+    asked, _ = read(view, spec, "매장 수")
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(view, asked, today_is=T)
+    assert refused.value.code == UNREACHED
+    with pytest.raises(Unreached) as unreached:
+        held_sql(view, "매장 수", {STORES}, "SELECT count(*) AS n FROM shop.stores")
+    assert unreached.value.however
+
+
+# A writer that looks at the data, and one told to write again.
+
+
+class Rows:
+    """The shop on DuckDB, each query kept."""
+
+    def __init__(self):
+        self.asked, self.db = [], loaded(SHOP, SOLD)
+
+    def __call__(self, _table, sql, *_checked, **_options):
+        self.asked.append(sql)
+        found = _ran(self.db, sql)
+        rows = [[None if v is None else str(v) for v in r] for r in found]
+        return QueryResult(["c"] * len(rows[0]) if rows else [], rows, 10)
+
+
+def test_what_a_writer_looks_at_is_of_the_rows_its_sql_counts():
+    view, engine = shop(ORDERS), Rows()
+    writer = Writer(
+        [look("SELECT count(*) AS c FROM shop.orders")],
+        [record("SELECT sum(amount) AS c FROM shop.orders")],
+    )
+    got = answer_directly(
+        "매출은?",
+        view,
+        client=writer,
+        model_id="m",
+        run_sql=engine,
+        today=date(2026, 1, 1),
+        explore=Explore(),
+    )
+    assert got.status == "answered" and got.rows == [["40"]], got.message
+    [(_, failed, said)] = results(writer.sent[1])
+    assert not failed and json.loads(said)["rows"] == [["3"]]
+    assert all("'N'" in sql for sql in engine.asked)
+    assert "'N'" not in told(got, got.explored) and "'N'" not in told(writer.sent)
+    assert "'N'" in got.ran and "'N'" not in got.sql
+    # So is what its SQL rests on.
+    three = Premise(said="세 건", check="SELECT count(*) = 3 AS c FROM shop.orders")
+    [held], _ = held_now([three], view, "매출은?", engine)
+    assert held.holds is True and "'N'" not in held.check
+
+
+def test_a_writer_whose_sql_cannot_hold_it_is_told_how_to_read_the_table_and_no_more():
+    view, engine = shop(STORES), Rows()
+    kept = (
+        "SELECT sum(o.amount) AS c FROM shop.orders o LEFT JOIN shop.stores s ON s.id = o.store_id"
+    )
+    writer = Writer([record(kept)], [record(kept.replace("LEFT JOIN", "JOIN"))])
+    got = answer_directly(
+        "매장 매출은?", view, client=writer, model_id="m", run_sql=engine, today=date(2026, 1, 1)
+    )
+    assert got.status == "answered" and got.rows == [["30"]], got.message
+    assert len(engine.asked) == 1
+    again = told(writer.sent[1])
+    assert UNREACHED in again and STORES in again and "'N'" not in again and WORD not in again
+
+
+def test_a_column_kept_from_them_ends_the_path_at_once():
+    writer = Writing("SELECT count(*) AS n FROM dw.devices", "SELECT 1")
+    got = answer_directly(
+        PLAIN, KEPT, client=writer, model_id="m", run_sql=lambda *_: None, today=T
+    )
+    assert got.status == "not_answerable" and got.failure_code == "scope.default_filter_unapplied"
+    assert says_none(got) and "customer_id" not in told(got) and got.sql == ""
+
+
+# What is counted beside an answer.
+
+
+def test_what_an_answer_says_of_the_rows_it_left_out_is_of_the_rows_it_counted():
+    from test_query import FakeModel
+
+    each = Condition(table=ORDERS, column="store_id", op="is not null", value="")
+    spec = {
+        "answerable": True,
+        "measures": [
+            {
+                "table": ORDERS,
+                "aggregation": "sum",
+                "label": "합",
+                "expression": {
+                    "op": "+",
+                    "left": {"column": {"table": ORDERS, "column": "amount"}},
+                    "right": {"column": {"table": ORDERS, "column": "store_id"}},
+                },
+            }
+        ],
+        "filters": [each.model_dump(mode="json")],
+    }
+
+    def given(view):
+        db = loaded(SHOP, SOLD)
+        ran = []
+
+        def run_sql(_table, sql, *_checked, **_options):
+            ran.append(sql)
+            rows = [[None if v is None else str(v) for v in r] for r in _ran(db, sql)]
+            return QueryResult(["c"], rows, 0)
+
+        found = answer(
+            "매출과 매장 번호의 합",
+            view,
+            client=FakeModel(spec),
+            model_id="m",
+            run_sql=run_sql,
+            today=T,
+        )
+        return found, ran
+
+    refers = [TermRef(table=ORDERS, column="region", values=["N"])]
+    known = of_policy(SHOP.model_copy(update={"terms": [ours(refers=refers)]}))
+    reader, asker = given(seen_by(known, reads=True)), given(seen_by(known))
+    assert reader[0].status == asker[0].status == "answered", asker[0].message
+    assert reader[0].rows == asker[0].rows
+    assert reader[1] == asker[1]
+
+    def left(found):
+        return [n for n in found.notes if n.code == "figure.rows_left_out"]
+
+    assert left(reader[0]) == left(asker[0]) != []
+    assert says_none(asker[0], but=("c-001",)) and "'N'" not in told(asker[0])
+
+
+def test_another_copy_of_a_looked_up_table_is_shown_without_it_and_read_with_it():
+    from test_outside_parts import named_known
+
+    from core.query.engines import ReplayEngine
+
+    eu, us = "dw.named_eu", "dw.named_us"
+    known = named_known()
+    area = column("area", "string", "code")
+    tables = [t.model_copy(update={"columns": [*t.columns, area]}) for t in known.tables]
+    of_area = ours(refers=[TermRef(table=t, column="area", values=["nine"]) for t in (us, eu)])
+    said = of_area.model_copy(update={"source": f"{POLICY}#1", "term": WORD})
+    known = known.model_copy(update={"tables": tables, "terms": [*known.terms, said]})
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table=us, aggregation="sum", column="remaining", label="잔여 수량")],
+        dimensions=[Dimension(table=us, column="doc_id", label="문서 ID")],
+        filters=[Condition(table=us, column="name", op="=", value="license-name-0002")],
+    )
+    ran = []
+
+    def run(at, sql, *_checked, **_limits):
+        ran.append((at, sql))
+        if at == us:
+            return QueryResult(["doc_id", "remaining"], [], 0)
+        if "COUNT(" in sql:
+            return QueryResult(["count"], [["1"]], 0)
+        return QueryResult(["doc_id", "remaining"], [["doc-1", "236"]], 0)
+
+    given = answer(
+        "라이선스 US(named_us)의 license-name-0002 잔여 수량",
+        seen_by(known),
+        engine=ReplayEngine(spec),
+        client=None,
+        model_id="replay",
+        run_sql=run,
+        today=T,
+        check=False,
+    )
+    assert given.rows == [["doc-1", "236"]] and [at for at, _ in ran] == [us, eu, eu]
+    assert all("'nine'" in sql for _, sql in ran)
+    assert "nine" not in told(given) and "area" not in given.sql and "'nine'" in given.ran
+    assert codes(given.notes).count(APPLIED) == 1

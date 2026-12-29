@@ -33,6 +33,7 @@ from core.query.plan.periods import today
 from core.query.refusals import KO
 from core.query.settle import SenseReading, by_sense
 from core.query.spec import QuerySpec
+from core.query.withheld_defaults import carried
 
 log = logging.getLogger(__name__)
 
@@ -296,7 +297,8 @@ def reread(
     found = []
     for question in asked:
         old_sql, old_table, old_error = compiled(before, question.spec, question.question, day)
-        new_sql, new_table, new_error = compiled(after, question.spec, question.question, day)
+        spec = carried(question.spec, before, after)
+        new_sql, new_table, new_error = compiled(after, spec, question.question, day)
         if old_sql and not new_sql:
             how = "breaks"
         elif new_sql and not old_sql:

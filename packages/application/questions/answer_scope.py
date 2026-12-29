@@ -917,6 +917,9 @@ COMPUTED_NOTES = frozenset(
         "join.newest_day",
         "join.parent_repeats",
         "rows.hidden_rule",  # names nothing
+        "scope.default_withheld",  # nor do these
+        "scope.default_withheld_unreached",
+        "scope.default_withheld_unapplied",
         "membership.has",
         "membership.lacks",
         "near.at_most",  # phrases said inside near.has, near.lacks

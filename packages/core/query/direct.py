@@ -197,6 +197,7 @@ from core.query.truth_tests import truth_tests
 from core.query.untold_values import UNTOLD_SAID, Given, given, sql_conditions, untold_in
 from core.query.untold_values import repair as untold_repair
 from core.query.untold_values import sent_notes as untold_notes
+from core.query.withheld_defaults import Unreached, held_sql, to_writer
 from core.sources.catalog import labels_shown
 from core.sqltree import Names, render
 from core.untrusted import BLOCK
@@ -1558,6 +1559,10 @@ def _answer_once(
                 preserved = ordered_window(sql)
                 sql, window = preserved.sql, preserved.window
             ensure_sql_available(snapshot, sql, snapshot.table(base).source_id)
+            # A default filter the person may not read is added to what runs alone: neither its
+            # writer nor its reader is shown it (query/withheld_defaults).
+            runs = held_sql(snapshot, question, logical, sql)
+            value_runs = held_sql(snapshot, question, logical, value_sql)
             # What it is right only while the data keeps is checked before it runs, and both
             # draw on what its looks left of the question's scan. An edit of an answer that
             # rested on something rests on it too, until its writer was told it is so no more.
@@ -1569,7 +1574,7 @@ def _answer_once(
                 premise_told = True
                 raise PremiseUnmet(why)
             path_progress.doing("direct_run", read=explorer.read_count())
-            queried = run_sql(base, sql, **explorer.options())
+            queried = run_sql(base, runs, **explorer.options())
             scanned_bytes += queried.scanned_bytes
             if (window is None or window.kind == "authored") and unproved_cut(
                 sql, len(queried.rows), authored_sql=repair_sql
@@ -1589,7 +1594,7 @@ def _answer_once(
             # The rows its sums leave out for want of one item (figures it summed apart
             # too), and the numbers it computes that no row has.
             lacking = empty_items.emptied(
-                snapshot, value_sql, run_sql, queried.scanned_bytes, grouped=True
+                snapshot, value_runs, run_sql, queried.scanned_bytes, grouped=True
             )
             blank = blank_figures.of_sql(snapshot, value_sql, queried)
             unsent = [sent_back(missed)] if missed and not told_sent else []
@@ -1619,6 +1624,17 @@ def _answer_once(
             semantic = True
         except Unfiltered as error:
             last_error = str(error)
+            failure_code = DEFAULT_UNAPPLIED
+        except Unreached as error:
+            if error.however:
+                return PathAnswer(
+                    status="not_answerable",
+                    message=note(error.args[0]).text,
+                    failure_code=DEFAULT_UNAPPLIED,
+                    tokens=tokens,
+                    scanned_bytes=scanned_bytes,
+                )
+            last_error = to_writer(snapshot, logical)
             failure_code = DEFAULT_UNAPPLIED
         except TimeAxisUnproved:
             last_error = f"[{TIME_AXIS_UNPROVED}] {SQL_TIME_AXIS_REPAIR}"
@@ -1696,6 +1712,7 @@ def _answer_once(
                 read=answer_read(snapshot, sql, None, source_id=snapshot.table(base).source_id),
             )
             got._authored = authored
+            got._ran = runs if runs != sql else ""
             return got
         failed = (repair_sql, last_error)
         failed_axis = written.time_axis

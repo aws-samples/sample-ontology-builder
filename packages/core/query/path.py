@@ -152,7 +152,15 @@ class PathAnswer(BaseModel):
     # the host adds to what runs: what its writer is told back. And its writer asked once
     # more, told what the review doubts of the answer; None: a path that has no such writer.
     _authored: str = PrivateAttr(default="")
+    # In-process only: the SQL as it ran, where that is not `sql`: it held the project's default
+    # filters that the person may not read (query/withheld_defaults).
+    _ran: str = PrivateAttr(default="")
     _again: Callable[[str], PathAnswer] | None = PrivateAttr(default=None)
+
+    @property
+    def ran(self) -> str:
+        """The SQL whose rows these are: what is counted beside them is counted on it."""
+        return self._ran or self.sql
 
     @field_validator("column_schema", mode="before")
     @classmethod

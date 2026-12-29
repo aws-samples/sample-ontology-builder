@@ -190,11 +190,12 @@ def payload(
         from core.query.repeated_rows import without_once
         from core.query.uncounted_rows import shown as counted_as_shown
         from core.query.whole_list import as_written
+        from core.query.withheld_defaults import without
 
         # A held definition the code placed is shown as the reference written for it
         # (`{"definition": id}`): the writer keeps the id, never the numbers to edit.
         shown = counted_as_shown(without_once(snapshot, previous.spec))
-        shown = shown if snapshot is None else without_placed(snapshot, shown)
+        shown = without(shown) if snapshot is None else without_placed(snapshot, shown)
         said["spec"] = as_written(collapsed(shown)).model_dump(
             mode="json", exclude_none=True, exclude_defaults=True
         )

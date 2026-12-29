@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from core.analysis.athena import QueryResult
 from core.knowledge.identifiers import canonical_tables
 from core.knowledge.model import KnowledgeSnapshot
-from core.query import open_classes, period_coverage, value_gaps
+from core.query import open_classes, period_coverage, value_gaps, withheld_defaults
 from core.query.age_reference import age_reference
 from core.query.chosen_relationship import as_chosen
 from core.query.default_filter import (
@@ -617,20 +617,29 @@ def read_scope(
     """A spec read within the asker's scope (default_filter); `edits`, the spec of the answer
     before it that the question edits, whose scope it keeps, and what was chosen for it."""
     original = spec
+    edits = withheld_defaults.as_seen(snapshot, edits) if edits is not None else None
     widened = counted_without(snapshot, edits) if edits is not None else frozenset[str]()
     spec = with_default_filters(snapshot, spec, question, widened)
     if edits is not None:
         spec = placed_as_chosen(snapshot, edits, spec)
     spec = as_chosen(snapshot, spec)
-    on_spec(spec)
+    # Those the person may not read, on the spec as they asked it: held by the code alone, in
+    # each figure counted here too.
+    held, unapplied = withheld_defaults.as_decided(snapshot, original, spec, question, edits)
+    on_spec(held)
     every: list[Note] = []
     if picked(snapshot, spec) == "all":
         every = picked_all_notes(snapshot, spec)
         spec = every_reading(snapshot, spec, original, question, widened)
-        on_spec(spec)
+        on_spec(withheld_defaults.beside(spec, held))
     elif (
         asking := scope_choice(
-            snapshot, spec, original, [question, person_words() or ""], rows, question
+            snapshot,
+            spec,
+            original,
+            [question, person_words() or ""],
+            lambda read: rows(withheld_defaults.beside(read, held)),
+            question,
         )
     ) is not None:
         return ScopeReading(original, spec, asking=asking)
@@ -640,10 +649,12 @@ def read_scope(
         from core.query.scope_choice import uncovered_choice
 
         return ScopeReading(original, spec, asking=uncovered_choice(snapshot, missing))
+    spec = withheld_defaults.beside(spec, held)
     notes = (
         *service_notes,
         *lifted_notes(snapshot, original, question, widened),
         *(left_behind_notes(snapshot, edits, spec, question) if edits is not None else ()),
+        *unapplied,
         *every,
     )
     return ScopeReading(original, spec, notes)

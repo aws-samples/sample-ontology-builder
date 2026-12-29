@@ -17,6 +17,7 @@ from application.knowledge.chat_store import ChatMessage, ChatProposal, Knowledg
 from application.knowledge.knowledge_store import load_snapshot, next_version, publish_version
 from application.projects.access import Role
 from application.questions.question_store import AnsweredScope
+from core.analysis.athena import QueryResult
 from core.knowledge.edit import (
     ColumnUpdate,
     ConceptAdd,
@@ -43,6 +44,7 @@ from .test_document_leaks import (
     TABLES,
     World,
     _forms,
+    every_get,
     says,
 )
 
@@ -552,3 +554,87 @@ def test_what_a_documents_term_says_of_a_columns_values_goes_with_it(
     assert says(labels("alice")["ADX"]) and says(labels("ivan")["ADX"])
     assert labels("vera")["AC"] == "Alpha Configure" and not says(json.dumps(labels("vera")))
     assert not told(built, "vera")
+
+
+# A value no other text here has: only the document says which vendors the project counts.
+HELD = "n9held"
+VENDORS = {
+    "answerable": True,
+    "measures": [{"table": "shop.vendor", "aggregation": "count", "label": "Vendors"}],
+}
+
+
+@pytest.mark.parametrize("by", ["document", "editor"])
+def test_a_default_a_document_says_counts_for_who_may_not_read_it_and_is_none_of_theirs(
+    world, source_queries, by
+):
+    refers = [TermRef(table="shop.vendor", column="active_flag", values=["Y", HELD])]
+    said = term("Area nine", "area nine: the vendors counted", refers=refers)
+    if by == "document":
+        document_says(world, TermAdd(term=said.model_copy(update={"source": f"document:{GUIDE}"})))
+    else:
+        edit(world, {"kind": "term.add", "term": said.model_dump(mode="json")})
+    edit(world, {"kind": "term.update", "term": "Area nine", "default_filter": True})
+    world.model.spec = VENDORS
+    source_queries.result = QueryResult(["m0"], [["3"]], 0)
+
+    def asked(who, **more):
+        source_queries.sql.clear()
+        question, sent = world.ask(who, "How many vendors are there?", **more)
+        assert question["status"] == "answered", question
+        assert question["answer"]["rows"] == [["3"]]
+        return question, sent, source_queries.sql[-1]
+
+    def codes(question):
+        noted = question["answer"]["notes"]
+        return [n["code"] for n in noted if n["code"].startswith("scope.default")]
+
+    def says_it(*texts):
+        whole = " ".join(t if isinstance(t, str) else json.dumps(t) for t in texts).casefold()
+        return HELD in whole or "area nine" in whole
+
+    # The owner, and a member who may read the document: counted by it, and told what it is.
+    for who in ("alice", "ivan"):
+        question, _, ran = asked(who)
+        assert HELD in ran and codes(question) == ["scope.default_filter"] and says_it(question)
+    # A member who may not: the same query, and nothing of what it says.
+    first, sent, theirs = asked("vera")
+    assert theirs == ran
+    if by == "editor":  # no document's: it is everyone's
+        assert codes(first) == ["scope.default_filter"]
+        return
+    assert codes(first) == ["scope.default_withheld"] and not says_it(first, sent)
+    assert not says_it(*every_get(world, "vera").values())
+    # The question after it, that edits it, is counted so still.
+    world.model.spec = VENDORS | {"edits_previous": True}
+    after, sent, theirs = asked("vera", conversation_id=first["conversation_id"])
+    assert theirs == ran and codes(after) == ["scope.default_withheld"]
+    assert not says_it(after, sent)
+    # Given leave to read it, they are told what it is from then on, of the same count.
+    world.grant("document", GUIDE, ["ivan", "vera"])
+    told_of, _, theirs = asked("vera", conversation_id=first["conversation_id"])
+    assert theirs == ran and codes(told_of) == ["scope.default_filter"] and says_it(told_of)
+    assert not says_it(world.read("vera", first["id"]))
+    # Taken back, what was answered while they had it is kept from them, and the count stays.
+    world.grant("document", GUIDE, ["ivan"])
+    kept = world.read("vera", told_of["id"])
+    assert kept["withheld"] and not says_it(kept)
+    world.model.spec = VENDORS
+    last, sent, theirs = asked("vera")
+    assert theirs == ran and codes(last) == ["scope.default_withheld"] and not says_it(last, sent)
+
+
+def test_a_default_that_waits_for_review_counts_for_no_one_but_who_proposed_it(
+    world, source_queries
+):
+    refers = [TermRef(table="shop.vendor", column="active_flag", values=["Y", HELD])]
+    waits = term("Area nine", "area nine: the vendors counted", refers=refers)
+    marked = {"source": f"document:{GUIDE}", "default_filter": True}
+    document_says(world, TermAdd(term=waits.model_copy(update=marked)), wait=True)
+    world.model.spec = VENDORS
+    source_queries.result = QueryResult(["m0"], [["3"]], 0)
+    for who in ("ivan", "vera"):
+        source_queries.sql.clear()
+        question, _ = world.ask(who, "How many vendors are there?")
+        assert HELD not in source_queries.sql[-1]
+        assert not [n for n in question["answer"]["notes"] if "default" in n["code"]]

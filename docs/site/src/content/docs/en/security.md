@@ -197,6 +197,15 @@ A definition's sentence often says less than its document does: which rows a fig
 
 Nothing tells the member that something was left out. A question that names a term the member may not see is read as if the project did not define it.
 
+A default filter is the one exception. An editor sets it for everyone who asks, and it says which rows the project counts. So it holds for a member who may not read the document that its words came from:
+
+- Their question is counted over the same rows as anyone's. The answer says that a default condition of the project was applied and that they do not have access to it (`scope.default_withheld`).
+- Its name, and which column and values it is of, are in no prompt, no note and no answer. The SQL shown is the SQL without it.
+- A question that asks for other rows of that column (another value, all of them, a figure for each) lifts it, as it does for anyone. The word that the filter is called by does not, because the member is not shown that word.
+- Where it cannot be held on every row counted, the question is not answered without it (`scope.default_withheld_unreached`).
+
+The same is done for a default filter on a column kept from the member. Only the QuerySpec path answers a question on such a table.
+
 ### Whose Words a Text Is
 
 Each version of the knowledge records which documents put each text into it: a name, a sentence, a value that a term points at, a part of a calculation. The approval of an editor does not change whose words they are.
@@ -238,7 +247,8 @@ To show the meaning of a term, or the description of a table, a column or a metr
 
 ### What This Does Not Do
 
-- A term in a hidden document's words is not applied to the member's questions, even when it is a default filter of the project. Their figure can then differ from the figure of a member who reads the document.
+- A term in a hidden document's words is not applied to the member's questions, unless it is a default filter of the project. Their figure can then differ from the figure of a member who reads the document.
+- A default filter held for a member is kept from what they are shown, not from what their own figures tell. Someone who may read every row of a table can compare counts and work out which rows it keeps.
 - What an editor says in other words after reading a document is the editor's, and so is a calculation that an editor enters on another metric.
 - The documentation of a source is not held to its document. Once an editor applies it (see [Source Context](./sources.md#source-context)), the descriptions, terms and value labels taken from it describe the source, and everyone who may read a table is shown those of that table. The document itself, its name included, is shown only to those it was granted to.
 - An owner cannot keep a document from a member who reads all of the data.

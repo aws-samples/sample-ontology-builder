@@ -205,11 +205,8 @@ class ScopedSql:
                 conflict = selected_conflict(snapshot, selection[0], set(read), selection[1])
                 if conflict is not None:
                     raise SelectionMismatch()
-            if (
-                checked is None
-                and policies
-                and any(row_rules(snapshot, snapshot.table(t)).hidden for t in read)
-            ):
+            hidden = policies and any(row_rules(snapshot, snapshot.table(t)).hidden for t in read)
+            if checked is None and hidden:
                 # SQL written for this person (by a model, a steward) cannot leave out the
                 # rows a rule they may not see excludes: it does not run over that table.
                 raise Refused(
@@ -217,10 +214,11 @@ class ScopedSql:
                     "질문으로 물어 주세요."
                 )
             if checked is not None:
-                # `checked` is `sql` without the row rules the person may not see: what
-                # they asked is theirs to read; the rules may read those columns too.
+                # `checked` is `sql` without the row rules, and the project's default filters,
+                # that the person may not see: what they asked is theirs to read; the rules may
+                # read those columns too.
                 guard_sql(sql, *_with_rules(snapshot, source_id, columns, scope), plan=plan)
-            elif not plan and not measure_data_clock:
+            if not plan and not hidden and (checked is not None or not measure_data_clock):
                 require_row_policies(snapshot, sql, source_id)
             if scope.rows and not plan:
                 # Checked as written; run with each ruled table read as the rows its rules

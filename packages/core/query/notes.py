@@ -668,6 +668,20 @@ KO = {
         "질문이 {column}의 다른 값이나 전체, 또는 그 값별로 나눠 묻는 것으로 보고, 기본 필터로 "
         "정해 둔 '{term}'({values})을(를) 걸지 않았습니다."
     ),
+    # A default filter of the project's that the person asking may not read: that there is one,
+    # and whether it was held, never what it says (query/withheld_defaults.py).
+    "scope.default_withheld": (
+        "프로젝트에서 정한 기본 조건에 맞는 행만 셌습니다. 볼 권한이 없는 조건이라 그 내용은 "
+        "SQL과 설명에 표시하지 않습니다."
+    ),
+    "scope.default_withheld_unreached": (
+        "프로젝트에서 정한 기본 조건을 이 질문의 수치마다 걸 수 없어, 걸지 않은 채로는 답하지 "
+        "않았습니다. 볼 권한이 없는 조건이라 그 내용은 표시하지 않습니다."
+    ),
+    "scope.default_withheld_unapplied": (
+        "이 답에는 프로젝트에서 정한 기본 조건을 걸지 않아, 그 조건에 맞지 않는 행도 셌을 수 "
+        "있습니다. 볼 권한이 없는 조건이라 그 내용은 표시하지 않습니다."
+    ),
     # What kept the rows of the answer before a follow-up and keeps this one's no more, with
     # nothing in its place (query/left_out.py).
     "scope.previous_left_out": "앞 질문의 조건({conditions})을 빼고 계산했습니다.",

@@ -406,3 +406,45 @@ def test_a_kept_probe_answer_is_never_shared_across_row_rules_or_access_scopes()
     assert probing(narrow, scoped_runner(narrow, positive))("d.users", "uid", "u-1") is True
     assert len(sent) == 3  # and kept for no one, itself again included
     assert limited._scoped and narrow._scoped and not before._scoped
+
+
+def test_a_default_of_a_column_kept_from_its_asker_is_read_by_the_compiled_query_alone():
+    from test_withheld_defaults import DEVICES, KEPT, PLAIN, devices, read
+
+    from core.query.plan import compile_plan
+
+    scope = DataScope(
+        tables=frozenset(t.id for t in KEPT.tables),
+        denied_columns=frozenset({f"{DEVICES}.customer_id"}),
+    )
+    asked, _ = read(KEPT, devices(), PLAIN)
+    plan = compile_plan(KEPT, asked, today_is=date(2026, 9, 27))
+    ran = []
+    runner = SimpleNamespace(
+        sources=SimpleNamespace(get=lambda *_: SimpleNamespace(id="s")),
+        query_factory=lambda *_, **__: lambda sql: ran.append(sql) or QueryResult(["n"], [], 0),
+        scoped_query=None,
+    )
+    run = ScopedSql.sql_runner(runner, "p", KEPT, scope)
+    run(DEVICES, plan.sql, plan.checked_sql)
+    assert ran == [plan.sql] and "customer_id" in plan.sql
+    # Asked for as their own, the column is refused, and so is SQL that reads it beside the count.
+    for sql, checked in (
+        (plan.sql, None),
+        (plan.sql, plan.sql),
+        ("SELECT max(customer_id) FROM dw.devices", None),
+    ):
+        with pytest.raises(Refused):
+            run(DEVICES, sql, checked)
+    assert ran == [plan.sql]
+
+
+def test_a_query_said_without_a_default_still_proves_the_rules_of_its_rows():
+    known = policy_knowledge()
+    ran = []
+    run = scoped_runner(known, lambda sql: ran.append(sql) or QueryResult(["n"], [], 0))
+    plain = "SELECT SUM(amount) FROM d.sales"
+    # `checked`: the same query without what its asker is not told of. No rule here is that.
+    with pytest.raises(Refused, match="policy_missing"):
+        run("d.sales", f"{plain} WHERE id = '1'", plain)
+    assert ran == []
