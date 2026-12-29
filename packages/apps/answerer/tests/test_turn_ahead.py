@@ -310,19 +310,46 @@ def test_a_follow_up_reads_history_without_another_rehearsal(chat, worker, unrea
     assert worker.ended()[0] == ["answered"] and unread == []
 
 
-def test_a_question_asked_back_is_planned_ahead_and_its_reply_is_not(app, chat, worker, unread):
+def test_a_question_asked_back_is_planned_ahead_and_its_reply_is_not(
+    app, chat, worker, unread, monkeypatch
+):
     """A reply is taken in without the agent's model: there is nothing of it to go ahead of."""
     app.state.question_runner.second_look = False
     chat.model.spec = CLARIFY
     asking = "하늘별 결제 건수"
-    back = chat.turn(tool("ask", {"question": asking}), question=asking)
+    with monkeypatch.context() as first:
+        planned = _order_first_ask(chat, worker, first, late_ack=False)
+        back = chat.turn(tool("ask", {"question": asking}), question=asking)
+        assert planned.is_set() and back.question_ids == [back.first_question_id]
+        assert worker.ended() == (["needs_clarification"], ["needs_clarification"])
     [question] = chat.questions(back)
-    assert question.status == "needs_clarification" and worker.ended()[0] == [question.status]
+    assert question.status == "needs_clarification"
     assert len(chat.requests()) == 1 and unread == []
     chat.model.spec = COUNTED
     talk = {"conversation_id": back.conversation_id}
     chat.turn(SAID, reply_to=question.id, reply={"option": 0}, **talk)
     assert len(worker.begun) == 1 and worker.ended()[1][-1] == "answered"
+
+
+def test_a_late_receipt_leaves_clarification_to_the_regular_question(
+    app, chat, worker, unread, monkeypatch
+):
+    app.state.question_runner.second_look = False
+    chat.model.spec = CLARIFY
+    asking = "하늘별 결제 건수"
+    with monkeypatch.context() as first:
+        _order_first_ask(chat, worker, first, late_ack=True)
+        back = chat.turn(tool("ask", {"question": asking}), question=asking)
+        assert back.question_ids == [back.question_id_for("call-1")]
+        assert worker.ended() == (["unasked"], ["needs_clarification"])
+    [question] = chat.questions(back)
+    assert question.status == "needs_clarification"
+    early, ordinary = chat.requests()
+    assert early == ordinary and len(unread) == 1 and not chat.queries.sql
+    chat.model.spec = COUNTED
+    chat.turn(SAID, reply_to=question.id, reply={"option": 0}, conversation_id=back.conversation_id)
+    assert worker.ended() == (["unasked"], ["needs_clarification", "answered"])
+    assert len(chat.queries.sql) == 1
 
 
 def test_a_stopped_turn_is_left_and_nothing_of_it_is_asked(app, chat, worker):
@@ -425,7 +452,7 @@ def test_a_slow_invocation_acknowledgment_does_not_delay_admission(chat, worker,
     assert len(chat.requests()) == len(chat.queries.sql) == 1
 
 
-def _ask_original(chat, worker, monkeypatch, *, late_ack):
+def _order_first_ask(chat, worker, monkeypatch, *, late_ack):
     """Run the real workers. Control which side of admission the acknowledgment reaches."""
     planned = asyncio.Event()
     sent, admitted = threading.Event(), threading.Event()
@@ -451,7 +478,7 @@ def _ask_original(chat, worker, monkeypatch, *, late_ack):
             assert await asyncio.to_thread(sent.wait, 5)
         # In the late case the receipt reaches the agent between its two replies.
         if model.requests or not late_ack:
-            await planned.wait()
+            await asyncio.wait_for(planned.wait(), 5)
         return await complete(model, *args, **kwargs)
 
     def ordinary(runner, event):
@@ -465,6 +492,11 @@ def _ask_original(chat, worker, monkeypatch, *, late_ack):
     monkeypatch.setattr(chat.model, "converse", rehearse)
     monkeypatch.setattr(Model, "complete", reply)
     monkeypatch.setattr(ahead, "ask", ordinary)
+    return planned
+
+
+def _ask_original(chat, worker, monkeypatch, *, late_ack):
+    planned = _order_first_ask(chat, worker, monkeypatch, late_ack=late_ack)
     first = chat.turn(tool("ask", {"use_original": True}), SAID)
     assert planned.is_set()
     [kept] = chat.questions(first)
