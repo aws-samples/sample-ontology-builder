@@ -10,6 +10,7 @@ export default {
     waiting: 'Waiting for your choice',
   },
   report: {
+    trends: 'Trends',
     title: 'Analysis',
     visual: 'Report',
     original: 'Original',

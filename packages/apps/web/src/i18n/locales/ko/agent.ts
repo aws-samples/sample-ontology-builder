@@ -8,6 +8,7 @@ export default {
     waiting: '선택을 기다리는 중',
   },
   report: {
+    trends: '추세',
     title: '분석 결과',
     visual: '리포트',
     original: '원문',

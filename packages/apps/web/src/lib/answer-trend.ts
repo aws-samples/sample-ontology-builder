@@ -1,4 +1,10 @@
-import { figure, timeText, type ColumnFormat, type ColumnKind } from './answer-columns';
+import {
+  answerColumns,
+  figure,
+  timeText,
+  type ColumnFormat,
+  type ColumnKind,
+} from './answer-columns';
 import type { Answer } from './questions';
 
 /** The most lines one chart draws: past it lines are not told apart, and the table says it. */
@@ -57,4 +63,53 @@ export function answerTrend(
       values: ordered.map((time) => byTime.get(time) ?? null),
     })),
   };
+}
+
+// A chart uses binary numbers to position its points. Do not let distinct
+// amounts collapse to the same point when identifying a peak.
+function safePlotValue(value: string) {
+  return /^-?\d+(?:\.\d+)?$/.test(value) && value.replace(/[^0-9]/g, '').length <= 15;
+}
+
+/** Two complete series along the very same dimension can share a cursor.
+ * Keep separate scales and tables. Neither the labels nor the number of
+ * rows alone identifies a time axis. */
+export function pairedTrends(answers: (Answer | null | undefined)[]) {
+  if (answers.length !== 2) return false;
+  const [a, b] = answers;
+  if (!a || !b || a.rows.length < 5 || a.rows.length !== b.rows.length) return false;
+  const dimension = a.spec?.dimensions[0];
+  if (!dimension?.time_grain || !dimension.table || !dimension.column) return false;
+  if (a.columns[1] === b.columns[1]) return false;
+  return answers.every((answer) => {
+    if (!answer?.spec || answer.engine !== 'queryspec' || answer.columns.length !== 2) return false;
+    const { dimensions, measures } = answer.spec;
+    if (
+      dimensions.length !== 1 ||
+      measures.length !== 1 ||
+      measures[0].label !== answer.columns[1] ||
+      dimensions[0].label !== answer.columns[0] ||
+      dimensions[0].time_grain !== dimension.time_grain ||
+      dimensions[0].table !== dimension.table ||
+      dimensions[0].column !== dimension.column ||
+      !answer.rows.every(
+        ([time, value, ...extra], i) =>
+          !extra.length &&
+          time &&
+          time === a.rows[i][0] &&
+          (!i || time.localeCompare(a.rows[i - 1][0] ?? '') > 0) &&
+          value != null &&
+          safePlotValue(value),
+      )
+    )
+      return false;
+    const formats = answerColumns(answer);
+    if (formats[0].kind !== 'time' || formats[1].kind !== 'measure' || !formats[1].numeric)
+      return false;
+    const data = answerTrend(answer, formats, 1);
+    return (
+      data?.series.length === 1 &&
+      data.series[0].values.every((v) => v !== null && Number.isFinite(v))
+    );
+  });
 }

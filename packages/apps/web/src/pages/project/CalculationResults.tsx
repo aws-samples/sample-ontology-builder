@@ -1,6 +1,7 @@
 import { ChevronDown, Table2 } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { pairedTrends } from '../../lib/answer-trend';
 import { resultForm } from './result-form';
 import { answerColumns } from '../../lib/answer-columns';
 import { relatedRecordsPopulation } from '../../lib/answer-population';
@@ -55,7 +56,6 @@ export function canSummarize(
         !answer ||
         !answer.rows.length ||
         !answer.columns.length ||
-        answer.rows.length > 24 ||
         answer.rows.some((row) => row.length !== answer.columns.length) ||
         new Set(answer.columns).size !== answer.columns.length ||
         ['beside', 'empty', 'unconfirmed'].includes(resultForm(answer, answerColumns(answer))),
@@ -63,7 +63,9 @@ export function canSummarize(
     results.reduce(
       (total, q) => total + (q.answer?.rows.length ?? 0) * (q.answer?.columns.length ?? 0),
       0,
-    ) > 300
+    ) > 300 ||
+    (results.some((q) => (q.answer?.rows.length ?? 0) > 24) &&
+      !pairedTrends(results.map((q) => q.answer)))
   )
     return false;
 

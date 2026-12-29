@@ -1,5 +1,6 @@
-import { render } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it, test } from 'vitest';
 import { answerColumns, cellText, csvCell } from '../../lib/answer-columns';
 import type { Answer, Measure, Question } from '../../lib/questions';
 import { ResultTable } from './ResultTable';
@@ -121,4 +122,111 @@ describe('stored report table precision', () => {
       );
     }
   });
+});
+
+function series(label: string, points: string[]): Question {
+  const answer = result(points, { label });
+  answer.spec!.dimensions = [
+    { table: 'sales', column: 'ordered', label: 'Month', time_grain: 'month' },
+  ];
+  answer.columns[0] = 'Month';
+  answer.column_types![0] = 'date';
+  answer.rows.forEach((row, i) => {
+    row[0] = new Date(Date.UTC(2024, i, 1)).toISOString().slice(0, 10);
+  });
+  return {
+    id: label,
+    conversation_id: 'report',
+    question: label,
+    asked_at: '2026-01-01T00:00:00Z',
+    finished_at: '2026-01-01T00:00:02Z',
+    status: 'answered',
+    answer,
+    error: '',
+    term_answer: null,
+    knowledge_added: null,
+  };
+}
+
+function seriesPair() {
+  return [
+    series('Units', ['70', '82', '48', '90', '23']),
+    series('Revenue', ['23000.3', '40321.85', '22000.8', '31000.2', '0']),
+  ];
+}
+
+test('compare like periods on separate scales, then inspect both complete tables', async () => {
+  const user = userEvent.setup();
+  const results = seriesPair();
+  const { container } = render(<StoredReport results={results} />);
+  const plots = container.querySelectorAll<HTMLElement>('.trend-plot');
+  expect(plots).toHaveLength(2);
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(plots[0].parentElement!.querySelector('figcaption')).toHaveTextContent('90');
+  expect(plots[1].parentElement!.querySelector('figcaption')).toHaveTextContent('40,321.85');
+  plots[0].focus();
+  await user.keyboard('{Home}{ArrowRight}');
+  expect(container.querySelectorAll('.trend-crosshair')).toHaveLength(2);
+  const readout = container.querySelector('[aria-live="polite"]');
+  expect(readout).toHaveTextContent('Units 82');
+  expect(readout).toHaveTextContent('Revenue 40,321.85');
+  await user.keyboard('{End}');
+  expect(readout).toHaveTextContent('Revenue 0.00');
+  await user.keyboard('{Escape}');
+  expect(container.querySelector('.trend-crosshair')).toBeNull();
+  const table = screen.getByRole('button', { name: '표' });
+  await user.click(table);
+  expect(table).toHaveAttribute('aria-pressed', 'true');
+  expect(container.querySelector('.trend-plot')).toBeNull();
+  const tables = screen.getAllByRole('table');
+  expect(tables).toHaveLength(2);
+  for (const t of tables) expect(t.querySelectorAll('tbody tr')).toHaveLength(5);
+  expect(tables[1]).toHaveTextContent('31,000.20');
+  await user.click(screen.getByRole('button', { name: '추세' }));
+  expect(container.querySelectorAll('.trend-plot')).toHaveLength(2);
+  expect(container.querySelector('.trend-crosshair')).toBeNull();
+});
+
+test('preserve both tables for different periods, ambiguous axes, missing or unsafe values', () => {
+  const changes: ((a: Answer) => void)[] = [
+    (a) => {
+      a.rows[0][0] = '2023-12-01';
+    },
+    (a) => {
+      a.rows[2][0] = a.rows[1][0];
+    },
+    (a) => {
+      a.rows.reverse();
+    },
+    (a) => {
+      a.spec!.dimensions[0].column = 'delivered';
+    },
+    (a) => {
+      a.spec!.dimensions[0].time_grain = 'day';
+    },
+    (a) => {
+      a.rows[1][1] = null;
+    },
+    (a) => {
+      a.rows[1][1] = '9007199254740993';
+    },
+    (a) => {
+      a.rows.pop();
+    },
+    (a) => {
+      a.spec!.measures.push({ label: 'Returns', metric: 'returns', divide_by: null });
+    },
+    (a) => {
+      a.columns.push('Region');
+      a.rows.forEach((row) => row.push('east'));
+    },
+  ];
+  for (const change of changes) {
+    const results = seriesPair();
+    change(results[1].answer!);
+    const { container, unmount } = render(<StoredReport results={results} />);
+    expect(container.querySelector('.report-switch')).toBeNull();
+    expect(container.querySelectorAll('table')).toHaveLength(2);
+    unmount();
+  }
 });

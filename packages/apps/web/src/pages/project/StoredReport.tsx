@@ -1,8 +1,8 @@
-import { ChartNoAxesCombined } from 'lucide-react';
-import { memo, useId } from 'react';
+import { ChartNoAxesCombined, ChartSpline, Table2 } from 'lucide-react';
+import { memo, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { answerColumns, cellText, engineNumber, type ColumnFormat } from '../../lib/answer-columns';
-import { answerTrend } from '../../lib/answer-trend';
+import { answerTrend, pairedTrends } from '../../lib/answer-trend';
 import { returnedRole } from '../../lib/answer-values';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Answer, Question } from '../../lib/questions';
@@ -60,15 +60,45 @@ export const StoredReport = memo(function StoredReport({
 }) {
   const { t } = useTranslation('agent');
   const id = useId();
+  const paired = pairedTrends(results.map((q) => q.answer));
+  const [table, setTable] = useState(false);
+  const cursor = useState<number | null>(null);
+  const [at, setAt] = cursor;
+  const charts = paired && !table;
   return (
-    <div className="answer-report stored-report">
+    <div className="answer-report stored-report" data-paired={paired || undefined}>
       <div className="report-toolbar">
         <span>
           <ChartNoAxesCombined aria-hidden size={18} />
           {t('report.title')}
         </span>
+        {paired && (
+          <div role="group" aria-label={t('report.title')} className="report-switch">
+            <button
+              type="button"
+              aria-pressed={!table}
+              aria-controls={id}
+              onClick={() => setTable(false)}
+            >
+              <ChartSpline size={14} aria-hidden />
+              {t('report.trends')}
+            </button>
+            <button
+              type="button"
+              aria-pressed={table}
+              aria-controls={id}
+              onClick={() => {
+                setAt(null);
+                setTable(true);
+              }}
+            >
+              <Table2 size={14} aria-hidden />
+              {t('report.table')}
+            </button>
+          </div>
+        )}
       </div>
-      <div className="stored-report-grid">
+      <div className="stored-report-grid" id={id}>
         {results.map((question, index) => {
           const { answer } = question;
           if (!answer) return null;
@@ -77,13 +107,14 @@ export const StoredReport = memo(function StoredReport({
           const figure = form === 'figure' || form === 'figures';
           const measureAt = formats.findIndex((f) => f.kind === 'measure');
           const trend = !figure && answerTrend(answer, formats, measureAt);
+          const displayed = tableFormats(answer, formats);
           const narrow = !trend && answer.columns.length <= 2 && answer.rows.length <= 10;
           return (
             <section
               className={figure ? 'stored-report-result report-figures' : 'stored-report-result'}
               aria-labelledby={`${id}-${index}`}
               key={question.id}
-              data-wide={!narrow || undefined}
+              data-wide={(!paired && !narrow) || undefined}
             >
               <h3 id={`${id}-${index}`}>
                 <span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
@@ -102,8 +133,22 @@ export const StoredReport = memo(function StoredReport({
                 </dl>
               ) : (
                 <>
-                  {trend && (
+                  {trend && (!paired || charts) && (
                     <TrendChart
+                      linked={
+                        charts
+                          ? {
+                              cursor,
+                              values: answer.rows.map((row) =>
+                                cellText(
+                                  row[measureAt],
+                                  displayed[measureAt],
+                                  displayed[measureAt].decimals == null,
+                                ),
+                              ),
+                            }
+                          : undefined
+                      }
                       xs={trend.xs}
                       series={trend.series}
                       label={answer.columns[measureAt]}
@@ -111,21 +156,42 @@ export const StoredReport = memo(function StoredReport({
                       decimals={formats[measureAt].decimals}
                     />
                   )}
-                  <ResultTable
-                    className="answer-table-wrap"
-                    answer={answer}
-                    formats={tableFormats(answer, formats)}
-                    full
-                    respectPrecision
-                    bars={!trend}
-                    grown
-                  />
+                  {!charts && (
+                    <ResultTable
+                      className="answer-table-wrap"
+                      answer={answer}
+                      formats={displayed}
+                      full
+                      respectPrecision
+                      bars={!trend}
+                      grown
+                    />
+                  )}
                 </>
               )}
             </section>
           );
         })}
       </div>
+      {charts && (
+        <span className="visually-hidden" aria-live="polite" aria-atomic="true">
+          {at !== null &&
+            results
+              .map(({ answer }) => {
+                if (!answer || !answer.rows[at]) return '';
+                const formats = tableFormats(answer, answerColumns(answer, snapshot));
+                return answer.rows[at]
+                  .map(
+                    (value, i) =>
+                      answer.columns[i] +
+                      ' ' +
+                      cellText(value, formats[i], formats[i].decimals == null),
+                  )
+                  .join(' ');
+              })
+              .join(', ')}
+        </span>
+      )}
     </div>
   );
 });

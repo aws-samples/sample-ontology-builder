@@ -834,3 +834,38 @@ test('an explicit count can retain its counter but a sum cannot inherit it from 
   expect(conflicting.querySelector('.report-bars')).toBeNull();
   expect(conflicting.querySelector('.stored-report')).toHaveTextContent(/서부12.*동부14/);
 });
+
+test('long paired trends keep the cell budget, availability and access checks', () => {
+  const { question, turn, results } = completed();
+  const pair = results.slice(0, 2);
+  turn.question_ids = pair.map((q) => q.id);
+  for (const q of pair) {
+    const a = q.answer!;
+    a.columns[0] = 'Week';
+    a.spec = {
+      dimensions: [{ table: 'sales', column: 'date', label: 'Week', time_grain: 'week' }],
+      measures: [{ label: q.id, metric: q.id, divide_by: null }],
+      period: null,
+      reason: '',
+    };
+    a.rows = Array.from({ length: 76 }, (_, i) => [
+      new Date(Date.UTC(2024, 0, 1 + i * 7)).toISOString().slice(0, 10),
+      String(i),
+    ]);
+  }
+  const allowed = () => {
+    const [exchange] = exchangesOf([question, ...pair], [turn]);
+    return canSummarize(exchange, progress(exchange));
+  };
+  expect(allowed()).toBe(false);
+  pair.forEach((q) => q.answer!.rows.pop());
+  expect(allowed()).toBe(true);
+  pair[0].answer!.notes.push({ code: 'answer.truncated', params: {}, text: 'partial' });
+  expect(allowed()).toBe(false);
+  pair[0].answer!.notes.pop();
+  pair[1].answer!.spec!.dimensions[0].column = 'shipped';
+  expect(allowed()).toBe(false);
+  pair[1].answer!.spec!.dimensions[0].column = 'date';
+  pair[1].withheld = 'restricted';
+  expect(allowed()).toBe(false);
+});

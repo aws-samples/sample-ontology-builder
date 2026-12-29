@@ -92,3 +92,27 @@
   overflow-wrap: anywhere;
   word-break: keep-all;
 }
+
+.stored-report[data-paired] .answer-table-wrap {
+  max-height: min(38vh, 320px);
+  scrollbar-width: thin;
+}
+.stored-report[data-paired] .trend {
+  min-width: 0;
+}
+.stored-report[data-paired] .trend-readout {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.stored-report[data-paired] .trend-readout strong {
+  margin-inline-start: auto;
+  color: var(--brand);
+  font-size: var(--text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}

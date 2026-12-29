@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAmbient } from '../../components/useAmbient';
 import { hueOf } from '../../components/viz/palette';
@@ -26,12 +34,17 @@ export function TrendChart({
   label,
   reading,
   decimals,
+  linked,
 }: {
   xs: string[];
   series: Series[];
   label: string;
   reading: Reading;
   decimals?: number;
+  linked?: {
+    cursor: [number | null, Dispatch<SetStateAction<number | null>>];
+    values: string[];
+  };
 }) {
   const { t } = useTranslation('project');
   const frame = useRef<HTMLDivElement>(null);
@@ -44,21 +57,25 @@ export function TrendChart({
     return () => seen.disconnect();
   }, []);
   const [hidden, setHidden] = useState<Set<number>>(() => new Set());
-  const [at, setAt] = useState<number | null>(null);
+  const ownCursor = useState<number | null>(null);
+  const [active, setAt] = linked?.cursor ?? ownCursor;
+  const at = active !== null && active < xs.length ? active : null;
+  const height = linked ? 178 : HEIGHT;
   const hintId = useId();
   const pad = padFor(series.length);
-  const box: Box = { width, height: HEIGHT, ...pad };
+  const box: Box = { width, height, ...pad };
   const shown = series.map((s, i) => (hidden.has(i) ? s.values.map(() => null) : s.values));
   const geometry = trendGeometry(shown, xs.length, box);
   // What the canvas draws from: drawn in again when the data shown changes; a new width is
   // only drawn again (the canvas follows its size by itself).
   const drawn = `${JSON.stringify(shown)}|${xs.length}`;
   // As many time labels as fit, one per 90px at most, always the first and the last.
-  const labelled = new Set(timeTicks(xs.length, geometry.x));
+  const labelled = new Set(timeTicks(xs.length, geometry.x, linked ? 120 : 90));
   const say = (v: number) => answerNumber(String(v), reading, decimals, false);
   const flat = series.length === 1 ? geometry.runs[0].flat() : [];
   const peak = flat.length ? flat.reduce((a, b) => (b.value > a.value ? b : a)) : null;
 
+  const selected = at ?? peak?.i;
   const canvas = useAmbient(
     ({ ctx, height, t: time, still }) => {
       const reveal = still ? 1 : Math.min(1, time / 1.1);
@@ -126,10 +143,20 @@ export function TrendChart({
 
   return (
     <figure className="trend">
+      {linked && selected != null && (
+        <figcaption className="trend-readout">
+          <span>{xs[selected]}</span>
+          <strong>
+            {at === null
+              ? t('answer.peak', { value: linked.values[selected] })
+              : linked.values[selected]}
+          </strong>
+        </figcaption>
+      )}
       <div
         ref={frame}
         className="trend-plot"
-        style={{ height: HEIGHT }}
+        style={{ height }}
         tabIndex={0}
         role="group"
         aria-label={t('answer.trend', { label })}
@@ -139,7 +166,17 @@ export function TrendChart({
           const left = event.currentTarget.getBoundingClientRect().left;
           setAt(nearestTime(event.clientX - left, xs.length, geometry.x));
         }}
-        onPointerLeave={() => setAt(null)}
+        onPointerLeave={(event) => {
+          if (!linked || event.pointerType !== 'touch') setAt(null);
+        }}
+        onPointerDown={
+          linked
+            ? (event) => {
+                const left = event.currentTarget.getBoundingClientRect().left;
+                setAt(nearestTime(event.clientX - left, xs.length, geometry.x));
+              }
+            : undefined
+        }
         onBlur={() => setAt(null)}
       >
         <canvas ref={canvas} className="trend-canvas" aria-hidden="true" />
@@ -174,7 +211,7 @@ export function TrendChart({
               {series[s].name}
             </span>
           ))}
-          {peak && (
+          {peak && !linked && (
             <span className="trend-peak" style={{ top: peak.y - 12, left: peak.x }}>
               {t('answer.peak', { value: say(peak.value) })}
             </span>
@@ -197,24 +234,26 @@ export function TrendChart({
                 />
               ),
             )}
-            <div
-              className="glass trend-tooltip"
-              data-strength="strong"
-              style={{
-                left: Math.min(geometry.x(at) + 14, width - 190),
-                top: pad.top,
-              }}
-              aria-hidden="true"
-            >
-              <strong className="trend-tooltip-time">{xs[at]}</strong>
-              {readout.map(({ s, i, v }) => (
-                <span key={i} className="trend-tooltip-row">
-                  <i style={{ background: `rgb(${hueOf(i, series.length)})` }} />
-                  <strong>{v === null ? '-' : say(v)}</strong>
-                  <small>{series.length > 1 ? s.name : label}</small>
-                </span>
-              ))}
-            </div>
+            {!linked && (
+              <div
+                className="glass trend-tooltip"
+                data-strength="strong"
+                style={{
+                  left: Math.max(0, Math.min(geometry.x(at) + 14, width - 190)),
+                  top: pad.top,
+                }}
+                aria-hidden="true"
+              >
+                <strong className="trend-tooltip-time">{xs[at]}</strong>
+                {readout.map(({ s, i, v }) => (
+                  <span key={i} className="trend-tooltip-row">
+                    <i style={{ background: `rgb(${hueOf(i, series.length)})` }} />
+                    <strong>{v === null ? '-' : say(v)}</strong>
+                    <small>{series.length > 1 ? s.name : label}</small>
+                  </span>
+                ))}
+              </div>
+            )}
           </>
         )}
       </div>
@@ -222,16 +261,18 @@ export function TrendChart({
         {t('answer.trendHint')}
       </p>
       {/* What the crosshair reads, said to a screen reader as it moves. */}
-      <p className="visually-hidden" aria-live="polite">
-        {at === null
-          ? ''
-          : `${xs[at]}: ${readout
-              .map(
-                ({ s, v }) =>
-                  `${series.length > 1 ? s.name : label} ${v === null ? t('answer.noValue') : say(v)}`,
-              )
-              .join(', ')}`}
-      </p>
+      {!linked && (
+        <p className="visually-hidden" aria-live="polite">
+          {at === null
+            ? ''
+            : `${xs[at]}: ${readout
+                .map(
+                  ({ s, v }) =>
+                    `${series.length > 1 ? s.name : label} ${v === null ? t('answer.noValue') : say(v)}`,
+                )
+                .join(', ')}`}
+        </p>
+      )}
       {series.length > 1 && (
         <ul className="trend-legend" aria-label={t('answer.series', { label })}>
           {series.map((s, i) => (

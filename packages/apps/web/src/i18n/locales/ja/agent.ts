@@ -10,6 +10,7 @@ export default {
     waiting: '選択を待っています',
   },
   report: {
+    trends: '推移',
     title: '分析結果',
     visual: 'レポート',
     original: '原文',
