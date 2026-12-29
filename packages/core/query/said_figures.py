@@ -279,7 +279,6 @@ def _read(text: str, tables: Sequence[Table]) -> list[_Unit]:
 class Difference:
     base: Decimal
     alternative: Decimal
-    declared: bool = False
 
     @cached_property
     def amount(self) -> Decimal:
@@ -1026,17 +1025,6 @@ def _difference_in_context(
         return False
     for pair in pairs:
         if amount not in (pair.amount, pair.amount.copy_negate()):
-            continue
-        if pair.declared:
-            # A named, recomputed difference may stand on its own. Any
-            # explicit units on the operands still have to agree with it.
-            currencies = {_currency(unit, number)}
-            for line in read[max(0, at - 3) : at + 4]:
-                for n in line.numbers:
-                    if _plain_amount(line, n) in (pair.base, pair.alternative):
-                        currencies.add(_currency(line, n))
-            if amount == pair.amount and len(currencies - {None}) <= 1:
-                return True
             continue
         # One explanatory sentence may separate the result from its two
         # operands. Never cross a composed answer section or a Markdown table.

@@ -33,7 +33,6 @@ def pair():
         status="split",
         parts=["l", "r"],
         part_results=[total("l", "Amount", "141433202.99"), total("r", "Amount", "200123888.71")],
-        sum_comparison=dict(base_part=1, alternative_part=2, alternative_minus_base="58690685.72"),
     )
 
 
@@ -56,7 +55,6 @@ LINES = "- 30: 141,433,202.99\n- 40: 200,123,888.71"
 CHANGE = "58,690,685.72"
 
 
-@pytest.mark.parametrize("source", [pair, one_row])
 @pytest.mark.parametrize(
     "text",
     [
@@ -65,56 +63,22 @@ CHANGE = "58,690,685.72"
         "差額 " + CHANGE + "\n" + LINES,
     ],
 )
-def test_same_two_figures_can_be_compared_across_lines(source, text):
-    assert CHANGE not in doubts(text, source())
+def test_same_two_figures_can_be_compared_across_lines(text):
+    assert CHANGE not in doubts(text, one_row())
     wrong = text.replace(CHANGE, "58,690,685.73")
-    assert "58,690,685.73" in doubts(wrong, source())
+    assert "58,690,685.73" in doubts(wrong, one_row())
 
 
 @pytest.mark.parametrize("suffix", ["건", "kg", "%"])
 def test_difference_does_not_support_another_unit(suffix):
-    assert doubts("Change " + CHANGE + suffix, pair())
+    assert doubts("Change " + CHANGE + suffix, one_row())
 
 
-def test_a_recomputed_declared_amount_can_lead_without_repeating_the_totals():
-    assert not doubts("Increase **" + CHANGE + "**.", pair())
-    assert doubts("Increase \u2212" + CHANGE, pair())
-    assert doubts("Increase " + CHANGE, one_row())
-
-
-@pytest.mark.parametrize(
-    "field,value",
-    [
-        ("project_id", "other"),
-        ("conversation_id", "other"),
-        ("knowledge_version", 4),
-        ("question_id", "l"),
-        ("status", "running"),
-        ("withheld", True),
-        ("unconfirmed", True),
-        ("period", {"start": "2001-01-01"}),
-        ("truncated", True),
-        ("rows_available", 2),
-        ("column_types", ["double"]),
-        ("columns", ["Tax"]),
-        ("column_readings", ["percent"]),
-        ("rows", [["200123888.70"]]),
-        ("rows", [["200123888.71"], ["0"]]),
-    ],
-)
-def test_invalid_evidence_cannot_prove_a_standalone_delta(field, value):
-    source = pair()
-    source["part_results"][1][field] = value
-    assert doubts("Increase " + CHANGE, source)
-
-
-def test_forged_difference_or_inverted_role_gives_no_new_evidence():
-    source = pair()
-    source["sum_comparison"]["alternative_minus_base"] = "58888888.99"
-    assert doubts("Increase 58,888,888.99", source)
-    assert doubts("Increase " + CHANGE, source)
-    source["sum_comparison"].update(base_part=2, alternative_minus_base="58690685.72")
-    assert doubts("Increase " + CHANGE, source)
+def test_a_difference_stands_alone_only_if_a_cell_supports_it():
+    for source in (pair(), one_row()):
+        assert doubts("Increase **" + CHANGE + "**.", source)
+        assert doubts("Increase \u2212" + CHANGE, source)
+    assert not doubts("Increase **" + CHANGE + "**.", total("change", "Change", "58690685.72"))
 
 
 def test_no_cross_turn_or_section_or_column_arithmetic():
@@ -174,7 +138,7 @@ def test_hidden_parent_cannot_grant_a_comparison():
     assert CHANGE in doubts(LINES + "\nChange " + CHANGE, result)
 
 
-def test_named_result_does_not_allow_conversion_between_lines():
+def test_comparing_an_amount_does_not_allow_conversion_between_lines():
     text = "141,433,202.99 USD\n200,123,888.71 EUR\nChange " + CHANGE + " USD"
-    assert CHANGE in doubts(text, pair())
-    assert not doubts(text.replace("EUR", "USD"), pair())
+    assert CHANGE in doubts(text, one_row())
+    assert not doubts(text.replace("EUR", "USD"), one_row())
