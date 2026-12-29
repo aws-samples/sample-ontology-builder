@@ -8,7 +8,10 @@ Read where the person's knowledge is cut (firewall.visible) and where their SQL 
 (the plan, Ontop, a model). A table whose rows refer to those, by a chain of N:1 joins (a
 rental of a store's copy, a payment of its staff), is read as its rows each of those joins
 keeps: a rental is store 3's when its copy is and its staff is, every path held at once,
-so no reading of whose it is reads more than another would. One such table a join of more
+so no reading of whose it is reads more than another would. A join that holds of some of the
+parent's rows alone (its parent_conditions: the sites of one zone) says whose a row is where
+the row meets such a parent, and nothing of a row that meets none: that one is theirs by its
+other joins, or no one's where none of them gives it a parent. One such table a join of more
 than one column, or a loop of joins, reaches is out of the person's view (fenced): what it
 keeps the rule does not say. A join of a table with itself (a rental that takes the place of
 an earlier one) says which row another goes back to, and nothing of whose either is: the
@@ -114,7 +117,9 @@ def unheld(whole: KnowledgeSnapshot, rows: Sequence[RowScope]) -> tuple[RowScope
 class Restriction:
     """The rows of one table a person may read: those whose `own` columns hold the values
     kept (each rule held), and whose `via` keys are among those of the parent's rows they
-    may read (child column, parent table, parent column, the join's parent conditions)."""
+    may read (child column, parent table, parent column, the join's parent conditions). A
+    key of no parent under a join's conditions is held to its other joins, one of which must
+    give the row a parent of theirs."""
 
     own: tuple[tuple[str, frozenset[str]], ...] = ()
     via: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = ()
@@ -411,6 +416,15 @@ def _as_text(column: exp.Expression) -> exp.Expression:
     return exp.cast(column, "VARCHAR")
 
 
+def _keys(rows: exp.Select, column: str, conditions: Iterable[tuple[str, str]]) -> exp.Select:
+    """The keys of these rows of a parent, a join's conditions on it held."""
+    keys = exp.select(exp.column(column, table="p", quoted=True)).from_(rows.subquery("p"))
+    for c, value in conditions:
+        named = _as_text(exp.column(c, table="p", quoted=True))
+        keys = keys.where(exp.EQ(this=named, expression=exp.Literal.string(value)))
+    return keys
+
+
 def restricted_sql(
     sql: str,
     locations: Mapping[str, tuple[str, str]],
@@ -433,10 +447,13 @@ def restricted_sql(
         return sql
     ctes = {c.alias_or_name.lower() for c in tree.find_all(exp.CTE)}
 
-    def kept_rows(table: str) -> exp.Select:
+    def every_row(table: str) -> exp.Select:
         db, name = locations[table]
+        return exp.select("*").from_(exp.table_(name, db=db, quoted=True))
+
+    def kept_rows(table: str) -> exp.Select:
         rule = restricted[table]
-        inner = exp.select("*").from_(exp.table_(name, db=db, quoted=True))
+        inner = every_row(table)
         for column, values in rule.own:
             inner = inner.where(
                 exp.In(
@@ -444,20 +461,24 @@ def restricted_sql(
                     expressions=[exp.Literal.string(v) for v in sorted(values)],
                 )
             )
+        met = []
         for column, parent, parent_column, conditions in rule.via:
             if parent not in locations:
                 raise ValueError(f"{parent} is read through another source")
-            keys = exp.select(exp.column(parent_column, table="p", quoted=True)).from_(
-                kept_rows(parent).subquery("p")
-            )
-            for c, value in conditions:
-                keys = keys.where(
-                    exp.EQ(
-                        this=_as_text(exp.column(c, table="p", quoted=True)),
-                        expression=exp.Literal.string(value),
-                    )
-                )
-            inner = inner.where(exp.In(this=exp.column(column, quoted=True), query=keys.subquery()))
+            key = exp.column(column, quoted=True)
+            theirs = key.isin(query=_keys(kept_rows(parent), parent_column, conditions))
+            # Held of every row of the parent, or the one join to say whose a row is.
+            if not conditions or len(rule.via) == 1:
+                inner = inner.where(theirs)
+                continue
+            # Of a row that meets no such parent, whoever's, this join says nothing.
+            named = exp.column(parent_column, table="p", quoted=True).is_(exp.null()).not_()
+            whoever_s = _keys(every_row(parent), parent_column, conditions).where(named)
+            meets = key.isin(query=whoever_s)
+            inner = inner.where(exp.or_(theirs, key.is_(exp.null()), meets.not_()))
+            met.append(meets)
+        if met and len(met) == len(rule.via):
+            inner = inner.where(exp.or_(*met))
         return inner
 
     # Every table the SQL names, one joined inside another's join too; what a rule's own

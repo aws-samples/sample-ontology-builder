@@ -656,3 +656,190 @@ def test_no_join_of_a_table_with_itself_changes_which_rows_a_person_reads(seed):
     whole = apart.model_copy(update={"joins": both})
     assert restrictions(whole, rows) == restrictions(apart, rows)
     assert all(rule.own or rule.via for rule in restrictions(whole, rows)[0].values())
+
+
+# A job's site, and where the job was sent. A relationship may hold for some of the sites alone
+# (JoinKnowledge.parent_conditions): those of one zone, or of one kind. The person's are the east's.
+SITE = table(
+    "ops.site",
+    [
+        column("site_id", "int", "identifier"),
+        column("zone", "string", "dimension"),
+        column("kind", "string", "code"),
+    ],
+    role="dimension",
+)
+JOB = table(
+    "ops.job",
+    [
+        column("job_id", "int", "identifier"),
+        column("site_id", "int", "identifier"),
+        column("sent_to", "int", "identifier"),
+    ],
+)
+TASK = table(
+    "ops.task", [column("task_id", "int", "identifier"), column("job_id", "int", "identifier")]
+)
+EAST = (RowScope(values=frozenset({"east"}), table="ops.site", column="zone"),)
+AT_WORK = {
+    "ops.site": [
+        (1, "east", "shop"),
+        (2, "east", "depot"),
+        (3, "west", "shop"),
+        (4, "west", "depot"),
+        # One key of an east row and of a west one; a west row of no key at all.
+        (5, "east", "shop"),
+        (5, "west", "depot"),
+        (None, "west", "shop"),
+    ],
+    # 16 is of a site there is none of, 17 of none said.
+    "ops.job": [
+        (11, 1, None),
+        (12, 2, 1),
+        (13, 3, 1),
+        (14, 4, None),
+        (15, 5, 2),
+        (16, 9, 1),
+        (17, None, 1),
+        (18, 1, 3),
+        (19, 1, 4),
+    ],
+    "ops.task": [(job * 10, job) for job in range(11, 20)],
+}
+
+
+def _site(by="site_id", **when):
+    """The site one of a job's columns names, where the site's own row is so."""
+    to = join("ops.job", "ops.site", (by, "site_id"))
+    return to.model_copy(update={"id": f"{by} {when}", "parent_conditions": list(when.items())})
+
+
+def _at_work(joins, rows):
+    """The jobs a person of these rules reads, and the tasks of those jobs."""
+    of_job = join("ops.task", "ops.job", ("job_id", "job_id"))
+    known = snapshot([SITE, JOB, TASK], [*joins, of_job])
+    found, fenced = restrictions(known, rows)
+    assert not fenced
+    db, places = loaded(known, AT_WORK), {t.id: (t.database, t.name) for t in known.tables}
+    jobs, tasks = (
+        [n for (n,) in _ran(db, restricted_sql(f"SELECT {key} FROM {t} ORDER BY 1", places, found))]
+        for key, t in (("job_id", "ops.job"), ("task_id", "ops.task"))
+    )
+    assert tasks == [job * 10 for job in jobs]
+    return jobs
+
+
+@pytest.mark.parametrize(
+    "joins, read",
+    [
+        ([_site()], [11, 12, 15, 18, 19]),
+        ([_site(zone="east")], [11, 12, 15, 18, 19]),
+        ([_site(zone="west")], []),
+        # None but 15 meets a west site, and that one is not theirs.
+        ([_site(), _site(zone="west")], [11, 12, 18, 19]),
+        ([_site(zone="west"), _site()], [11, 12, 18, 19]),
+        ([_site(zone="east"), _site(zone="west")], [11, 12, 18, 19]),
+        ([_site(kind="shop"), _site(kind="depot")], [11, 12, 18, 19]),
+        # Two that hold of the same site: both say it is theirs, or one says nothing.
+        ([_site(kind="shop"), _site(zone="east")], [11, 12, 15, 18, 19]),
+        ([_site(), _site(zone="west"), _site(zone="north")], [11, 12, 18, 19]),
+        # Whose a job is, by its site and by the shop it was sent to: 18's is of the west. 19
+        # was sent to no shop, 11 nowhere.
+        ([_site(), _site("sent_to", kind="shop")], [11, 12, 15, 19]),
+        # Of no site of its own that is said, by the shop alone: 13 is of a west one.
+        ([_site(zone="west"), _site("sent_to", kind="shop")], [12, 16, 17]),
+        # Held whatever the parent's row says, each must give one of theirs, as ever.
+        ([_site(), _site("sent_to")], [12, 15]),
+    ],
+)
+def test_a_join_held_under_a_condition_says_nothing_of_a_row_that_meets_no_such_parent(joins, read):
+    """Read as every join at once, a join that holds of the west's sites alone left the east's
+    people no job at all: a count of 0, said as an answer."""
+    assert _at_work(joins, EAST) == read
+    assert _at_work(joins, ()) == list(range(11, 20))
+
+
+@pytest.mark.parametrize("joins", [[_site(), _site("sent_to")], [_site(zone="west")]])
+def test_where_no_join_can_say_nothing_each_reads_its_parent_once(joins):
+    """Joins of every parent row, and one alone that must say whose a row is."""
+    known = snapshot([SITE, JOB], joins)
+    sql = restricted_sql(
+        "SELECT job_id FROM ops.job",
+        {t.id: (t.database, t.name) for t in known.tables},
+        restrictions(known, EAST)[0],
+    )
+    assert sql.count('"site"') == len(joins) and " OR " not in sql and "NOT " not in sql
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_the_rows_read_through_conditions_are_those_counted_by_hand(seed):
+    """Three tables one under the other, joined by one to four relationships each, some under a
+    condition: the rows read are the rows counted here row by row. None that every join gives a
+    parent of theirs is left out; none that a join gives only another's is let in."""
+    chance = random.Random(seed)
+    names, words = ("g.a", "g.b", "g.c"), ("n", "id", "zone", "kind", "x", "y")
+    tables = [table(t, [column(w, "string", "identifier") for w in words]) for t in names]
+    places = {t.id: (t.database, t.name) for t in tables}
+    kept_more = 0
+    for _ in range(10):
+        rows = {
+            t: [
+                dict(
+                    zip(
+                        words,
+                        (
+                            f"{t}{n}",
+                            chance.choice(["1", "2", "3", "4", None]),
+                            chance.choice(["east", "west", "north", None]),
+                            chance.choice(["shop", "depot"]),
+                            *(chance.choice(["1", "2", "3", "4", "9", None]) for _ in "xy"),
+                        ),
+                        strict=True,
+                    )
+                )
+                for n in range(chance.randrange(1, 8))
+            ]
+            for t in names
+        }
+        joins = []
+        for child, above in (("g.b", ("g.a",)), ("g.c", ("g.a", "g.b"))):
+            for n in range(chance.randrange(1, 5)):
+                when = chance.choice(
+                    [[], [("zone", "west")], [("zone", "east")], [("kind", "shop")]]
+                )
+                to = join(child, chance.choice(above), (chance.choice("xy"), "id"))
+                joins.append(to.model_copy(update={"id": f"{n}", "parent_conditions": when}))
+
+        def theirs(t, row, at_once, joins=joins, rows=rows):
+            if t == "g.a":
+                return row["zone"] == "east"
+            says = []
+            for j in (j for j in joins if j.child_table == t):
+                [(mine, key)] = j.pairs
+                met = [
+                    p
+                    for p in rows[j.parent_table]
+                    if row[mine] is not None
+                    and p[key] == row[mine]
+                    and all(p[c] == value for c, value in j.parent_conditions)
+                ]
+                if met or at_once or not j.parent_conditions:
+                    says.append(any(theirs(j.parent_table, p, at_once) for p in met))
+            return bool(says) and all(says)
+
+        known = snapshot(tables, joins)
+        of_a = (RowScope(values=frozenset({"east"}), table="g.a", column="zone"),)
+        found, fenced = restrictions(known, of_a)
+        assert not fenced
+        db = loaded(known, {t: [tuple(r.values()) for r in rows[t]] for t in names})
+        for t in {j.child_table for j in joins}:
+            read = {n for (n,) in _ran(db, restricted_sql(f"SELECT n FROM {t}", places, found))}
+            every, by_hand = (
+                {r["n"] for r in rows[t] if theirs(t, r, at_once)} for at_once in (True, False)
+            )
+            assert every <= read, "a row every join gives a parent of theirs is left out"
+            assert read <= by_hand, "a row that is not theirs is let in"
+            assert read == by_hand
+            kept_more += read > every
+        db.close()
+    assert kept_more  # the conditions made a difference in some
