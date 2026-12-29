@@ -519,14 +519,18 @@ def _own_column_alone(
     except (Refused, sqlglot.errors.SqlglotError) as error:
         raise Unreached from error
     name = (ref.column or "").lower()
+    # Each is told by the names as they were written: none is called anew until all are.
+    called: list[tuple[exp.Column, str]] = []
     for scope in scopes:
         for column in scope.columns:
             if column.table not in scope.sources:
                 continue  # of a query around this one: read there, among its own columns
             if _of_it(column, scope, names, name):
-                column.set("this", exp.to_identifier(ref.column, quoted=True))
+                called.append((column, ref.column or ""))
             elif column.name.lower() == name:
-                column.set("this", exp.to_identifier(f"{name}__of_another", quoted=True))
+                called.append((column, f"{name}__of_another"))
+    for column, by in called:
+        column.set("this", exp.to_identifier(by, quoted=True))
     return tree
 
 
@@ -538,7 +542,8 @@ def _of_it(
     looked: set[tuple[int, str]] | None = None,
 ) -> bool:
     """Whether the column is the table's own, read of it or through what is read of it. `looked`:
-    the columns of what is read looked through already, for one that reads itself again."""
+    the columns of what is read looked through already, for one that reads itself again. Unreached
+    where what is read does not say what it is made of (a LATERAL query)."""
     source = scope.sources.get(column.table)
     if isinstance(source, exp.Table):
         return f"{source.db}.{source.name}".lower() in names and column.name.lower() == name
@@ -548,7 +553,10 @@ def _of_it(
     looked.add((id(source), column.name))
     branches = _branches(source)
     # The branches of a union are read by the names of its first, each by the place it is at.
-    at = [shown.alias_or_name for shown in _shown(branches[0])].index(column.name)
+    called = [shown.alias_or_name for shown in _shown(branches[0])]
+    if column.name not in called:
+        raise Unreached
+    at = called.index(column.name)
     for branch in branches:
         made = _shown(branch)[at].unalias()
         if isinstance(made, exp.Column) and _of_it(made, branch, names, name, looked):

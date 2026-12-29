@@ -937,6 +937,11 @@ OF_ORDERS = [
     "SELECT count(*) AS n FROM (SELECT 'S' AS region, id FROM shop.orders) w WHERE w.region = 'S'",
     "SELECT count(*) AS n FROM (SELECT s.region, o.id FROM shop.orders o JOIN shop.stores s "
     "ON s.id = o.store_id) w WHERE w.region = 'S'",
+    "SELECT count(*) AS n FROM (SELECT v.region, v.id FROM (SELECT s.region, o.id FROM shop.orders "
+    "o JOIN shop.stores s ON s.id = o.store_id) v) w WHERE w.region = 'S'",
+    "WITH v AS (SELECT s.region, o.amount FROM shop.orders o JOIN shop.stores s ON s.id = "
+    "o.store_id), w AS (SELECT v.region AS of, v.amount FROM v), x AS (SELECT * FROM w) "
+    "SELECT x.of AS k, sum(x.amount) AS m FROM x GROUP BY x.of",
     "SELECT count(*) AS n FROM shop.orders o CROSS JOIN UNNEST(ARRAY['S', 'N']) AS u(region) "
     "WHERE u.region = 'S'",
     "SELECT count(*) AS n FROM shop.orders o JOIN (VALUES (1, 'S'), (2, 'N')) AS v(id, region) "
@@ -1128,6 +1133,20 @@ def test_each_of_two_is_held_by_the_tables_it_is_of_itself():
         assert _ran(loaded(SHOP, SOLD), runs) == [(10,)]
 
 
+def test_each_of_two_of_one_column_name_is_told_through_what_is_read_of_the_other():
+    """Held by the first, the SQL reads the rows of the second apart: a column of that name is each
+    table's own as it was written, however deep it is read."""
+    view, of = shop(STORES, ORDERS), {STORES, ORDERS}
+    sql = (
+        "SELECT count(x.region) AS n, sum(x.amount) AS m FROM (SELECT w.region, w.amount FROM "
+        "(SELECT o.region, o.amount FROM shop.orders o RIGHT JOIN shop.stores s ON s.id = "
+        "o.store_id WHERE s.id < 9) w LEFT JOIN shop.goods g ON g.id = w.amount) x"
+    )
+    runs = held_sql(view, "매출은?", of, sql)
+    want = _ran(loaded(SHOP, only_theirs(STORES, ORDERS)), sql)
+    assert _ran(loaded(SHOP, SOLD), runs) == want != _ran(loaded(SHOP, SOLD), sql)
+
+
 def test_one_they_may_read_is_left_to_what_says_so_where_sql_leaves_it_out():
     """What they see of a default is held, or said not to be, as it is for anyone."""
     amount = ours(refers=[TermRef(table=ORDERS, column="store_id", values=["1"])])
@@ -1154,6 +1173,9 @@ def test_sql_its_writer_held_to_it_is_as_it_was(held):
         "SELECT count(*) AS n FROM shop.orders WHERE",
         "SELECT sum(nothing_of_it) AS n FROM shop.orders",
         "SELECT count(*) AS n FROM shop.orders TABLESAMPLE BERNOULLI (50)",
+        # Whose the column of such a query is is not told.
+        "SELECT count(*) AS n FROM shop.orders o CROSS JOIN LATERAL (SELECT o.region AS r) l "
+        "WHERE l.r = 'S'",
     ],
 )
 def test_sql_it_cannot_be_read_in_does_not_run(sql):
