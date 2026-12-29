@@ -975,7 +975,7 @@ def test_a_number_of_a_row_brought_to_a_unit_answers_as_the_interpreter_counts(k
 
 @pytest.mark.parametrize("kind", APPLIED_KINDS)
 def test_a_function_of_a_number_of_a_row_answers_as_the_interpreter_counts(kind):
-    """Definition table expression.applied (D71): a logarithm, a power, e to a number and one
+    """Definition table expression.applied (D73): a logarithm, a power, e to a number and one
     without its sign, of columns above 0, at it, below it and missing, of one another, of a
     parent's number, chosen by conditions, choosing the rows, over an inner query's groups."""
     kinds: Counter = Counter()

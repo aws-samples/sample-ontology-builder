@@ -1413,7 +1413,7 @@ def test_a_median_is_the_middle_value_or_the_mean_of_the_two_middle_ones():
 
 
 def test_a_function_of_a_number_of_a_row_is_its_number_or_none():
-    """D71 (definition table expression.applied): of 100, 0, -8 and none, each to 2, 0.5, -1 and
+    """D73 (definition table expression.applied): of 100, 0, -8 and none, each to 2, 0.5, -1 and
     to none; what a function has no number of is no value, and no infinity."""
     readings = S.table(
         "lab.readings",

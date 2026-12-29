@@ -554,7 +554,7 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # of any 12 places after the point, half away from 0. What comes of it is exact, a DECIMAL of the
 # places its unit has. No number, or one of more digits than a DECIMAL holds, no value.
 
-# D71 (definition table expression.applied) A number of the row may be put through a function: its
+# D73 (definition table expression.applied) A number of the row may be put through a function: its
 # logarithm to base e, 10 or 2, e to it, its size without its sign, or it to a power, a number or
 # one of the row's own. There is no number where the function has none (the logarithm of 0 or of a
 # number below it, a number below 0 to a power that is no whole one, 0 to a power below 0), where
@@ -3107,7 +3107,7 @@ def _rounded_of(e: contract.Expression) -> contract.Expression | None:
 
 
 def _applied_to(e: contract.Expression) -> list[contract.Expression]:
-    """D71: the numbers a function is of: one, and the power after it."""
+    """D73: the numbers a function is of: one, and the power after it."""
     if e.applied is None:
         return []
     return [x for x in (e.applied.of, e.applied.by) if x is not None]
@@ -4228,7 +4228,7 @@ _MOST_EXPONENT = math.log(sys.float_info.max)
 
 
 def _function(name: str, of: list[Any]) -> Any:
-    """D71: a function of a row's numbers, by what each has a number of."""
+    """D73: a function of a row's numbers, by what each has a number of."""
     if name == "abs":
         return abs(of[0])
     x = float(of[0])
@@ -4242,7 +4242,7 @@ def _function(name: str, of: list[Any]) -> Any:
 
 
 def _raised(x: float, power: float) -> float | None:
-    """D71: `x` to a power. (Any number to 0 is 1, one that is none too, as an engine has it.)"""
+    """D73: `x` to a power. (Any number to 0 is 1, one that is none too, as an engine has it.)"""
     if power == 0:
         return 1.0
     if math.isnan(x) or math.isnan(power) or (abs(x) == 1 and math.isinf(power)):

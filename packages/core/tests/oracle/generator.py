@@ -3306,7 +3306,7 @@ def rounded_example(c: Chooser, kind: str | None = None) -> Example:
 
 
 # ======================================================================================
-# A function of a number of a row (definition table expression.applied, D71)
+# A function of a number of a row (definition table expression.applied, D73)
 # ======================================================================================
 
 # The kinds drawn: a logarithm, a power and e to a number, a number without its sign, one of
@@ -3323,7 +3323,7 @@ def _applied(c: Chooser, name: str, of: Expression, by: Expression | None = None
 
 
 def applied_example(c: Chooser, kind: str | None = None) -> Example:
-    """A function of a number of each purchase (D71), its amounts above 0, at it, below it and
+    """A function of a number of each purchase (D73), its amounts above 0, at it, below it and
     missing, aggregated, broken down, compared and ordered as any figure is."""
     w = rounded_world(c)
     kind = kind or c.pick(APPLIED_KINDS)
