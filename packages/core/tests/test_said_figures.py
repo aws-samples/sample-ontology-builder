@@ -297,7 +297,9 @@ def test_identically_named_rows_with_different_reported_values_require_review():
     text = "|name|paid|\n|---|---|\n|Alpha|12|"
     for ordered in ([first, second], [second, first]):
         (doubt,) = Results(ordered).doubts(text)
-        assert doubt.kind == "paired" and doubt.facts["of"]["paid"] == "35"
+        assert doubt.kind == "paired"
+        assert {item["row"]["paid"] for item in doubt.facts["candidates"]} == {"12", "35"}
+        assert "of" not in doubt.facts
 
 
 def test_a_standing_beside_a_measure_belongs_to_that_measure():

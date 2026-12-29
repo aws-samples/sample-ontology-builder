@@ -81,6 +81,8 @@ def table_of(result: Mapping[str, Any]) -> Table | None:
     if result.get("status") != "answered" or not isinstance(rows, list) or not rows:
         return None
     return Table(
+        reference=str(result.get("question_id") or ""),
+        question=str(result.get("part_question") or ""),
         columns=result.get("columns") or [],
         rows=rows,
         extremes=result.get("column_extremes") or [],
@@ -311,6 +313,32 @@ async def hold(
     model call made to answer by a tool; None from it (no call left, a failure) leaves out
     what is in doubt."""
     sections = turn.answer_sections
+    questions = {
+        c.question_id: str(c.arguments.get("question") or "")
+        for c in turn.calls
+        if c.name == "ask" and c.question_id and c.status == "completed"
+    }
+    # A follow-up may compare two already-visible answers. Use only the
+    # association the writer was given, never text fetched from an older record.
+    for given in _handed(turn.messages):
+        for previous in given.get("earlier_conversation") or []:
+            returned = previous.get("results") or []
+            if len(returned) == 1 and (key := returned[0].get("question_id")):
+                questions.setdefault(key, str(previous.get("question") or ""))
+    if sections or questions:
+        results = replace(
+            results,
+            section_sources=tuple(
+                frozenset(ref["id"] for ref in s.get("references", []) if ref.get("id"))
+                for s in sections
+            ),
+            tables=[
+                replace(t, question=questions[t.reference])
+                if not t.question and t.reference in questions
+                else t
+                for t in results.tables
+            ],
+        )
     text = BETWEEN.join(str(s.get("text", "")) for s in sections) if sections else turn.text
     sentences = in_doubt(text, results.doubts(text))
     if not sentences:

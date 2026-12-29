@@ -13,7 +13,7 @@ Why a sentence is listed:
 
 - chosen: it singles out one row, and nothing in the results shows why that one. `place` is where the row stands in each column, counted from the highest; `highest_row` and `lowest_row` are the rows that do stand first and last. With `rows_missing`, there are more rows than those shown, so no row shown is the highest or lowest of all.
 - tied: other rows hold the same value, and it names only this one.
-- paired: it gives this row a number the row does not hold; `of` is the row as it is.
+- paired: it gives this row a number the row does not hold; `of` is the row as it is. If `candidates` appear instead, use the question and the section to identify the applicable row. Omit the claim if its source is ambiguous.
 - counted: it gives this value another value's count; `rows_by_value` holds each value's.
 - unfounded: no result, no definition and no part of the question holds this number.
 

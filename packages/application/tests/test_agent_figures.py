@@ -315,3 +315,47 @@ def test_a_table_without_outside_pipes_can_be_withheld_without_leaving_a_header(
     said = turn(f"{RIGHT}\nseller | return_rate\n--- | ---\nSP0452 | -0.654")
     held(said)
     assert said.text == RIGHT
+
+
+def test_the_section_reference_selects_its_calculation_even_with_the_same_breakdown():
+    def result(key, amount):
+        return answer_view(
+            "p", question(columns=["Line", "Total"], rows=[["Birch", amount]], id=key)
+        )
+
+    def section(key, amount):
+        return {
+            "kinds": ["calculation"],
+            "references": [{"kind": "calculation", "id": key}],
+            "text": "| Line | Total |\n| --- | --- |\n| Birch | " + str(amount) + " |",
+        }
+
+    for messages in (
+        transcript(result("a", "123"), result("b", "345")),
+        transcript(result("b", "345"), result("a", "123")),
+    ):
+        said = turn("", messages, answer_sections=[section("a", "123"), section("b", "345")])
+        writer = Writer(None)
+        asyncio.run(hold(said, read(messages), writer))
+        assert not writer.requests
+        assert said.answer_sections == [section("a", "123"), section("b", "345")]
+        changed = turn("", messages, answer_sections=[section("a", "123"), section("b", "123")])
+        asyncio.run(hold(changed, read(messages), writer))
+        assert len(writer.requests) == 1
+        assert len(changed.answer_sections) == 1
+        assert changed.answer_sections[0]["references"][0]["id"] == "a"
+
+
+def test_follow_up_can_name_each_visible_result_by_its_original_bound():
+    def prior(k, q):
+        return {"question": q, "results": [{"question_id": k}]}
+
+    visible = [prior("x", "Revenue under 30"), prior("y", "Revenue over 90")]
+    first = stored_table("p", question(columns=["Team", "Total"], rows=[["Plum", "115"]], id="x"))
+    second = stored_table("p", question(columns=["Team", "Total"], rows=[["Plum", "255"]], id="y"))
+    msg = transcript(before={"earlier_conversation": visible})
+    said = turn("|Team|under 30 Total|over 90 Total|\n|---|---|---|\n|Plum|115|255|", msg)
+    writer = Writer(None)
+    asyncio.run(hold(said, replace(read(msg), tables=[second, first]), writer))
+    assert not writer.requests
+    assert "115" in said.text and "255" in said.text

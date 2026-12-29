@@ -33,8 +33,8 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, localcontext
 from functools import cached_property
-from itertools import pairwise
-from typing import Any, Literal
+from itertools import groupby, pairwise
+from typing import Any, Literal, NamedTuple
 
 from core.query.result_facts import empty, naming_columns, row_name
 from core.query.text_figures import (
@@ -67,6 +67,9 @@ class Table:
     counts: Sequence[Mapping[str, Any]] = ()
     # Whether every row is here: of a result cut short, the highest here is not its own.
     whole: bool = True
+    # Only references already read by the writer can scope a table in its answer.
+    reference: str = ""
+    question: str = ""
 
     @cached_property
     def values(self) -> dict[int, dict[int, float]]:
@@ -295,6 +298,7 @@ class Results:
     asked: str = ""
     told: str = ""
     comparisons: Sequence[Difference] = ()
+    section_sources: tuple[frozenset[str], ...] = ()
 
     @cached_property
     def given(self) -> list[float]:
@@ -309,7 +313,7 @@ class Results:
         read = _read(text, tables)
         found = [
             *_singled_out(read, tables, self.asked),
-            *_of_another_row(read, tables, self.given),
+            *_of_another_row(read, tables, self.given, text, self.section_sources),
             *_of_another_value(read, tables, self.given),
         ]
         placed = {(each.start, each.said) for each in found}
@@ -430,24 +434,45 @@ def _standing(table: Table, row: int) -> dict[str, Any]:
 
 
 def _of_another_row(
-    read: list[_Unit], tables: Sequence[Table], given: list[float]
+    read: list[_Unit],
+    tables: Sequence[Table],
+    given: list[float],
+    text: str,
+    section_sources: tuple[frozenset[str], ...],
 ) -> Iterator[Doubt]:
     """A number said of a row that it does not hold: another's, or, of a row written out in
     a table or beside its name alone, any."""
+    cuts = [m.start() for m in re.finditer("\n\x1e\n", text)]
+    cited: dict[int, set[int]] = {}
+    if len(section_sources) == len(cuts) + 1:
+        sources = [
+            {i for i, t in enumerate(tables) if t.reference and t.reference in refs}
+            for refs in section_sources
+        ]
+        cited = {u.start: sources[bisect_left(cuts, u.start)] for u in read}
+    yield from _written_tables(read, tables, cited)
     for unit in read:
+        if unit.headings or unit.said.lstrip().startswith("|"):
+            continue
         if unit.verbatim or not unit.numbers or not any(unit.rows):
             continue
-        if unit.headings or unit.said.lstrip().startswith("|"):
-            table, row, wrong = _written_row(unit, tables)
-            yield from _paired(unit, tables, table, row, wrong)
+        present = [i for i, matched in enumerate(unit.rows) if matched]
+        allowed = cited.get(unit.start)
+        eligible = [i for i in present if not allowed or i in allowed]
+        if not eligible:
+            # A mention alone may be a comparison. A named amount supported
+            # exclusively by an uncited result needs review.
+            for n in unit.numbers:
+                if _alone(unit, present[0], n) and any(tables[i].holding(n) for i in present):
+                    yield Doubt(unit.start, unit.end, "paired", _words(unit, n), {"candidates": []})
             continue
-        t = next(t for t, rows in enumerate(unit.rows) if rows)
+        t = eligible[0]
         for row, said in _said_of(unit, t, tables[t]):
-            same = [  # the same words may name a row of each result
-                (table, r)
-                for table, rows in zip(tables, unit.rows, strict=True)
-                for r in rows
-                if table.name(r) == tables[t].name(row)
+            same = [
+                (tables[i], r)
+                for i in eligible
+                for r in unit.rows[i]
+                if tables[i].name(r) == tables[t].name(row)
             ]
             own = [n for n in said if any(r in table.holding(n) for table, r in same)]
             own += [n for n in said if n.small and any(n.value in k.places(r) for k, r in same)]
@@ -558,17 +583,48 @@ def _roles(unit: _Unit, tables: Sequence[Table]) -> dict[Number, set[tuple[int, 
     return roles
 
 
-def _written_row(unit: _Unit, tables: Sequence[Table]) -> tuple[Table, int, list[Number]]:
-    """One result row must support all identifiers and numbers together. A category may
-    itself name a row of a different result. Never pool cells across those results."""
+class _RowCheck(NamedTuple):
+    source: int
+    row: int
+    missing: int
+    wrong: list[Number]
+
+    @property
+    def matches(self) -> bool:
+        return not self.missing and not self.wrong
+
+
+# In a cell an arrow or a dash can carry the sign. Only parentheses
+# enclosing the amount itself, not the rank beside it, are accounting notation.
+_DOWN = re.compile(r"[\u2012\u2013\u25bc\u25bd\u2193\uff0d][\s$`*¥₩€£]*$")
+
+
+def _cell_direction(unit: _Unit, n: Number) -> int:
+    start, end = n.start - unit.start, n.end - unit.start
+    if _NEGATIVE.search(unit.said, 0, start) or _DOWN.search(unit.said, 0, start):
+        return -1
+    prefix = unit.said[:start].rsplit("|", 1)[-1].strip(" *`")
+    tail = unit.said[end:].split("|", 1)[0].strip(" *`")
+    if prefix == "(" and tail == ")":
+        return -1
+    # A change described in words gives its size, as in prose. A bare
+    # numeric cell and an explicitly signed quantity still assert a sign.
+    if n.percent and not prefix and tail.isalpha() and not tail.isupper():
+        return 0
+    return 1
+
+
+def _row_checks(unit: _Unit, tables: Sequence[Table]) -> list[_RowCheck]:
+    """Each candidate must account for all names and values in this row."""
     cells = _cells(unit.said)
     names = {name for each in unit.names for *_, name in each if name in cells}
     roles = _roles(unit, tables)
-    negative = {n for n in unit.numbers if _NEGATIVE.search(unit.said, 0, n.start - unit.start)}
+    directions = {n: _cell_direction(unit, n) for n in unit.numbers}
 
     def matches_value(n: Number, value: float) -> bool:
-        # Prose can describe a size in either direction. A signed cell is explicit.
-        return n.says(value) and (not n.value or (n in negative) == (value < 0))
+        return n.says(value) and (
+            not n.value or directions[n] == 0 or (directions[n] < 0) == (value < 0)
+        )
 
     def check(t: int, row: int) -> tuple[int, list[Number]]:
         table = tables[t]
@@ -601,22 +657,178 @@ def _written_row(unit: _Unit, tables: Sequence[Table]) -> tuple[Table, int, list
                 wrong.append(n)
         return missing, wrong
 
-    candidates = [(t, row, *check(t, row)) for t, rows in enumerate(unit.rows) for row in rows]
-    # Where every role is explicit, matching sources must agree. A conflicting
-    # result calls for review even if a different result has exactly what was written.
-    if len(roles) == len(unit.numbers):
-        candidates = [c for c in candidates if not c[2] and c[3]] or candidates
-    # On failure give the reviewer the closest evidence in a stable order.
-    t, row, missing, wrong = min(
-        candidates,
-        key=lambda c: (
-            c[2],
-            len(c[3]),
-            tuple(tables[c[0]].columns),
-            str(tables[c[0]].rows[c[1]]),
-        ),
+    return [_RowCheck(t, row, *check(t, row)) for t, rows in enumerate(unit.rows) for row in rows]
+
+
+def _scope_in(heading: str, question: str) -> bool:
+    """Match the literal bound in a heading to an operand in the writer's request.
+    Do not deduce scope from output order or from the size of a result."""
+    bound = re.search(
+        r"(?<!\d)(?:[<>]=?|[\u2264\u2265])?\s*\d+(?:\.\d+)?(?:\s*[^\W\d_]+)?", heading
     )
-    return tables[t], row, wrong or (unit.numbers if missing else [])
+    if not bound:
+        return False
+    phrase = bound[0].strip()
+    # If the operator precedes the number, keep it with the bound.
+    if re.fullmatch(r"\d+(?:\.\d+)?", phrase):
+        phrase = heading.strip()
+    return bool(re.search(r"(?<![\d.])" + re.escape(phrase) + r"(?![\d.])", _label(question)))
+
+
+def _beside(unit: _Unit, tables: Sequence[Table], cited: set[int]) -> bool:
+    """A common text key and exactly two measures, each with an independent source.
+    Both key columns and both cell roles have to be unambiguous. An ambiguous
+    heading or duplicate key leaves the entire row to the usual review."""
+    if len(unit.headings) != 3 or len(unit.numbers) != 2:
+        return False
+    left, right = unit.numbers
+    if any(
+        len(_PIPE.findall(unit.said, 0, n.start - unit.start))
+        - int(unit.said.lstrip().startswith("|"))
+        != i
+        for i, n in enumerate((left, right), 1)
+    ):
+        return False
+    cells = _cells(unit.said)
+    if len(cells) != 3:
+        return False
+    key = cells[0]
+    eligible = [
+        t
+        for i, t in enumerate(tables)
+        if (not cited or i in cited)
+        and len(t.columns) == 2
+        and 1 in t.values
+        and _label(t.columns[0]) == _label(unit.headings[0])
+    ]
+    if len(eligible) != 2 or any(len(t.words.get(key, {}).get(0, ())) != 1 for t in eligible):
+        return False
+    labels = [_label(t.columns[1]) for t in eligible]
+    used = set()
+    for heading, n in zip(unit.headings[1:], (left, right), strict=True):
+        title = _label(heading)
+        if labels[0] != labels[1]:
+            options = [i for i, label in enumerate(labels) if title == label]
+        else:
+            prefix = title.removesuffix(" " + labels[0])
+            options = [i for i, t in enumerate(eligible) if _scope_in(prefix, t.question)]
+        if len(options) != 1 or options[0] in used:
+            return False
+        used.add(options[0])
+        source = eligible[options[0]]
+        idx = next(iter(source.words[key][0]))
+        value = source.values[1].get(idx)
+        if (
+            value is None
+            or not n.says(value)
+            or (n.value and _cell_direction(unit, n) != (-1 if value < 0 else 1))
+        ):
+            return False
+    return True
+
+
+def _written_tables(
+    read: list[_Unit],
+    tables: Sequence[Table],
+    citations: dict[int, set[int]],
+) -> Iterator[Doubt]:
+    """Check a Markdown table as a unit. Never choose a new source for each cell."""
+    caption = ""
+    for headings, block in groupby(read, key=lambda u: u.headings):
+        units_in_block = list(block)
+        if not headings:
+            # The non-table line immediately before a Markdown header may
+            # identify the scope by a literal condition in the original ask.
+            caption = ""
+            if len(units_in_block) > 1 and "|" in units_in_block[-1].said:
+                line = units_in_block[-2].said
+                if "|" not in line and len(line) <= 240:
+                    caption = _label(line.strip("*# "))
+        lines = [
+            u
+            for u in units_in_block
+            if (headings or u.said.lstrip().startswith("|")) and u.numbers and any(u.rows)
+        ]
+        if not lines:
+            continue
+        cited = citations.get(lines[0].start, set())
+        rows = [(u, _row_checks(u, tables)) for u in lines if not u.verbatim or cited]
+        if not rows:
+            continue
+        allowed = cited
+        if headings and caption and not cited and len(tables) > 1:
+            named = {
+                i for i, t in enumerate(tables) if t.question and _scope_in(caption, t.question)
+            }
+            if len(named) == 1:
+                allowed = named
+        if len(tables) > 1 and len(allowed) != 1 and len(lines) > 1 and headings:
+            # With no unique citation, require a single source that explains
+            # every row. A lone ambiguous row still needs review.
+            shared = set.intersection(
+                *({c.source for c in checks if c.matches} for _, checks in rows)
+            )
+            if cited:
+                shared &= cited
+            if len(shared) == 1:
+                origin = next(iter(shared))
+                seen = {
+                    c.row for _, checks in rows for c in checks if c.source == origin and c.matches
+                }
+                if len(seen) > 1:
+                    allowed = shared
+        for unit, choices in rows:
+            if len(tables) > 1 and _beside(unit, tables, cited):
+                continue
+            if allowed:
+                choices = [c for c in choices if c.source in allowed]
+            if unit.verbatim and choices:
+                continue
+            if not choices:
+                # A row found only in an uncited table cannot support this section.
+                for number in unit.numbers:
+                    yield Doubt(
+                        unit.start, unit.end, "paired", _words(unit, number), {"candidates": []}
+                    )
+                continue
+            best = min(
+                choices,
+                key=lambda c: (
+                    c.missing,
+                    len(c.wrong),
+                    tuple(tables[c.source].columns),
+                    str(tables[c.source].rows[c.row]),
+                ),
+            )
+            comparable = [c for c in choices if not c.missing]
+            if (
+                len(comparable) > 1
+                and any(c.wrong for c in comparable)
+                and (best.wrong or len(_roles(unit, tables)) == len(unit.numbers))
+            ):
+                # There is no single established correction. Show the competing
+                # rows in scope together, never call one of them authoritative.
+                alternatives = []
+                for c in comparable[:4]:
+                    table = tables[c.source]
+                    alternatives.append(
+                        {
+                            "question": table.question[:300],
+                            "row": dict(zip(table.columns, table.rows[c.row], strict=False)),
+                        }
+                    )
+                for n in unit.numbers:
+                    if any(n in c.wrong for c in comparable):
+                        yield Doubt(
+                            unit.start,
+                            unit.end,
+                            "paired",
+                            _words(unit, n),
+                            {"candidates": alternatives},
+                        )
+                continue
+            wrong = best.wrong or (unit.numbers if best.missing else [])
+            yield from _paired(unit, tables, tables[best.source], best.row, wrong)
 
 
 def _a_share(number: Number, rows: Sequence[tuple[Table, int]]) -> bool:
