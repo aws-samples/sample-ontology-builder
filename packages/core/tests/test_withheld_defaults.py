@@ -434,6 +434,23 @@ def test_a_question_that_edits_an_answer_keeps_what_that_was_counted_by():
     assert codes(noted) == [APPLIED]
 
 
+def test_of_two_one_lifted_before_is_said_beside_one_that_is_held_still():
+    in_use = ours(refers=[TermRef(table=DEVICES, column="state", values=["ACTIVE"])])
+    in_use = in_use.model_copy(update={"term": "쟈랑기기", "source": f"{POLICY}#2"})
+    view = seen_by(KNOWN.model_copy(update={"terms": [*KNOWN.terms, in_use]}))
+    both, noted = read(view, devices())
+    assert len(names(both)) == 2 and codes(noted) == [APPLIED]
+    # Of every customer: whose they are holds no more, that they are in use does.
+    every_one, noted = read(
+        view, devices(scopes=[every("고객사", "전체 고객사")]), "전체 고객사의 수"
+    )
+    assert len(names(every_one)) == 1 and codes(noted) == [APPLIED]
+    by_service = devices(dimensions=[Dimension(table=DEVICES, column="service", label="s")])
+    asked, noted = read(view, by_service, "서비스별로는?", edits=every_one)
+    assert names(asked) == names(every_one) and codes(noted) == [APPLIED, UNAPPLIED]
+    assert says_none(noted, asked) and "쟈랑기기" not in told(noted, asked)
+
+
 def test_an_edit_that_reads_its_table_no_more_says_that_it_is_not_held():
     """Whose the devices are is said, and nothing of whose the tickets are that name one."""
     of_devices = ours(refers=[TermRef(table=DEVICES, column="customer_id", values=["c-001"])])

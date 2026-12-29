@@ -3,11 +3,14 @@
 import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import duckdb
 import pytest
+import sqlglot
 
 from application.questions.paths import sparql_path
+from application.questions.question_runner import QuestionRunner
 from core.analysis.athena import QueryResult
 from core.knowledge.model import TermKnowledge, TermRef
 from core.query.answer import answer
@@ -88,33 +91,36 @@ def runner(database, ran):
     return run
 
 
-def ontop(sql, run_sql):
-    class Model:
-        def converse(self, **_):
-            return {
-                "output": {
-                    "message": {
-                        "content": [
-                            {
-                                "toolUse": {
-                                    "input": {
-                                        "answerable": True,
-                                        "sparql": (
-                                            "SELECT (SUM(?v) AS ?total) WHERE { "
-                                            "?r <urn:test:remaining> ?v }"
-                                        ),
-                                    }
+class Relating:
+    """A model that writes one SPARQL question of the amounts left."""
+
+    def converse(self, **_):
+        return {
+            "output": {
+                "message": {
+                    "content": [
+                        {
+                            "toolUse": {
+                                "input": {
+                                    "answerable": True,
+                                    "sparql": (
+                                        "SELECT (SUM(?v) AS ?total) WHERE { "
+                                        "?r <urn:test:remaining> ?v }"
+                                    ),
                                 }
                             }
-                        ]
-                    }
-                },
-                "usage": {"inputTokens": 1, "outputTokens": 1},
-            }
+                        }
+                    ]
+                }
+            },
+            "usage": {"inputTokens": 1, "outputTokens": 1},
+        }
 
+
+def ontop(sql, run_sql):
     return sparql_path(
         project_id="p",
-        client=Model(),
+        client=Relating(),
         model_id="test",
         today=DAY,
         translate=lambda *_: {"sql": sql},
@@ -175,6 +181,52 @@ def test_one_its_asker_may_not_read_is_in_what_runs_and_in_nothing_said(database
     with reading([StatedScope(reading="every", of="고객사", quote="전체 고객사")]):
         wider = ontop(SQL, run_sql)("전체 고객사 " + QUESTION, unread())
     assert wider.rows == [["1664"]] and wider._ran == "" and wider.ran == wider.sql
+
+
+@pytest.mark.parametrize("path", ["ontop", "direct"])
+@pytest.mark.parametrize("default", [True, False])
+def test_what_ran_reaches_the_answer_through_the_runner_and_is_said_only_where_it_is_of_a_default(
+    database, path, default
+):
+    """The runner shows a later path's SQL with the cap it ran under: what ran keeps its own."""
+    scope, ran = DataScope(tables=frozenset({TABLE})), []
+    view = unread()
+    if not default:
+        [term] = known().terms
+        plain = term.model_copy(update={"source": "document:policy#1", "default_filter": False})
+        view = visible(known().model_copy(update={"terms": [plain]}), scope)
+    client, run_sql = Writing(SQL), runner(database, ran)
+    questions = QuestionRunner(
+        questions=None,
+        knowledge=None,
+        artifacts=None,
+        sources=SimpleNamespace(get=lambda *_: SimpleNamespace(id="s")),
+        verified=SimpleNamespace(list=lambda *_: []),
+        model_id="test",
+        model_client=lambda: Relating() if path == "ontop" else client,
+        query_factory=lambda *_, **__: lambda sql: run_sql(TABLE, sql),
+        direct=path == "direct",
+        translate=(lambda *_: {"sql": SQL}) if path == "ontop" else None,
+        review=False,
+        operational=False,
+    )
+    got = answer(
+        QUESTION,
+        view,
+        client=client,
+        model_id="test",
+        run_sql=questions.sql_runner("p", view, scope),
+        today=DAY,
+        later=questions.later("p", scope, today=DAY),
+        check=False,
+    )
+    assert (got.status, got.engine) == ("answered", path), got.message
+    assert got.rows == [["236" if default else "1664"]]
+    noted = [n.code for n in got.notes if n.code.startswith("scope.default")]
+    assert noted == (["scope.default_withheld"] if default else [])
+    assert "customer-a" not in got.model_dump_json() and got.sql.endswith("LIMIT 1001")
+    assert ("'customer-a'" in got.ran) is default and got.ran.endswith("LIMIT 1001")
+    assert [sqlglot.parse_one(q) for q in ran] == [sqlglot.parse_one(got.ran)]
 
 
 def test_ontop_sql_it_cannot_be_added_to_never_reaches_the_database(database):
