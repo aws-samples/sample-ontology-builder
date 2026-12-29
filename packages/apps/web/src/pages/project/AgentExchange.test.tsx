@@ -1320,6 +1320,125 @@ test('latest child state withdraws cached certification during a running request
   }
 });
 
+test.each([1, 3, 8])(
+  'cached revision %i cannot replace a withdrawn or revised result',
+  (revision) => {
+    const first = part('east', '771', 0);
+    first.question = { ...first.question, revision };
+    const active = { ...turn, status: 'running' as const, finished_at: null };
+    const running = { ...parent, status: 'running' as const, answer: null };
+    const live = ready(first);
+    const saved = { ...first.question, revision: 3 };
+    const draw = (child: Question) => view(running, active, [child], live);
+    const { container, rerender } = render(draw(first.question));
+    expect(screen.getByText('Shops east')).toBeVisible();
+    for (const withdrawn of [
+      { ...saved, withheld: 'access.narrowed', answer: null },
+      { ...saved, cancel_requested: true },
+      { ...saved, status: 'cancelled' as const, answer: null },
+      { ...saved, status: 'failed' as const, answer: null },
+      { ...saved, status: 'running' as const, answer: null, projection_scope: 'narrow' },
+      {
+        ...saved,
+        answer: { ...saved.answer!, notes: [{ code: 'service.assumed', params: {}, text: '' }] },
+      },
+    ]) {
+      rerender(draw(withdrawn));
+      expect(container.querySelector('[data-certified-result]')).toBeNull();
+      expect(screen.queryByText('Shops east')).toBeNull();
+    }
+    const current = {
+      ...saved,
+      projection_scope: 'narrow',
+      answer: { ...saved.answer!, columns: ['Allowed only'], rows: [['36']] },
+    };
+    rerender(draw(current));
+    expect(screen.queryByText('Shops east')).toBeNull();
+    expect(screen.getByText('Allowed only')).toBeVisible();
+    const restored = {
+      ...saved,
+      revision: 4,
+      answer: { ...saved.answer!, columns: ['Confirmed again'], rows: [['79']] },
+    };
+    rerender(draw(restored));
+    expect(screen.getByText('Confirmed again')).toBeVisible();
+    expect(screen.queryByText('Shops east')).toBeNull();
+    expect(screen.queryByText('Allowed only')).toBeNull();
+  },
+);
+
+test('an event must advance an unfinished calculation in the same scope', () => {
+  const first = part('east', '771', 0);
+  const active = { ...turn, status: 'running' as const, finished_at: null };
+  const running = { ...parent, status: 'running' as const, answer: null };
+  const saved = { ...first.question, revision: 2, status: 'running' as const, answer: null };
+  const draw = (changes: Partial<Question>) =>
+    view(
+      running,
+      active,
+      [saved],
+      ready({ ...first, question: { ...first.question, revision: 3, ...changes } }),
+    );
+  const { container, rerender } = render(draw({}));
+  expect(screen.getByText('Shops east')).toBeVisible();
+  for (const change of [
+    { revision: 2 },
+    { revision: undefined },
+    { projection_scope: 'prior' },
+    { conversation_id: 'elsewhere' },
+    { agent_turn_id: 'elsewhere' },
+  ]) {
+    rerender(draw(change));
+    expect(container.querySelector('[data-certified-result]')).toBeNull();
+  }
+  rerender(draw({ projection_scope: '' }));
+  expect(screen.getByText('Shops east')).toBeVisible();
+});
+
+test('replaying a calculation cannot repopulate a removed preview under a different scope or at the same revision', async () => {
+  const event = calculation();
+  const active = {
+    ...turn,
+    status: 'running' as const,
+    calculation_previews: [
+      {
+        part_id: event.part_id,
+        call_id: event.call_id,
+        preview_id: event.preview_id,
+        ready_at: event.ready_at,
+      },
+    ],
+  };
+  const running = { ...parent, status: 'running' as const, answer: null };
+  const live = advanceLive(undefined, event, 0);
+  const draw = (child: Question) => view(running, active, [child], live);
+  const pending = { ...event.question, calculation_preview: null };
+  const { container, rerender } = render(draw({ ...pending, revision: 1 }));
+  await openCheckedCalculations(container);
+  expect(container.querySelector('[data-calculation-preview]')).not.toBeNull();
+  for (const cleared of [pending, { ...pending, revision: 1, projection_scope: 'narrow' }]) {
+    await flush(async () => rerender(draw(cleared)));
+    expect(container.querySelector('[data-calculation-preview]')).toBeNull();
+    expect(container.querySelector('details.agent-checked-calculations')).toBeNull();
+  }
+  rerender(
+    draw({
+      ...event.question,
+      revision: 3,
+      calculation_preview: {
+        ...event.question.calculation_preview!,
+        answer: { ...result.answer!, columns: ['Confirmed preview'], rows: [['79']] },
+      },
+    }),
+  );
+  await waitFor(() =>
+    expect(container.querySelector('details.agent-checked-calculations')).not.toBeNull(),
+  );
+  await openCheckedCalculations(container);
+  expect(screen.getByText('Confirmed preview')).toBeVisible();
+  expect(screen.queryByText('Demo shops')).toBeNull();
+});
+
 test('an uncertified completed child and a ready event for another turn stay hidden', () => {
   const active = { ...turn, status: 'running' as const, finished_at: null };
   const running = { ...parent, status: 'running' as const, answer: null };

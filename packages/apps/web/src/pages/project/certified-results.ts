@@ -2,7 +2,36 @@ import type { AgentTurn } from '../../lib/agentChat';
 import type { LiveTurn } from '../../lib/agentProgress';
 import type { Question } from '../../lib/questions';
 import { outcomeOfAnswer } from '../../lib/answer-quality';
-import { newestQuestion } from '../../lib/question-cache';
+
+/** Stream events are retained across renders. A cached event can advance an
+ * unfinished child only within its original access scope. A fresh GET can
+ * restore access; that is handled when the lifecycle receives it. */
+export function projectedPart(
+  parent: Question,
+  saved: Question | undefined,
+  event: Question | undefined,
+): Question | undefined {
+  const project = parent.project_id ?? saved?.project_id;
+  for (const row of [saved, event]) {
+    if (
+      row &&
+      (row.conversation_id !== parent.conversation_id ||
+        (project && row.project_id && row.project_id !== project))
+    )
+      return;
+  }
+  if (!saved || !event) return saved ?? event;
+  return saved.status === 'running' &&
+    !saved.withheld &&
+    !saved.cancel_requested &&
+    saved.agent_turn_id === event.agent_turn_id &&
+    (saved.projection_scope || '') === (event.projection_scope || '') &&
+    saved.revision !== undefined &&
+    event.revision !== undefined &&
+    event.revision > saved.revision
+    ? event
+    : saved;
+}
 
 /** A ready event is permission to show this one settled result, never its siblings.
  * A newer stored state can withdraw that permission (including after a reconnect). */
@@ -31,12 +60,9 @@ export function certifiedResults(
       ready.question.agent_turn_id !== turn.id
     )
       continue;
-    const saved = current.get(ready.part_id);
-    const result =
-      saved && saved.revision !== undefined && ready.question.revision !== undefined
-        ? newestQuestion(ready.question, saved)
-        : (saved ?? ready.question);
+    const result = projectedPart(question, current.get(ready.part_id), ready.question);
     if (
+      !result ||
       result.agent_turn_id !== turn.id ||
       result.status !== 'answered' ||
       result.answer?.status !== 'answered' ||
