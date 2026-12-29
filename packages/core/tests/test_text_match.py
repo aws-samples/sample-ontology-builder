@@ -20,7 +20,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_query import SNAPSHOT, FakeModel
 from test_query_semantics import _ran, column, loaded, snapshot, table
 
-WORD = r"'(^|[^\p{L}\p{N}])diabetes([^\p{L}\p{N}]|$)'"
+EDGE = r"[^\p{L}\p{N}]|[ᄀ-ᇿ぀-ヿ㄰-㆏㐀-鿿가-힯]"
+WORD = f"'(^|{EDGE})diabetes({EDGE}|$)'"
 
 
 @pytest.mark.parametrize(
@@ -98,10 +99,42 @@ def test_an_exact_value_and_a_lowered_containment_are_left_as_written():
         ("diabetes", "Prediabetes (finding)", False),
         ("diabetes", "Diabetic retinopathy", False),
         ("당뇨", "제2형 당뇨병", True),  # a script without spaces: contained
+        # Beside its letters a number or a word of another script stands by itself.
+        ("2", "동측 2호", True),
+        ("2", "제2공장", True),
+        ("2", "第2工場", True),
+        ("2", "2号", True),
+        ("2", "동측 12호", False),
+        ("2", "동측 20호", False),
+        ("2", "T2", False),
+        ("2", "2nd", False),
+        ("2", "동측 12호와 2호", True),
+        ("led", "LED조명", True),
+        ("led", "고급LED", True),
+        ("led", "OLED조명", False),
+        ("led", "LED2조명", False),
+        ("2호", "동측 2호", True),
+        ("2호", "동측 12호", False),
+        ("제2", "제20공장", False),
+        ("제2", "제2공장", True),
+        ("a동", "A동", True),
+        ("2 호", "동측 2 호", True),
     ],
 )
 def test_a_term_is_a_word_at_a_boundary_of_any_script(term, text, word):
+    import duckdb
+
     assert is_word_of(term, text) is word
+    # And as SQL reads it, on whichever path it was written.
+    sql = insensitive_like(f"SELECT 1 FROM t WHERE d LIKE '%{term}%'").partition("WHERE ")[2]
+    said = _said_in_duckdb(sql)
+    assert duckdb.execute(f"SELECT {said} FROM (SELECT ? AS d)", [text]).fetchone() == (word,)
+
+
+def _said_in_duckdb(condition: str) -> str:
+    import sqlglot
+
+    return sqlglot.transpile(condition, read="trino", write="duckdb")[0]
 
 
 def test_the_sql_path_runs_its_containment_as_a_word_whatever_the_case():
@@ -336,6 +369,94 @@ def test_a_containment_matching_several_values_is_read_again_with_them_by_group(
     assert "Mucopolysaccharidosis type 2 (disorder)" in sent and "op in" in sent
     assert found.status == "answered" and sorted(found.rows) == [["F", "2"], ["M", "1"]]
     assert "answer.retried_matched_values" in {n.code for n in found.notes}
+
+
+TANKS = {
+    "dw.depot": [("F1", "동측"), ("F2", "서측")],
+    "dw.bay": [
+        ("N1", "동측 1호", "F1"),
+        ("N2", "동측 2호", "F1"),
+        ("N12", "동측 12호", "F1"),
+        ("M2", "서측 2호", "F2"),
+    ],
+    # Fish moved: from, to, how many.
+    "dw.moved": [
+        ("N1", "N2", 900),
+        ("N12", "N2", 53),
+        ("N2", "N12", 70),
+        ("N2", "M2", 20),
+        ("N1", "N12", 6),
+    ],
+}
+
+
+def _moved(term: str, *, at_the_figure: bool = False):
+    """How many boxes were moved to the bays of 동측 whose name says `term`: a bay is read by
+    the relationship of the move's end, one of two."""
+    from core.knowledge.model import JoinKnowledge
+
+    def to(child: str, parent: str, column_of: str, id: str) -> JoinKnowledge:
+        return JoinKnowledge(
+            id=id, child_table=child, parent_table=parent, pairs=[(column_of, "id")],
+            cardinality="N:1", inner_safe=True,
+        )  # fmt: skip
+
+    named = [column("id", "string", "identifier"), column("name", "string", "attribute")]
+    depot = [*named, column("depot", "string", "identifier")]
+    move = [column(c, "string", "identifier") for c in ("bay_from", "bay_to")]
+    key = {"key_columns": ["id"], "key_verified": True}
+    known = snapshot(
+        [
+            table("dw.depot", named, **key),
+            table("dw.bay", depot, **key),
+            table("dw.moved", [*move, column("boxes", "bigint", "measure")]),
+        ]
+    ).model_copy(
+        update={
+            "joins": [
+                to("dw.moved", "dw.bay", "bay_from", "from"),
+                to("dw.moved", "dw.bay", "bay_to", "to"),
+                to("dw.bay", "dw.depot", "depot", "of"),
+            ]
+        }
+    )
+    bay = Condition(table="dw.bay", column="name", via=["to"], op="like", value=f"%{term}%")
+    figure = Measure(
+        table="dw.moved", column="boxes", aggregation="sum", label="boxes",
+        filters=[bay] if at_the_figure else [],
+    )  # fmt: skip
+    of_the_depot = Condition(
+        table="dw.depot", column="name", via=["to", "of"], op="=", value="동측"
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[figure],
+        filters=[of_the_depot] if at_the_figure else [of_the_depot, bay],
+    )
+    db = loaded(known, TANKS)
+    return answer(
+        "동측의 그 칸으로 옮긴 상자는?", known, client=FakeModel(spec.model_dump(mode="json")),
+        model_id="m", today=date(2026, 12, 30),
+        run_sql=lambda _t, sql, *c: QueryResult(
+            ["m0"], [[None if v is None else str(v) for v in r] for r in _ran(db, sql)], 0
+        ),
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("at_the_figure", [False, True])
+@pytest.mark.parametrize(
+    ("term", "boxes", "bays"),
+    [("2", "953", "동측 2호"), ("12", "76", "동측 12호"), ("2호", "953", "동측 2호")],
+)
+def test_a_number_beside_letters_is_found_and_what_it_matched_is_said(
+    term, boxes, bays, at_the_figure
+):
+    """The names are read over the moves counted, by the relationship the condition names: of the
+    bays alone there was no such way, and nothing was said of what had matched."""
+    found = _moved(term, at_the_figure=at_the_figure)
+    assert (found.status, found.rows) == ("answered", [[boxes]])
+    [said] = [n for n in found.notes if n.code == "filter.matched_values"]
+    assert said.params["values"] == bays
 
 
 def test_an_option_s_count_is_said_group_by_group():

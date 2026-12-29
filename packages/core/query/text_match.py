@@ -7,7 +7,7 @@ comparison (=, IN) stays exact: a code is its own case."""
 import sqlglot
 from sqlglot import exp
 
-from core.query.words import bounded, contained_term, word_pattern
+from core.query.words import by_pattern, contained_term, word_pattern
 
 
 def _bare(node: exp.Expr) -> exp.Expr:
@@ -34,7 +34,7 @@ def _matched(like: exp.Like) -> exp.Expr:
         and not isinstance(like.parent, exp.Escape)  # REGEXP_LIKE takes no ESCAPE
     ):
         term = contained_term(pattern.name)
-        if term is not None and bounded(term):
+        if term is not None and by_pattern(term):
             word = exp.RegexpLike(this=text, expression=exp.Literal.string(word_pattern(term)))
             if not said_not(like):
                 return word
