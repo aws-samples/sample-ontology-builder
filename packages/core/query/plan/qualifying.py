@@ -10,6 +10,7 @@ known and the conditions can also read that row's parents. No relationship is ch
 from dataclasses import replace
 
 from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.row_identity import row_identity_of
 from core.query.plan.bound import (
     BoundApplied,
     BoundArithmetic,
@@ -150,7 +151,7 @@ def _record(spec: BoundSpec, branch: Path, filtered: set[str]) -> bool:
 
 def _part(snapshot: KnowledgeSnapshot, spec: BoundSpec) -> tuple[BoundSpec, BoundJoin] | None:
     base = spec.tables[0]
-    if not _key(base) or any((base.partition_keys, spec.rows_in, spec.period, spec.dimensions)):
+    if not _key(base) or any((base.partition_keys, spec.rows_in, spec.period)):
         return None
     columns = [(at, c, tuple(condition_columns(c))) for at, c in spec.filters]
     branches = {_branch(base, x.via) for _, _, cols in columns for x in cols}
@@ -232,15 +233,41 @@ def _named(asked: QuerySpec, join: BoundJoin) -> set[Reading]:
     }
 
 
+def _own_group(spec: BoundSpec) -> bool:
+    """The breakdown uses a column of the records being summed, independently of the test."""
+    if spec.parts or len(spec.tables) != 1 or len(spec.measures) != 1 or len(spec.dimensions) != 1:
+        return False
+    amount = spec.measures[0]
+    group = spec.dimensions[0]
+    column = group.column
+    if not amount.metric or column.via or column.table.id != amount.table.id:
+        return False
+    if group.name is not None or group.code_domain is not None or group.fill:
+        return False
+    if group.plain:
+        # Leave a withheld substitute to the ordinary identity check, at its original stage.
+        return row_identity_of(column.table.knowledge, column.name) is None
+    # A metric can choose a different date from the one asked for (single._bucket_column).
+    return (
+        group.grain == "month"
+        and group.axis
+        and group.observed
+        and column.type.lower() == "date"
+        and (amount.own_date is None or amount.own_date == column)
+    )
+
+
 def qualifying_rows(snapshot: KnowledgeSnapshot, asked: QuerySpec, spec: BoundSpec) -> BoundSpec:
-    """Every part of the same scalar answer must use the same test on the same subject."""
+    """Every part of the same answer must use the same test on the same subject."""
     if not spec.filters or sum(m.agg == "sum" for m in spec.measures) != 1:
         return spec
-    if any((spec.dimensions, spec.inner, spec.period, spec.during, spec.near, spec.windows)):
+    if any((spec.inner, spec.period, spec.during, spec.near, spec.windows)):
         return spec
     if any((spec.rows_in, spec.derived, spec.compare, spec.labels, spec.axes, spec.shares)):
         return spec
     if spec.rows or spec.roster:
+        return spec
+    if any(p.dimensions for p in spec.parts) or (spec.dimensions and not _own_group(spec)):
         return spec
     parts: list[BoundSpec] = []
     bridge = None

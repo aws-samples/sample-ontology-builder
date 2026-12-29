@@ -224,8 +224,11 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # D8a (definition table rows_in.qualifying) A scalar sum over a registered record, or an
 # amount reached independently by a 1:1 path beside a distinct count of the subject key,
 # can ask which subjects have a related record passing a test. Each sum input contributes
-# once if any one related record satisfies all the tests together. Two equal inputs both
-# contribute. A count of matches and a breakdown of the related records retain their joins.
+# once if any one related record satisfies all the tests together. The tests must fail
+# on an absent row, as both an inclusive range and a non-null test do. Two equal
+# inputs both contribute. A registered sum alone can also be grouped by one column of
+# the same record, including the observed month of its own DATE. A count of matches and a
+# breakdown of the related records retain their joins.
 # test_qualifying_differential compares against a loop over all those records, including
 # repeated references that an N:1 dictionary would collapse.
 # D9 (decided, §2.3 coverage and buckets) The calendar of a time bucket dimension, with
