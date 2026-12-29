@@ -402,3 +402,48 @@ def test_a_sentence_break_inside_a_cell_keeps_later_values_with_their_row():
     text = header + changed
     found = Results([data]).doubts(text)
     assert any(d.kind == "paired" and text[d.start : d.end] == changed for d in found)
+
+
+GAPS = table(
+    ["branch", "before", "after", "change"],
+    [["North", "73.33%", "50%", "-23.33 pp"], ["South", "70%", "69%", "-1 pp"]],
+)
+RATES = table(["branch", "before", "after"], [["North", "73.33%", "50%"], ["South", "70%", "69%"]])
+# How far apart two percentages are, as each language says it.
+SAID_IN_POINTS = [
+    "North는 {}%포인트 떨어졌습니다.",
+    "North는 {}%p 줄었습니다.",
+    "North는 {} %p 줄었습니다.",
+    "North는 {}퍼센트포인트 줄었습니다.",
+    "North fell {} percentage points.",
+    "North had a {}-point fall.",
+    "North fell by {} points.",
+    "North: -{} pp.",
+    "North: -{}pp.",
+    "Northは{}ポイント下がりました。",
+    "Northは{}%ポイント下がりました。",
+    "North -{}pt",
+]
+
+
+@pytest.mark.parametrize("said", SAID_IN_POINTS)
+def test_the_gap_of_two_percentages_is_read_in_points(said):
+    """Of a column that keeps it, and worked out from the two said beside it (2026-12-30: a
+    right gap was doubted in English and in Japanese, whose words for it have no sign)."""
+    kept, worked_out = Results([GAPS]), Results([RATES])
+    for right in ("23.33", "23.3", "23"):
+        assert kinds(said.format(right), kept) == []
+        assert kinds("73.33% -> 50%, " + said.format(right), worked_out) == [] or right == "23.3"
+    for wrong in ("25.3", "26", "13.33"):
+        assert kinds(said.format(wrong), kept)
+        assert kinds("73.33% -> 50%, " + said.format(wrong), worked_out)
+    assert kinds(said.format("23.33").replace("North", "South"), kept)
+
+
+def test_a_written_table_keeps_its_gaps_in_points():
+    head = "| branch | before | after | change |\n|---|---|---|---|\n"
+    for unit in ("%p", " pp", "ポイント", " points", ""):
+        right = f"| North | 73.33% | 50% | -23.33{unit} |\n| South | 70% | 69% | -1{unit} |"
+        assert kinds(head + right, Results([GAPS])) == []
+        assert kinds(head + right.replace("-23.33", "-13.33"), Results([GAPS]))
+        assert kinds(head + right.replace("-23.33", "23.33"), Results([GAPS]))

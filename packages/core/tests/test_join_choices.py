@@ -708,7 +708,7 @@ def test_what_a_definition_reads_keeps_the_relationship_chosen():
         client=Reviews(False, False), check=True,
     )  # fmt: skip
     assert (doubted.status, len(writer.asked)) == ("not_answerable", 2)
-    assert doubted.refusal.code == "review.relationship_unconfirmed"
+    assert doubted.refusal.code == "review.figure" and not doubted.rows
 
 
 def ours(language="en"):

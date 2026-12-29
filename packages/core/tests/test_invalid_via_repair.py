@@ -351,7 +351,7 @@ def test_a_reading_of_a_repaired_reference_is_the_last_whatever_turns_are_left()
     refusal = Refusal(code="review.relationship_unconfirmed")
     ended = after_review(
         replace(state, roles_locked=True), invalid, said, doubt, attempt=0, reading=3,
-        replayed=False, relationship_refusal=lambda: refusal, diagnostic="",
+        replayed=False, refusal=refusal, diagnostic="",
     )  # fmt: skip
     assert isinstance(ended, FinishedReading)
     assert ended.outcome[0].refusal == refusal and ended.outcome[1] == doubt

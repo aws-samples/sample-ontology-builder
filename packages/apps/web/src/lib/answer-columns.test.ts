@@ -521,3 +521,61 @@ test('preserve a named percentage while its scale is unresolved, even with reque
   const [, fraction] = answerColumns({ ...reply, column_readings: ['number', 'percent'] });
   expect(cellText('0.381', fraction)).toBe('38.1%');
 });
+
+test.each([
+  ['ko', '%p'],
+  ['en', ' pp'],
+  ['ja', 'ポイント'],
+])(
+  'a signed gap of two shares reads in points, apart from a relative change (%s)',
+  async (lang, unit) => {
+    const previous = i18n.language;
+    try {
+      await act(() => i18n.changeLanguage(lang));
+      const spec = specOf([], ['relative', 'gap (%)', 'plain', 'small', 'free']);
+      const [gap, plain, rate, tiny, free] = answerColumns(
+        answer({
+          spec: {
+            ...spec,
+            measures: spec.measures.map((m, i) => ({ ...m, decimals: [1, 1, 3, 6, undefined][i] })),
+          },
+          columns: ['gap (%)', 'plain', 'relative', 'small', 'free'],
+          column_readings: [
+            'percentage_points',
+            'number',
+            'percent',
+            'percentage_points',
+            'percentage_points',
+          ],
+        }),
+      );
+      expect(cellText('-0.233', gap)).toBe(`-23.3${unit}`);
+      expect(cellText('-0.233', gap, true)).toBe(`-23.3${unit}`);
+      expect(cellText('0.5', gap)).toBe(`50.0${unit}`);
+      expect(cellText('-0.0001', gap)).toBe(`0.0${unit}`);
+      expect(cellText('0.00000001', tiny)).toBe(`0.000001${unit}`);
+      // Asked in no number of places it is shown as a share is: short, and longer in the detail.
+      expect(cellText('-0.23333333333333328', free)).toBe(`-23.3${unit}`);
+      expect(cellText('-0.23333333333333328', free, true)).toBe(`-23.3333${unit}`);
+      expect(cellText('-0.233', plain)).toBe('-0.233');
+      expect(cellText('-0.318', rate)).toBe('-31.8%');
+      expect(cellText(null, gap)).toBe('-');
+      expect(csvCell('-0.233', gap)).toBe('-0.233');
+      expect(figure('-0.233', gap)).toBe(-0.233);
+    } finally {
+      await act(() => i18n.changeLanguage(previous));
+    }
+  },
+);
+
+test('a label alone cannot assign a point unit or repair a partial reading list', () => {
+  const spec = specOf([], ['gap', 'rate']);
+  for (const column_readings of [[], ['percentage_points']]) {
+    const [gap] = answerColumns(answer({ spec, columns: ['gap', 'rate'], column_readings }));
+    expect(cellText('0.25', gap)).toBe('0.25');
+  }
+  const [projected] = answerColumns(
+    answer({ columns: ['gap'], column_readings: ['percentage_points'] }),
+  );
+  expect(cellText('0.25', projected)).toBe('25%p');
+});

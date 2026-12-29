@@ -1,6 +1,6 @@
-"""How each column of an answer reads: a share of a whole as a percentage, any other
-figure as a number, by what the figure is, never by its values (a share reads the same in
-every period).
+"""How each column of an answer reads: a share of a whole as a percentage, a difference
+of two fractional percentages as percentage points, any other figure as a number. This follows
+what the figure is, never its values (a share reads the same in every period).
 
 A share is a part of a whole counted alike: a measure deriving one (share, a rate of
 change), a place read as a fraction of the rows (a percent rank, a cumulative share:
@@ -52,7 +52,7 @@ from core.query.spec import (
     comes_to,
 )
 
-Reading = Literal["percent", "number", ""]
+Reading = Literal["percent", "percentage_points", "number", ""]
 
 # One subject counted: what (a concept, else the column), on which table, under what.
 _Counted = tuple[str, str, frozenset[str]]
@@ -254,21 +254,38 @@ def _reading(
     measure: Measure,
     asked: QuerySpec | InnerQuery,
     inner: InnerQuery | None,
+    *,
+    allow_points: bool = True,
 ) -> Reading:
     """How one figure reads, among the measures of the question `asked` its derive names,
     over `inner` when it takes an inner query's figure (module docstring)."""
     op = measure.derive.op if measure.derive is not None else None
     if op in OF_ONE:
         return "percent"
+    if measure.derive is not None and op == "difference":
+        # Only two independently known, unscaled percentages establish points.
+        # A label or the magnitude of a returned value cannot establish either unit.
+        # Stop at another difference, including a cycle in a stored spec.
+        sides = (measure.derive.of, measure.derive.other)
+        if allow_points and all(
+            i is not None
+            and 0 <= i < len(asked.measures)
+            and _reading(snapshot, asked.measures[i], asked, inner, allow_points=False) == "percent"
+            for i in sides
+        ):
+            return "percentage_points"
+        return "number"
     if measure.derive is not None and op in _OF_ITS_VALUES:
         of = comes_to(asked.measures, measure.derive.of, through=_OF_ITS_VALUES)
-        return _reading(snapshot, asked.measures[of[0]], asked, inner) if of else "number"
+        if not of:
+            return "number"
+        return _reading(snapshot, asked.measures[of[0]], asked, inner, allow_points=allow_points)
     if share_of_rows(measure, inner) or _named_fraction(snapshot, measure, asked, inner):
         return "percent"
     if inner is not None and (at := _taken(measure)) is not None:
         if measure.aggregation not in AMONG or at >= len(inner.measures):
             return "number"
-        return _reading(snapshot, inner.measures[at], inner, None)
+        return _reading(snapshot, inner.measures[at], inner, None, allow_points=allow_points)
     parts = _parts(snapshot, measure, asked.measures)
     numerator, denominator = parts if parts is not None else (None, None)
     if numerator is None or denominator is None:
@@ -280,11 +297,23 @@ def _reading(
 def spec_readings(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, columns: list[str]
 ) -> list[Reading]:
-    """Each column of a spec's answer: percent, number, or "" (not a measure)."""
+    """Each column's display unit, or the empty string for a non-measure."""
     found: list[Reading] = []
     for index in range(len(columns)):
         measure = _measure_at(spec, columns, index)
-        found.append("" if measure is None else _reading(snapshot, measure, spec, spec.over))
+        if measure is None:
+            found.append("")
+            continue
+        reading = _reading(snapshot, measure, spec, spec.over)
+        if reading == "percentage_points" and (
+            columns[index] != measure.label
+            or columns.count(measure.label) != 1
+            or sum(m.label == measure.label for m in spec.measures) != 1
+            or any(dim.label == measure.label for dim in spec.dimensions)
+        ):
+            # Positional fallback is not enough to rescale a partial projection.
+            reading = "number"
+        found.append(reading)
     return found
 
 
@@ -314,13 +343,38 @@ def percent_text(value: str | None) -> str | None:
     return f"{text}%"
 
 
+def _points_text(value: str) -> str:
+    """A gap of two fractions in percentage points, read as a percentage is: to two places, below
+    one to three digits, or in the places it was asked in, which its rounding left it (six at
+    most, Measure.decimals): -0.23333333333333328 -> "-23.33 pp", -0.2333 -> "-23.33 pp",
+    -0.23333 -> "-23.333 pp". The value as it is when it is no number."""
+    from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
+
+    try:
+        gap = Decimal(value)
+    except InvalidOperation:
+        return value
+    if not gap.is_finite() or not -100 <= gap.adjusted() <= 100:
+        return value
+    with localcontext() as context:
+        context.rounding = ROUND_HALF_UP
+        points = gap.normalize().scaleb(2)
+        held = max(0, -int(points.as_tuple().exponent))
+        places = held if held <= 6 else 2 if abs(points) >= 1 else 2 - points.adjusted()
+        text = f"{points:.{places}f}"
+    text = text.rstrip("0").rstrip(".") if "." in text else text
+    return f"{'0' if points.is_zero() else text} pp"
+
+
 def as_shown(
     rows: Sequence[Sequence[str | None]], readings: Sequence[str]
 ) -> list[list[str | None]]:
     """The rows as their reader sees them: a share's value as its percentage."""
     return [
         [
-            percent_text(value) if reading == "percent" else value
+            display_text(value, reading)
+            if value is not None and reading in ("percent", "percentage_points")
+            else value
             for value, reading in zip(row, readings, strict=True)
         ]
         for row in rows
@@ -331,6 +385,8 @@ def display_text(value: str, reading: str) -> str:
     """Render a stored cell for a textual answer while leaving numeric data unchanged."""
     if reading == "percent":
         return percent_text(value) or value
+    if reading == "percentage_points":
+        return _points_text(value)
     if reading == "usd":
         from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 

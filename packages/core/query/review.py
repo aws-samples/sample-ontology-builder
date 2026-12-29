@@ -300,8 +300,17 @@ def review(
         "columns": columns,
         "first_rows": rows[:5],
     }
-    if len(readings) == len(columns) and "percent" in readings:
+    if len(readings) == len(columns) and {"percentage_points", "percent"}.intersection(readings):
         payload["first_rows"] = as_shown(rows[:5], readings)
+    if len(readings) == len(columns) and "percentage_points" in readings:
+        payload["shown_as_percentage_points"] = {
+            "columns": [
+                c for c, r in zip(columns, readings, strict=True) if r == "percentage_points"
+            ],
+            "how": "The SQL subtracts two fractions before rounding. The reader sees their "
+            "difference multiplied by 100 in percentage points (pp).",
+        }
+    if len(readings) == len(columns) and "percent" in readings:
         payload["shown_as_percentages"] = {
             "columns": [c for c, r in zip(columns, readings, strict=True) if r == "percent"],
             "how": "The SQL keeps each of these as a fraction of 1. The reader is shown it as "

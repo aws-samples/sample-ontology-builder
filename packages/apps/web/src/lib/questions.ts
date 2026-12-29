@@ -179,7 +179,7 @@ export type Answer = {
   column_schema?: import('./api/schema.gen').components['schemas']['ColumnSchema'] | null;
   /**
    * How each column reads, the server's (core/query/readings.py): 'percent' a share of a
-   * whole, 'number', '' not told; empty when none is a share.
+   * whole, 'percentage_points' a gap of fractions, 'usd' a dollar amount, 'number' or ''.
    */
   column_readings?: string[];
   rows: (string | null)[][];

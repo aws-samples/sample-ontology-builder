@@ -541,6 +541,10 @@ def test_the_review_reads_a_share_as_its_reader_sees_it():
     plain = sent()
     assert plain["first_rows"] == [["on", "0.3949"]] and "shown_as_percentages" not in plain
     assert sent(readings=["", "number"]) == plain == sent(readings=[])
+    points = sent(readings=["", "percentage_points"])
+    assert points["first_rows"] == [["on", "39.49 pp"]]
+    assert points["shown_as_percentage_points"]["columns"] == ["Share"]
+    assert "shown_as_percentages" not in points
     shown = sent(readings=["", "percent"])
     assert shown["first_rows"] == [["on", "39.49%"]]
     assert shown["shown_as_percentages"]["columns"] == ["Share"]
@@ -595,3 +599,48 @@ def test_a_checked_answer_s_share_reaches_its_review_as_a_percentage_whatever_pa
     [other] = asked(cannot, [Way("direct", lambda *_: direct)])
     assert other["first_rows"] == [["39.49%"]]
     assert other["shown_as_percentages"]["columns"] == ["rate"]
+
+
+def test_points_in_an_answer_projected_alone_and_mixed_with_dollars():
+    from core.query.answer import Answer, _read_as
+    from core.query.money_display import with_usd
+    from core.query.readings import display_text
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric=ON.id, label="now"),
+            Measure(metric=ON.id, label="then"),
+            Measure(label="gap", derive=Derived(op="difference", of=0, other=1)),
+        ],
+    )
+    found = Answer(
+        question="Compare",
+        status="answered",
+        knowledge_version=1,
+        columns=["gap"],
+        spec=spec,
+        rows=[["-0.12345"]],
+    )
+    data = known(ALL, ON)
+    shown = _read_as(data, found)
+    assert shown.column_readings == ["percentage_points"]
+    assert shown.rows == found.rows
+    assert with_usd(["percentage_points", "number"], 2, {0, 1}) == ["percentage_points", "usd"]
+    assert spec_readings(data, spec, ["gap", "gap"]) == ["number", "number"]
+    assert _read_as(data, found.model_copy(update={"engine": "direct"})).column_readings == []
+    for raw, expected in [
+        ("0", "0 pp"),
+        ("-0.00", "0 pp"),
+        ("0.000000001", "0.0000001 pp"),
+        # Shown as a share is, to two places; asked in up to six, its rounding left them.
+        ("-0.23333333333333328", "-23.33 pp"),
+        ("-0.234567845", "-23.46 pp"),
+        ("-0.23333333", "-23.333333 pp"),
+        ("-0.233", "-23.3 pp"),
+        ("0.5", "50 pp"),
+        ("1E-400", "1E-400"),
+        ("NaN", "NaN"),
+        ("unknown", "unknown"),
+    ]:
+        assert display_text(raw, "percentage_points") == expected

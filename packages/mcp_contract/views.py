@@ -221,7 +221,10 @@ def answer_view(
     # A share's column shown as a percentage, as the screen shows it (core readings): the
     # words written from this view say 39.49%, never 0.3949; the data keeps the value.
     readings = answer.get("column_readings") or []
+    if len(readings) != len(columns) and "percentage_points" in readings:
+        readings = ["" if r == "percentage_points" else r for r in readings]
     shares = {i for i, r in enumerate(readings) if r == "percent"}
+    points = {i for i, r in enumerate(readings) if r == "percentage_points"}
     dollars = frozenset(i for i, r in enumerate(readings) if r == "usd")
     rows: list[list[str | None]] = []
     clipped = len(columns) > 40
@@ -260,7 +263,9 @@ def answer_view(
         # value of a short column has, computed here: what a reply says of them is this,
         # never read off the rows by a model (2026-12-03: 81 rows held, the wrong trader
         # called highest). None when the rows are cut: they are unknown here.
-        column_extremes=None if data_cut else column_extremes(columns, original, shares, dollars),
+        column_extremes=None
+        if data_cut
+        else column_extremes(columns, original, shares, dollars, points),
         **({"value_counts": counts} if counts else {}),
         row_offset=offset,
         rows_available=len(original),

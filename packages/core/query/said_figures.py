@@ -780,7 +780,7 @@ def _beside(unit: _Unit, tables: Sequence[Table], cited: set[int]) -> bool:
         percent = "%" in str(source.rows[idx][1]) or "%" in source.columns[1]
         if (
             value is None
-            or n.percent != percent
+            or (n.percent and not n.points) != percent
             or abs(abs(value) - amount) > tolerance
             or (n.value and _cell_direction(unit, n) != (-1 if value < 0 else 1))
         ):
@@ -1360,7 +1360,14 @@ def _computed(number: Number, said: Sequence[Number]) -> bool:
                     return True
             elif not number.whole and number.says(a.value / b.value):
                 return True
-    alike = [n for n in said if n.percent == number.percent and (n.whole or not number.whole)]
+    # Two percentages are so many points apart, said with the sign or without it, and often to
+    # the whole point: 73.3% and 50% are 23.3%p, 23.3 points or 23 points apart.
+    alike = [
+        n
+        for n in said
+        if (n.percent == number.percent and (n.whole or not number.whole))
+        or (n.percent and number.points)
+    ]
     for start, first in enumerate(alike):
         if any(number.says(first.value - n.value) for n in alike if n is not first):
             return True

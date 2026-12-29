@@ -7195,7 +7195,11 @@ _Subjects = tuple[str, str, frozenset[str]]
 
 
 def shown_as_percent(
-    snapshot: KnowledgeSnapshot, m: Measure, spec: QuerySpec | contract.InnerQuery
+    snapshot: KnowledgeSnapshot,
+    m: Measure,
+    spec: QuerySpec | contract.InnerQuery,
+    *,
+    allow_gap: bool = True,
 ) -> bool:
     """D44 (measure.decimals), as the answer shows a figure (readings.py's
     definition, read here again): a share of a whole, shown as a percentage, is a figure
@@ -7206,6 +7210,15 @@ def shown_as_percent(
     query, a figure that is one of an inner share's values or lies among them (their
     average, least, most, median, a percentile, a subject's first or last)."""
     op = m.derive.op if m.derive is not None else None
+    # Two independently shown fractions are subtracted before their difference
+    # is displayed in points. It keeps two more places on the fractional scale.
+    if m.derive is not None and op == "difference":
+        return allow_gap and all(
+            i is not None
+            and 0 <= i < len(spec.measures)
+            and shown_as_percent(snapshot, spec.measures[i], spec, allow_gap=False)
+            for i in (m.derive.of, m.derive.other)
+        )
     if op in ("share", "change_rate", "percent_rank", "cume_dist"):
         return True
     inner = spec.over if isinstance(spec, QuerySpec) else None
@@ -7215,7 +7228,7 @@ def shown_as_percent(
         return (
             m.aggregation in _AMONG
             and at < len(inner.measures)
-            and shown_as_percent(snapshot, inner.measures[at], inner)
+            and shown_as_percent(snapshot, inner.measures[at], inner, allow_gap=allow_gap)
         )
     if m.derive is None and m.aggregation == "avg" and _numbers_told(m.expression) == {0, 1}:
         return True

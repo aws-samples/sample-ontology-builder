@@ -360,7 +360,8 @@ class Answer(BaseModel):
     # contract, never permission to reconstruct roles from labels or an old spec.
     column_schema: ColumnSchema | None = Field(default=None, exclude_if=lambda value: value is None)
     # How each column reads (readings.py), in the columns' order: "percent" a share of a
-    # whole, "usd" a dollar amount displayed to cents, "number", or "" when unknown.
+    # whole, "percentage_points" a difference between fractions, "usd" a dollar amount,
+    # "number", or "" when unknown.
     # Display metadata never changes the raw returned cells.
     column_readings: list[str] = []
     # Of the columns, those that show what the question asks for, by their positions in the order
@@ -2923,7 +2924,11 @@ def _spec_path(
             attempt=tries,
             reading=attempt,
             replayed=authored.replayed,
-            relationship_refusal=lambda: _refusal("review.relationship_unconfirmed", {}),
+            # What the review doubts is said, and only where it names no difference of its own
+            # that the relationship was not confirmed: a drop of 23.3 points read as 0.2 was
+            # refused as a relationship not kept (2026-12-30).
+            refusal=refused_by_doubt(doubt, found.read)
+            or _refusal("review.relationship_unconfirmed", {}),
             diagnostic=_DOUBTED.format(problem=verdict.problem)
             + (ROLES_KEPT if state.roles_locked else ""),
         )
@@ -7186,7 +7191,7 @@ def _read_as(snapshot: KnowledgeSnapshot, found: Answer) -> Answer:
     else:
         readings = sql_readings(found.sql, len(found.columns))
     dollars = usd_columns(snapshot, found.sql, found.columns)
-    if "percent" not in readings and not dollars:
+    if "percent" not in readings and "percentage_points" not in readings and not dollars:
         return found
     return found.model_copy(
         update={"column_readings": with_usd(readings, len(found.columns), dollars)}
