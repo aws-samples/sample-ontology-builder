@@ -14,6 +14,7 @@ import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from functools import cached_property
 from typing import Any
 
@@ -38,6 +39,17 @@ _NUMBER = re.compile(
 _CELL = re.compile(
     "([-+\u2212]?)\\s*\\$?\\s*(\\d{1,3}(?:,\\d{3})+|\\d+)?(\\.\\d+)?(?:[eE]([-+]?\\d+))?\\s*(%?)"
 )
+# The marks an amount of money is written with, each with the currencies it may stand for.
+MONEY = {
+    **{c: frozenset({c}) for c in ("USD", "EUR", "KRW", "JPY", "CNY", "GBP", "CAD", "AUD")},
+    "원": frozenset({"KRW"}), "円": frozenset({"JPY"}), "달러": frozenset({"USD"}),
+    "US$": frozenset({"USD"}), "$": frozenset({"USD", "CAD", "AUD"}),
+    "₩": frozenset({"KRW"}), "€": frozenset({"EUR"}), "£": frozenset({"GBP"}),
+    "¥": frozenset({"JPY", "CNY"}),
+}  # fmt: skip
+# A dollar of another country ("A$") is said with its letters, and is none of these.
+_MARKS = re.compile(r"[A-Za-z]*\$|[₩€£¥]|[^\W\d_]+")
+_AHEAD = re.compile(r"([-+\u2212]?)\s*([A-Z]*\$|[₩€£¥]|[A-Z]{3})?\s*([-+\u2212]?)\s*")
 _MONTH = "|".join(
     sorted({*calendar.month_name[1:], *calendar.month_abbr[1:]}, key=len, reverse=True)
 )
@@ -145,6 +157,14 @@ def _scale(mark: str) -> float:
     return _SCALE[mark] if mark in _SCALE else _SCALE[mark[0]] * _SCALE[mark[1]]
 
 
+def is_scale(word: str) -> bool:
+    """Whether a numeral's scale begins `word`, or is all of it in Latin letters: 50만원 is
+    not 50 of 만원, nor is "50 million" 50."""
+    if word.isascii():
+        return word.casefold() in {mark.casefold() for mark in _SCALE}
+    return word[0] in _SCALE
+
+
 def sizes(text: str) -> list[float]:
     """Every number `text` says, dates aside, the smallest first (Number.among)."""
     said = numbers(text, aside=calendar_spans(text))
@@ -193,6 +213,72 @@ def shown_number(value: Any) -> float | None:
     sign, whole, part, power, _ = found.groups()
     size = float((whole or "0").replace(",", "") + (part or "")) * 10.0 ** int(power or 0)
     return size if sign in {"", "+"} else -size
+
+
+def exactly(value: Any) -> Decimal | None:
+    """The number a cell shows (shown_number), every digit of it."""
+    if shown_number(value) is None or len(str(value)) > 80:
+        return None
+    return Decimal(re.sub(r"[$,%\s]", "", str(value)).replace("\u2212", "-"))
+
+
+@dataclass(frozen=True)
+class Amount:
+    """A cell that is one amount and its unit, as it is written: "-$1,234.50", "1.2만 원"."""
+
+    value: Decimal  # its digits and its sign, a scale aside
+    scale: Decimal
+    percent: bool
+    unit: str  # the mark of a currency, or the letters after it
+
+    def shows(self, held: Decimal) -> bool:
+        """Whether `held` is written so, at the digits it is written to: half a digit rounds
+        away from zero, and what is below zero says so."""
+        with localcontext() as context:
+            context.prec = 120
+            try:
+                places = Decimal(1).scaleb(int(self.value.as_tuple().exponent))
+                said = (held / self.scale).quantize(places, ROUND_HALF_UP)
+            except InvalidOperation:
+                return False
+        return said == self.value and said.is_signed() == self.value.is_signed()
+
+
+def amount(cell: str) -> Amount | None:
+    """The one amount a cell is, or None: other words stand beside it, or its digits are not
+    written as a number's are ("01,235", "12,35")."""
+    found = list(_NUMBER.finditer(cell))
+    if len(found) != 1 or len(cell) > 110:
+        return None
+    [number] = found
+    whole, part, *marks, percent = number.groups()
+    ahead = _AHEAD.fullmatch(cell[: number.start()])
+    after = cell[number.end() :].strip()
+    if (
+        ahead is None
+        or (whole[0] == "0" and len(whole) > 1)
+        or (after and not after.isalpha())
+        or sum(map(bool, (ahead[2], after))) > 1
+        or (ahead[1] and ahead[3])
+    ):
+        return None
+    sign = "-" if {ahead[1], ahead[3]} & {"-", "\u2212"} else ""
+    return Amount(
+        value=Decimal(sign + whole.replace(",", "") + (part or "")),
+        scale=Decimal(int(_scale(next((m for m in marks if m), "")))),
+        percent=bool(percent),
+        unit=ahead[2] or after,
+    )
+
+
+def currency(text: str) -> frozenset[str]:
+    """The currency `text` says it is in ("금액(원)"), its mark standing alone; none when it
+    says none, or two. A dollar sign is the US dollar's unless another is said."""
+    marks = {m[0].upper() for m in _MARKS.finditer(text)}
+    found = {MONEY.get(k, frozenset({k})) for k in marks if k in MONEY or k.endswith("$")}
+    if len(found) > 1:
+        return frozenset()
+    return next((MONEY["USD"] if c == MONEY["$"] else c for c in found), frozenset())
 
 
 def units(text: str) -> list[tuple[int, int]]:
