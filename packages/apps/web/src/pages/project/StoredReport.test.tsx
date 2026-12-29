@@ -268,9 +268,12 @@ test('matching gaps, malformed calendar keys and conflicting column descriptions
   }
 });
 
-test('repeated questions still name each measure while the tables are closed', () => {
-  const pair = seriesPair().map((q) => ({ ...q, question: 'Compare by month' }));
-  render(<StoredReport results={pair} />);
-  expect(screen.getByRole('heading', { name: 'Compare by month · Units' })).toBeVisible();
-  expect(screen.getByRole('heading', { name: 'Compare by month · Revenue' })).toBeVisible();
-});
+test.each(['Compare by month', 'Units and Revenue'])(
+  'name each measure under a repeated title %s',
+  (question) => {
+    const pair = seriesPair().map((q) => ({ ...q, question }));
+    render(<StoredReport results={pair} />);
+    expect(screen.getByRole('heading', { name: question + ' · Units' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: question + ' · Revenue' })).toBeVisible();
+  },
+);

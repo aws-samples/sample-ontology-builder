@@ -1,5 +1,6 @@
 import {
   answerColumns,
+  engineNumber,
   figure,
   timeText,
   type ColumnFormat,
@@ -116,6 +117,7 @@ export function pairedTrends(answers: (Answer | null | undefined)[]) {
     const { dimensions, measures } = answer.spec;
     if (
       answer.column_types?.length !== 2 ||
+      !engineNumber(answer.column_types[1]) ||
       returnedRole(answer, 0) !== 'dimension' ||
       returnedRole(answer, 1) !== 'measure' ||
       dimensions.length !== 1 ||

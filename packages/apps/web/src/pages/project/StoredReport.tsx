@@ -110,6 +110,13 @@ export const StoredReport = memo(function StoredReport({
           const displayed = tableFormats(answer, formats);
           const title = questionLabels(question.question, snapshot);
           const metric = answer.columns[measureAt];
+          const ambiguous =
+            paired &&
+            results.some(
+              (q) =>
+                q.id !== question.id &&
+                questionLabels(q.question, snapshot).trim() === title.trim(),
+            );
           const narrow = !trend && answer.columns.length <= 2 && answer.rows.length <= 10;
           return (
             <section
@@ -120,7 +127,7 @@ export const StoredReport = memo(function StoredReport({
             >
               <h3 id={`${id}-${index}`}>
                 <span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-                {paired && !title.includes(metric)
+                {paired && (!title.includes(metric) || (ambiguous && title.trim() !== metric))
                   ? [title, metric].filter(Boolean).join(' · ')
                   : title}
               </h3>

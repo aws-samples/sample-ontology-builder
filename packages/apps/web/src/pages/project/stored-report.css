@@ -116,3 +116,9 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+
+/* The first paint after returning from the tables precedes the resize
+   observer. Keep that frame's axis ticks within their own plot. */
+.stored-report[data-paired] .trend-plot {
+  overflow: clip;
+}
