@@ -8,7 +8,8 @@ import {
 import { Fragment, createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
-import { StoredReport } from './StoredReport';
+import { WithoutRepeats } from './RepeatedTables';
+import { reportTables, StoredReport } from './StoredReport';
 import { reportCoverage, type ExtraFields } from './report-coverage';
 import type { Question } from '../../lib/questions';
 import { comparisonRanks, supportedRanks } from './comparison-ranks';
@@ -179,7 +180,7 @@ export function AnswerReport({ children }: { children: ReactNode }) {
   const fallback = (
     <>
       <StoredReport results={results} snapshot={source?.snapshot} />
-      {children}
+      <WithoutRepeats drawn={reportTables(results, source?.snapshot)}>{children}</WithoutRepeats>
     </>
   );
   if (!report)

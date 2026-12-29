@@ -18,6 +18,8 @@ export default {
     select: '항목을 선택해 두 순위를 비교하세요.',
     rank: '{{rank}}위',
     order: '표에 나온 항목만 순위순으로 표시합니다.',
+    repeated: '위 결과의 표와 같은 내용',
+    repeatedAt: '위 결과 {{place}}의 표와 같은 내용',
   },
   results: {
     tables: '계산 결과 {{count}}개',

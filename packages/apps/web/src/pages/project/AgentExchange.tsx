@@ -26,7 +26,9 @@ import { certifiedResults } from './certified-results';
 import { useResponseTiming } from './useResponseTiming';
 import { calculationPreviews } from './calculation-previews';
 import { CalculationPreview } from './CalculationPreview';
-import { StoredReport } from './StoredReport';
+import { cardTable, type DrawnTable } from './drawn-tables';
+import { DrawnTables } from './RepeatedTables';
+import { reportTables, StoredReport } from './StoredReport';
 import { CalculationResults } from './CalculationResults';
 import { usePreviewClock } from './usePreviewClock';
 import { draftIsConsumed, publicNarration } from './AgentResponse';
@@ -309,6 +311,24 @@ export function AgentExchange({
       repeated.hostNote ||
       repeated.hostRefusal,
     );
+  // The results shown one by one, each in a card of its own.
+  const cards = shown.filter(
+    (result) =>
+      !groupIds.includes(result.id) &&
+      !consolidated?.resultIds.has(result.id) &&
+      (!holdResults ||
+        certifiedIds.has(result.id) ||
+        ['needs_clarification', 'clarified'].includes(result.status)),
+  );
+  // What stands above the reply as a table already: a table it writes again waits folded. A
+  // report the reply itself is drawn as (AnswerReport) knows what it draws.
+  const drawn: DrawnTable[] = !fold
+    ? cards.flatMap((result) =>
+        emptyIds.has(result.id) ? [] : (cardTable(result, shared.snapshot, locale()) ?? []),
+      )
+    : originalTables
+      ? reportTables(results, shared.snapshot)
+      : [];
   const labelResults =
     fold ||
     (readable &&
@@ -357,7 +377,7 @@ export function AgentExchange({
     !question.withheld &&
     !turn?.withheld && <AnswerCopy {...whole} />;
   const response = (
-    <>
+    <DrawnTables.Provider value={drawn}>
       {responseBelow && !holdReply && (
         <AnswerSlot
           {...shared}
@@ -392,7 +412,7 @@ export function AgentExchange({
             onOpenProgress={openProgress}
           />
         )}
-    </>
+    </DrawnTables.Provider>
   );
   // The work comes last, under all it has shown (its words, the results as they arrive, the
   // reply): read top to bottom, in the order it happened. Settled, its one line stays there,
@@ -545,47 +565,38 @@ export function AgentExchange({
                 historyLabel={question.question}
               />
             )}
-            {shown
-              .filter(
-                (result) =>
-                  !groupIds.includes(result.id) &&
-                  !consolidated?.resultIds.has(result.id) &&
-                  (!holdResults ||
-                    certifiedIds.has(result.id) ||
-                    ['needs_clarification', 'clarified'].includes(result.status)),
-              )
-              .map((result) => {
-                if (emptyIds.has(result.id))
-                  return result.id === empties[0]?.question.id ? (
-                    <EmptyResults
-                      key="empty-results"
-                      items={empties}
-                      renderDetails={resultSlot}
-                      onTrace={shared.act.trace}
-                      onUntrace={shared.act.untrace}
-                    />
-                  ) : null;
-                return (
-                  <div
-                    className="agent-result"
-                    key={result.id}
-                    data-result-id={result.id}
-                    data-certified-result={certifiedIds.has(result.id) || undefined}
-                  >
-                    {labelResults && (
-                      <h3 className="request-result-title">
-                        {questionLabels(result.question, shared.snapshot)}
-                      </h3>
-                    )}
-                    {result.status === 'running' && !result.withheld && (
-                      <p className="agent-result-pending-subject">
-                        {questionLabels(result.question, shared.snapshot)}
-                      </p>
-                    )}
-                    {resultSlot(result)}
-                  </div>
-                );
-              })}
+            {cards.map((result) => {
+              if (emptyIds.has(result.id))
+                return result.id === empties[0]?.question.id ? (
+                  <EmptyResults
+                    key="empty-results"
+                    items={empties}
+                    renderDetails={resultSlot}
+                    onTrace={shared.act.trace}
+                    onUntrace={shared.act.untrace}
+                  />
+                ) : null;
+              return (
+                <div
+                  className="agent-result"
+                  key={result.id}
+                  data-result-id={result.id}
+                  data-certified-result={certifiedIds.has(result.id) || undefined}
+                >
+                  {labelResults && (
+                    <h3 className="request-result-title">
+                      {questionLabels(result.question, shared.snapshot)}
+                    </h3>
+                  )}
+                  {result.status === 'running' && !result.withheld && (
+                    <p className="agent-result-pending-subject">
+                      {questionLabels(result.question, shared.snapshot)}
+                    </p>
+                  )}
+                  {resultSlot(result)}
+                </div>
+              );
+            })}
             {!settled && early.length > 0 && (
               <p className="agent-results-status" role="status">
                 {agentText('readyResults')}

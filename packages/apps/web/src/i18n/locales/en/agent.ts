@@ -20,6 +20,8 @@ export default {
     select: 'Select an item to compare both ranks.',
     rank: 'Rank {{rank}}',
     order: 'Only the items in the table are shown, in rank order.',
+    repeated: 'Same table as the result above',
+    repeatedAt: 'Same table as result {{place}} above',
   },
   results: {
     tables: '{{count}} calculation results',

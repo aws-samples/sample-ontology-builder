@@ -2203,6 +2203,67 @@ const written = (rows: [string, string, string, string][]) => ({
   rows,
 });
 
+test('numbers a query worked out stand to the right, their points in line, and an ID stays as it is', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1250, height: 900 });
+  const c = await conversation(page, '매장별 평점과 주문 수를 보여줘');
+  try {
+    const rows: [string, string, string, string][] = [
+      ['강남', '10042', '4.25', '1250'],
+      ['서초', '7', '4.5', '98'],
+      ['송파', '10044', '4', '1001'],
+    ];
+    const answer = { ...c.child.answer, ...written(rows) };
+    const table =
+      '|매장|평점|매장 번호|주문 수|\n|---|---|---|---|\n' +
+      rows.map(([name, id, rating, n]) => `|${name}|${rating}|${id}|${n}|`).join('\n');
+    await c.progress({ question_ids: [c.child.id] });
+    await c.finish([{ ...c.child, answer }], `강남의 주문이 가장 많습니다.\n\n${table}`);
+    const card = page.locator(`.answer-slot[data-question-id="${c.child.id}"]`);
+    await expect(card.getByRole('row')).toHaveText([
+      /매장\s*매장 번호\s*평점\s*주문 수/,
+      /강남\s*10042\s*4\.25\s*1250/,
+      /서초\s*7\s*4\.5\s*98/,
+      /송파\s*10044\s*4\s*1001/,
+    ]);
+    const columns = await card.locator('table').evaluate((drawn) => {
+      const point = (cell: Element) => {
+        const text = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT).nextNode() as Text;
+        const range = document.createRange();
+        range.setStart(text, 0);
+        range.setEnd(text, /^\d+/.exec(text.data)?.[0].length ?? text.length);
+        return range.getBoundingClientRect().right;
+      };
+      const lines = [...drawn.querySelectorAll('tbody tr')];
+      return [0, 1, 2, 3].map((i) => {
+        const cells = lines.map((line) => line.children[i]);
+        const at = cells.map(point);
+        const { textAlign, color } = getComputedStyle(cells[0]);
+        return { textAlign, color, apart: Math.max(...at) - Math.min(...at) };
+      });
+    });
+    expect(columns.map(({ textAlign }) => textAlign)).toEqual(['left', 'left', 'right', 'right']);
+    // As dark as what the row is about; the digits before the point end at one place.
+    expect(columns[2].color).toBe(columns[0].color);
+    expect(columns[3].color).toBe(columns[0].color);
+    expect(columns[2].apart).toBeLessThan(1);
+    expect(columns[3].apart).toBeLessThan(1);
+    // The reply's table is the one above it, in another order: one line, that opens in its place.
+    const reply = page.locator('.agent-answer-tail');
+    await expect(reply).toContainText('강남의 주문이 가장 많습니다.');
+    const again = reply.locator('details.repeated-table');
+    await expect(again).toHaveCount(1);
+    await expect(again.getByRole('table')).toBeHidden();
+    await page.screenshot({ path: info.outputPath('numbers.png'), animations: 'disabled' });
+    await again.getByText('위 결과의 표와 같은 내용').click();
+    await expect(again.getByRole('row')).toHaveCount(4);
+    await expect(again.getByRole('table')).toContainText('10044');
+  } finally {
+    await c.clean();
+  }
+});
+
 for (const count of [8, 120])
   test(`a table of ${count} rows can be read to its end in a window of any height`, async ({
     page,

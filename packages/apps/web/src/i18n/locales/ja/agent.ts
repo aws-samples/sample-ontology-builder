@@ -20,6 +20,8 @@ export default {
     select: '項目を選ぶと両方の順位を確認できます。',
     rank: '{{rank}}位',
     order: '表にある項目だけを順位順に表示します。',
+    repeated: '上の結果の表と同じ内容',
+    repeatedAt: '上の結果{{place}}の表と同じ内容',
   },
   results: {
     tables: '計算結果 {{count}} 件',

@@ -6,6 +6,7 @@ import { answerTrend, pairedTrends } from '../../lib/answer-trend';
 import { returnedRole } from '../../lib/answer-values';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Answer, Question } from '../../lib/questions';
+import { exactColumns, type DrawnTable } from './drawn-tables';
 import { questionLabels } from './question-labels';
 import { resultForm } from './result-form';
 import { ResultTable } from './ResultTable';
@@ -46,6 +47,23 @@ function tableFormats(answer: Answer, formats: ColumnFormat[]): ColumnFormat[] {
       places = Math.max(places, decimal[1]?.length ?? 0);
     }
     return places ? { ...format, decimals: places } : format;
+  });
+}
+
+const placeOf = (index: number) => String(index + 1).padStart(2, '0');
+
+/** What the report draws as tables, each cell as it is written there. Two trends stand in place
+ * of their tables until a reader asks for those. */
+export function reportTables(results: Question[], snapshot?: KnowledgeSnapshot): DrawnTable[] {
+  if (pairedTrends(results.map((q) => q.answer))) return [];
+  return results.flatMap(({ answer }, index) => {
+    if (!answer) return [];
+    const formats = answerColumns(answer, snapshot);
+    if (['figure', 'figures'].includes(resultForm(answer, formats))) return [];
+    const drawn = tableFormats(answer, formats);
+    const exact = exactColumns(drawn, true, true);
+    const rows = answer.rows.map((row) => row.map((v, i) => cellText(v, drawn[i], exact[i])));
+    return [{ columns: answer.columns, rows, place: placeOf(index) }];
   });
 }
 
@@ -159,7 +177,7 @@ export const StoredReport = memo(function StoredReport({
               data-wide={(!paired && !narrow) || undefined}
             >
               <h3 id={`${id}-${index}`}>
-                <span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+                <span aria-hidden="true">{placeOf(index)}</span>
                 {paired && (!title.includes(metric) || (ambiguous && title.trim() !== metric))
                   ? [title, metric].filter(Boolean).join(' · ')
                   : title}

@@ -3,6 +3,7 @@ import { useContext, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ModelMarkdown, preloadMarkdown } from '../../components/ModelMarkdown';
 import { AnswerReport, ReportResults } from './AnswerReport';
+import { DrawnTables, UnderDrawnTables } from './RepeatedTables';
 import { locale } from '../../i18n';
 import type { AgentTurn, PublishedAnswerSection } from '../../lib/agentChat';
 import type { LiveTurn } from '../../lib/agentProgress';
@@ -105,6 +106,7 @@ export function AgentResponse({
 }) {
   const { t } = useTranslation('agent');
   const results = useContext(ReportResults);
+  const drawn = useContext(DrawnTables).length > 0;
   const language = locale();
   const sameLanguage = !question.response_language || question.response_language === language;
   // Data drafts can still be revised during answer review. Only the public
@@ -238,7 +240,9 @@ export function AgentResponse({
             !sections.length &&
             !hostReply
               ? AnswerReport
-              : undefined
+              : drawn && !running
+                ? UnderDrawnTables
+                : undefined
           }
           text={text}
           animate={animated && !(dataReply && mode === 'answer')}
@@ -293,7 +297,7 @@ function PublishedSection({
           <span>{label}</span>
         </div>
       )}
-      <ModelMarkdown text={section.text} animate={animate} stagger />
+      <ModelMarkdown text={section.text} animate={animate} stagger layout={UnderDrawnTables} />
       {citations && documents.length > 0 && (
         <span className="agent-document-citations" role="group" aria-label={t('evidence.button')}>
           {documents.map((document) => (

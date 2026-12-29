@@ -1,9 +1,12 @@
 import { render, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, test } from 'vitest';
-import { ModelMarkdown } from '../../components/ModelMarkdown';
+import { beforeAll, expect, test } from 'vitest';
+import { markdownReader, ModelMarkdown } from '../../components/ModelMarkdown';
 import type { Answer, Question } from '../../lib/questions';
-import { AnswerReport, ReportResults } from './AnswerReport';
+import { AnswerReport, ReportResults, ReportSource } from './AnswerReport';
+
+// It comes on its own (ModelMarkdown): here before any test waits for what it draws.
+beforeAll(async () => void (await markdownReader()));
 
 function result(
   id: string,
@@ -320,4 +323,32 @@ test('a percent result cannot substantiate a list of unscaled counts', async () 
   ]);
   expect(container.querySelector('.report-bars')).toBeNull();
   expect(container).toHaveTextContent('동부: 21건');
+});
+
+test('a table the report has drawn already waits folded where the reply wrote it, by its number', async () => {
+  const table = (rows: string[][]) =>
+    [ranked.answer!.columns, Array(5).fill('---'), ...rows]
+      .map((row) => `| ${row.join(' | ')} |`)
+      .join('\n');
+  // The reply says one result of the two, so the report draws both above it.
+  const saying = async (rows: string[][]) => {
+    const { container } = render(
+      <ReportSource.Provider value={{}}>
+        {report(`두 결과입니다.\n\n${table(rows)}\n\n이상입니다.`, [byArea, ranked])}
+      </ReportSource.Provider>,
+    );
+    await waitFor(() => expect(container.querySelector('.stored-report')).not.toBeNull());
+    return container;
+  };
+  const rows = ranked.answer!.rows as string[][];
+  const same = await saying(rows);
+  const fold = same.querySelector('details.repeated-table')!;
+  expect(fold.querySelector('summary')).toHaveTextContent('위 결과 02의 표와 같은 내용');
+  expect(fold.querySelectorAll('tbody tr')).toHaveLength(2);
+  expect(fold.previousElementSibling).toHaveTextContent('두 결과입니다.');
+  expect(fold.nextElementSibling).toHaveTextContent('이상입니다.');
+  // Written to other digits it is another table: both are shown.
+  const rounded = await saying(rows.map((row) => row.map((c) => (c === '9.405' ? '9.4' : c))));
+  expect(rounded.querySelector('details.repeated-table')).toBeNull();
+  expect(rounded.querySelectorAll('table')).toHaveLength(3);
 });

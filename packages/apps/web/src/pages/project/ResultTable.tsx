@@ -7,6 +7,7 @@ import { useScrollEdges } from '../../components/useScrollEdges';
 import { cellText, figure, isNoValue, type ColumnFormat } from '../../lib/answer-columns';
 import { lacking } from '../../lib/decimal-point';
 import type { Answer } from '../../lib/questions';
+import { exactColumns } from './drawn-tables';
 import { WholeDates } from './WholeDates';
 import './result-table.css';
 
@@ -82,7 +83,7 @@ export function ResultTable({
     [answer.rows, formats, bars],
   );
   // Each cell as it is written, and what it lacks for the points of its column to line up.
-  const exact = formats.map((f) => full && (!respectPrecision || f.decimals == null));
+  const exact = exactColumns(formats, full, respectPrecision);
   const written = shown.map(({ cells }) => cells.map((v, i) => cellText(v, formats[i], exact[i])));
   const lacks = formats.map((format, i) =>
     stands(format)

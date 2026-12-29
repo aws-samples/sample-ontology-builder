@@ -64,6 +64,7 @@ import {
 } from './document-references';
 import { answerProblem, unavailableData } from './answer-problem';
 import { hostReply, type RepeatedNotice } from './host-reply';
+import { opensOnTable } from './drawn-tables';
 import { resultForm } from './result-form';
 import { RefineTimeQuestion } from './RefineTimeQuestion';
 import { currentAnswerDoubt, outcomeOfAnswer } from '../../lib/answer-quality';
@@ -84,9 +85,6 @@ function AskAgain({ onAsk }: { onAsk: () => void }) {
     </button>
   );
 }
-
-/** Rows few enough that the table is the answer even under a chart. */
-const SMALL_TABLE_ROWS = 12;
 
 /** A few measures share a row, but that alone establishes neither a scale nor a part–whole relation. */
 function Figures({ answer, formats }: { answer: Answer; formats: ColumnFormat[] }) {
@@ -138,13 +136,8 @@ export function CalculationResult({
   const formats = answerColumns(answer, snapshot);
   const measureAt = formats.findIndex((f) => f.kind === 'measure');
   const chart = answerTrend(answer, formats, measureAt);
-  // A chart says a long series; the table is the answer when it is short, or when it holds
-  // measures the chart does not draw. Either way it can be folded or opened.
-  const [table, setTable] = useState(
-    () =>
-      answer.rows.length <= SMALL_TABLE_ROWS ||
-      formats.filter((f) => f.kind === 'measure').length > 1,
-  );
+  // Under a chart the table can be folded or opened, either way.
+  const [table, setTable] = useState(() => opensOnTable(answer, formats, Boolean(chart)));
   // Drawn grown once in this tab: the thread read again does not grow its bars again.
   const grown = useGrownOnce(`card-data:${answer.question}:${answer.sql ?? ''}`);
   const form = resultForm(answer, formats);
