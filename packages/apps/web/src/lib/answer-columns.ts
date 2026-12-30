@@ -1,7 +1,7 @@
 import i18n from '../i18n';
 import { measureReadings, returnedRole } from './answer-values';
 import { answerNumber, toNumber, type Reading } from './format';
-import type { ColumnRole, KnowledgeSnapshot } from './knowledge';
+import type { ColumnKnowledge, ColumnRole, KnowledgeSnapshot } from './knowledge';
 import type { Answer } from './questions';
 import { sqlOutputs, type SqlOutput } from './sql-outputs';
 
@@ -66,11 +66,31 @@ function outputOf(answer: Answer, index: number): SqlOutput {
   return outputs?.length === answer.columns.length ? outputs[index] : null;
 }
 
-/** The knowledge's role of a column named in SQL, where one table alone has that name. */
-function roleIn(snapshot: KnowledgeSnapshot | undefined, table: string, column: string) {
+/** The knowledge of a column named in SQL, where one table alone has that name. */
+function columnIn(snapshot: KnowledgeSnapshot | undefined, table: string, column: string) {
   const named = snapshot?.tables.filter((t) => t.name.toLowerCase() === table) ?? [];
   return named.length === 1
-    ? named[0].columns.find((c) => c.name.toLowerCase() === column)?.role
+    ? named[0].columns.find((c) => c.name.toLowerCase() === column)
+    : undefined;
+}
+
+const planned = (answer: Answer) => (answer.engine ?? 'queryspec') === 'queryspec';
+const dimensionAt = (answer: Answer, index: number) =>
+  answer.spec?.dimensions.find((d) => d.label === answer.columns[index]);
+
+/** The knowledge of the stored column a returned one shows as it is, where that is certain. */
+export function storedColumn(
+  answer: Answer,
+  index: number,
+  snapshot: KnowledgeSnapshot | undefined,
+): ColumnKnowledge | undefined {
+  if (planned(answer)) {
+    const listed = dimensionAt(answer, index);
+    return listed && known(snapshot, listed.table, listed.column);
+  }
+  const output = outputOf(answer, index);
+  return output && output !== 'amount'
+    ? columnIn(snapshot, output.table, output.column)
     : undefined;
 }
 
@@ -81,17 +101,24 @@ function roleIn(snapshot: KnowledgeSnapshot | undefined, table: string, column: 
  * worked it out, or the knowledge calls the stored column a measure.
  */
 function isAmount(answer: Answer, index: number, type: string, snapshot?: KnowledgeSnapshot) {
-  let role: ColumnRole | undefined;
-  if ((answer.engine ?? 'queryspec') === 'queryspec') {
-    const listed = answer.spec?.dimensions.find((d) => d.label === answer.columns[index]);
-    if (!listed) return false;
-    role = known(snapshot, listed.table, listed.column)?.role;
-  } else {
-    const output = outputOf(answer, index);
-    if (output === 'amount') return true;
-    role = output ? roleIn(snapshot, output.table, output.column) : undefined;
-  }
+  if (planned(answer)) {
+    if (!dimensionAt(answer, index)) return false;
+  } else if (outputOf(answer, index) === 'amount') return true;
+  const role = storedColumn(answer, index, snapshot)?.role;
   return role === 'measure' || (FRACTION.test(type) && !NAMES.has(role));
+}
+
+/** Whether nothing says of a column of whole numbers if it counts something or names it: no
+ * plan and no role does, and the SQL that answered is not read that far. */
+export function unsaidNumber(answer: Answer, index: number, format: ColumnFormat): boolean {
+  return (
+    format.numeric &&
+    format.kind === 'label' &&
+    !format.amount &&
+    !planned(answer) &&
+    (returnedRole(answer, index) ?? 'unknown') === 'unknown' &&
+    outputOf(answer, index) === null
+  );
 }
 
 /** Match precision by the returned label. Reordered outputs and hidden sort
@@ -196,6 +223,11 @@ export const noValueText = (language?: string) =>
 /** What the server shows a group of no value as (core/query/shown_values.NO_VALUE): the
  * Korean words, as the server writes them. */
 export const isNoValue = (value: string) => value === noValueText('ko');
+
+/** Whether a column gives most of its rows a value: half of them empty, the names of what
+ * stands beside it say too little to be read with it. */
+export const mostlyFilled = ({ rows }: Answer, index: number) =>
+  rows.filter((row) => row[index] && !isNoValue(row[index])).length * 2 > rows.length;
 
 export function cellText(value: string | null, format: ColumnFormat, full = false): string {
   if (value === null) return '-';

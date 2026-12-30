@@ -555,13 +555,14 @@ test('preview revocation, reclaim, expiry and final replacement override a repla
   expect(container.querySelectorAll('.answer-figure strong')).toHaveLength(1);
 });
 
-test('certified results appear before the final reply and retain arrival order', async () => {
+test('certified results appear before the final reply, in the order they were asked, and stay as they came', async () => {
   const running = { ...parent, status: 'running' as const, answer: null };
   const active = { ...turn, status: 'running' as const, finished_at: null };
   const first = part('east', '7', 1);
   const second = part('west', '5', 0);
   const { container, rerender } = render(view(running, active, [], ready(first)));
   const workspace = screen.getByRole('region', { name: '답변 진행' });
+  const east = container.querySelector('[data-result-id="east"]');
   expect(screen.getByText('Shops east')).toBeVisible();
   expect(container.querySelectorAll('[data-certified-result]')).toHaveLength(1);
   rerender(view(running, active, [], ready(first, second)));
@@ -574,10 +575,11 @@ test('certified results appear before the final reply and retain arrival order',
   );
   const cards = [...container.querySelectorAll('.agent-results .answer-slot')];
   expect(cards.map((slot) => slot.textContent?.match(/Shops [a-z]+|Demo shops/)?.[0])).toEqual([
-    'Shops east',
     'Shops west',
+    'Shops east',
     'Demo shops',
   ]);
+  expect(container.querySelector('[data-result-id="east"]')).toBe(east);
   const response = await screen.findByText(
     (_, node) => node?.tagName === 'P' && node.textContent === 'There are twelve demo shops.',
   );

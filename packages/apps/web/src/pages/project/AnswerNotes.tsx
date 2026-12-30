@@ -65,7 +65,8 @@ function coded(note: Note): Note {
   return code ? { ...note, code } : note;
 }
 
-function NoteList({ notes }: { notes: Note[] }) {
+/** Notes as they are said to a reader, each marked by what it is about. */
+export function NoteList({ notes }: { notes: Note[] }) {
   const { t } = useTranslation('notes');
   return (
     <ol className="answer-notes-list">

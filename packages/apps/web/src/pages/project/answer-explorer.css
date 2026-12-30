@@ -52,15 +52,21 @@
 .answer-explorer-header h2:focus {
   outline: none;
 }
-.answer-explorer-header > button {
-  display: grid;
-  place-items: center;
+.answer-explorer-close {
+  display: inline-flex;
+  align-items: center;
   flex: none;
-  width: 32px;
-  height: 32px;
+  gap: 5px;
+  min-height: 36px;
+  padding: 4px 10px 4px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  color: var(--muted);
+  color: var(--ink);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.answer-explorer-close:hover {
+  background: var(--hover);
 }
 .answer-explorer button:focus-visible,
 .answer-explorer select:focus-visible,
@@ -94,6 +100,14 @@
 .answer-explorer-tabs button[aria-selected='true'] {
   color: var(--ink);
   border-color: var(--brand);
+}
+/* What is read is the SQL, in place of the tab: the tab is not marked as the one shown. */
+.answer-explorer-tabs-aside button[aria-selected='true'] {
+  color: var(--muted);
+  border-color: transparent;
+}
+.answer-explorer-page {
+  display: contents;
 }
 .answer-explorer-body {
   flex: 1;
@@ -422,6 +436,40 @@
 .answer-explorer-tools > button:hover {
   color: var(--ink);
 }
+.answer-explorer-tools > button[aria-pressed='true'] {
+  color: var(--link);
+  font-weight: 600;
+}
+.answer-explorer .answer-verify-line {
+  margin-top: 12px;
+}
+.answer-explorer .answer-verify {
+  min-height: 30px;
+  padding: 4px 12px;
+  border-color: var(--line);
+}
+/* The whole query in the one scroll of the desk, its copy at the start of it. */
+.answer-explorer-sql {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.answer-explorer-sql h3 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+.answer-explorer-sql .basis-sql {
+  display: contents;
+}
+.answer-explorer-sql .basis-sql > button {
+  grid-row: 1;
+  grid-column: 2;
+}
+.answer-explorer-sql .sql-view {
+  grid-column: 1 / -1;
+  max-height: none;
+}
 .answer-explorer-tools > button > svg {
   flex: none;
 }
@@ -575,8 +623,10 @@
   }
 }
 @media (max-width: 1279px) {
+  /* Over the conversation, which keeps its width. */
   .glass-workspace:has(> .answer-explorer) {
     grid-template-columns: var(--conversation-sidebar-width) minmax(0, 1fr);
+    column-gap: clamp(18px, 2vw, 32px);
   }
   .answer-explorer {
     position: fixed;
@@ -620,6 +670,34 @@
   }
   .answer-explorer-body {
     padding: 16px 12px;
+  }
+}
+/* Too low for more than the heading to stay in sight: the rest is read in one piece. */
+@media (max-height: 600px) {
+  .answer-explorer-header {
+    align-items: center;
+    padding-block: 8px;
+  }
+  .answer-explorer-header > div > span {
+    display: none;
+  }
+  .answer-explorer-header h2 {
+    display: -webkit-box;
+    overflow: hidden;
+    margin: 0;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .answer-explorer-page {
+    display: block;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: var(--workspace-scrollbar-width, thin);
+  }
+  .answer-explorer-page > .answer-explorer-body {
+    overflow: visible;
   }
 }
 .answer-citation-detail {

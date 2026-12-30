@@ -550,7 +550,9 @@ for (const order of permutations)
       // Start from children the browser has read as running, then let their ordinary
       // polling read answered receipts before granting any result_ready permission.
       await expect.poll(() => leaves.every((leaf) => runningReads[leaf.id] > 0)).toBe(true);
+      // They stand in the order of the question's parts from the first, whichever came first.
       const certified: string[] = [];
+      const inOrder = () => expected.filter((row) => certified.includes(row));
       for (const index of order) {
         const before = snapshot();
         const done = {
@@ -567,7 +569,7 @@ for (const order of permutations)
         await expect.poll(() => leafReads[done.id] ?? 0).toBeGreaterThan(0);
         await twoFrames();
         // An answered receipt alone cannot reveal this child or its uncertified siblings.
-        await visibleResults(certified);
+        await visibleResults(inOrder());
         const ready = {
           type: 'result_ready',
           turn_id: active.id,
@@ -593,7 +595,7 @@ for (const order of permutations)
         await expect.poll(() => leafReads[done.id] ?? 0).toBeGreaterThan(0);
         await twoFrames();
         // Replayed ready events and old revisions cannot duplicate or withdraw a result.
-        await visibleResults(certified);
+        await visibleResults(inOrder());
         await expect(agentWorking(page)).toHaveCount(1);
       }
       await page.screenshot({ path: info.outputPath('certified-children-before-final.png') });
@@ -605,14 +607,14 @@ for (const order of permutations)
       await expect(page.getByRole('cell', { name: /^CURRENT-/ })).toHaveCount(5);
       await expect(agentWorking(page)).toHaveCount(0);
       // Results seen live keep their place and order (no move into a separate
-      // consolidated block): every result once, the live ones as they were certified, and
+      // consolidated block): every result once, the live ones as the question has them, and
       // the held ledger with its own step.
       const finalOrder = (
         await page.getByRole('cell', { name: /^CURRENT-/ }).allTextContents()
       ).map((x) => x.trim());
       expect([...finalOrder].sort()).toEqual([...expected].sort());
       const live = page.locator(`[data-turn="step-3"]`).getByRole('cell', { name: /^CURRENT-/ });
-      expect((await live.allTextContents()).map((x) => x.trim())).toEqual(certified);
+      expect((await live.allTextContents()).map((x) => x.trim())).toEqual(inOrder());
       await expect(
         page.locator(`[data-turn="step-2"]`).getByRole('cell', { name: /^CURRENT-LEDGER/ }),
       ).toHaveCount(1);

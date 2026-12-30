@@ -234,7 +234,8 @@ test('empty results share one table while unresolved results and original detail
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`/projects/${project}?conversation=c1`);
   const exchange = page.locator('[data-turn="lookup"]');
-  const results = page.locator('.request-results');
+  // A request answered in one go is read in its own report, from its first result on.
+  const results = exchange.getByRole('region', { name: '분석 결과' });
   const summary = results.locator('.empty-results');
   const table = summary.getByRole('table', { name: '조회 결과 4개 항목' });
   const uncertainCard = results.locator('[data-result-id="unconfirmed-ledger"]');
@@ -243,7 +244,7 @@ test('empty results share one table while unresolved results and original detail
     { exact: true },
   );
   const review = uncertainCard.locator('.answer-review-details');
-  const conditions = results.locator('.applied-conditions');
+  const conditions = exchange.locator('.applied-conditions');
   const row = (index: number) =>
     summary.locator(`.empty-results-row[data-question-id="empty-${index}"]`);
   await expect(table).toBeVisible();
@@ -272,12 +273,17 @@ test('empty results share one table while unresolved results and original detail
   ).toBe(true);
   await expect(summary.locator('.answer-slot')).toHaveCount(0);
   await expect(results).toHaveCount(1);
-  await expect(results.locator('.request-result')).toHaveCount(1);
-  await expect(exchange.locator('.agent-result')).toHaveCount(0);
+  await expect(page.locator('.request-results')).toHaveCount(0);
+  // The one to be looked at again, then one overview for the four that came back empty.
+  await expect(results.locator('[data-result-id]')).toHaveCount(2);
+  // Each of the four can be read on the desk; the one not confirmed is not among them.
+  await expect(results.getByRole('button', { name: '계산 결과 4개와 근거' })).toBeVisible();
   await expect(warning).toBeVisible();
   await expect(review).toHaveJSProperty('open', false);
   await expect(review.locator('.answer-reason')).not.toBeVisible();
-  await expect(uncertainCard.getByRole('heading', { name: ledger.label })).toBeVisible();
+  // Named once, by the report.
+  await expect(uncertainCard.getByRole('heading')).toHaveCount(1);
+  await expect(uncertainCard.getByRole('heading')).toContainText(ledger.label);
   await expect(conditions).toHaveCount(1);
   await expect(conditions.locator(':scope > summary')).toHaveText('이번 조회에 적용한 조건');
   await expect(exchange.getByText('이 질문에만 쓴 답', { exact: true })).toHaveCount(0);
@@ -310,8 +316,8 @@ test('empty results share one table while unresolved results and original detail
   ).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(notes).not.toBeVisible();
-  await expect(results.locator('.applied-answer-note')).toHaveCount(1);
-  await expect(exchange.locator('.applied-answer-note')).toHaveCount(0);
+  await expect(exchange.locator('.applied-answer-note')).toHaveCount(1);
+  await expect(results.locator('.applied-answer-note')).toHaveCount(0);
   await expect(warning).toBeVisible();
   await row(1).getByRole('button').click();
   await expect(firstDetails).toHaveCount(0);

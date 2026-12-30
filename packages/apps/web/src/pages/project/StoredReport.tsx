@@ -1,69 +1,59 @@
-import { ChartNoAxesCombined, ChartSpline, Table2 } from 'lucide-react';
-import { memo, useId, useState, type UIEvent } from 'react';
+import {
+  ChartNoAxesCombined,
+  ChartSpline,
+  ChevronDown,
+  LoaderCircle,
+  Table2,
+  TriangleAlert,
+} from 'lucide-react';
+import { useId, useMemo, useState, type ReactNode, type UIEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { answerColumns, cellText, engineNumber, type ColumnFormat } from '../../lib/answer-columns';
+import { locale } from '../../i18n';
+import { answerColumns, cellText } from '../../lib/answer-columns';
+import { answerKnowledgeLanguage, answerLanguage } from '../../lib/answer-language';
 import { answerTrend, pairedTrends } from '../../lib/answer-trend';
-import { returnedRole } from '../../lib/answer-values';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
-import type { Answer, Question } from '../../lib/questions';
+import type { Question } from '../../lib/questions';
+import { askedColumns } from './asked-columns';
+import { CalculationResult, ReportHeading, ReportResult } from './CalculationResult';
 import { exactColumns, type DrawnTable } from './drawn-tables';
-import { questionLabels } from './question-labels';
+import { checksOf } from './note-group';
+import { REPORT_ROWS, tableFormats, withColumns } from './report-format';
+import { drawnResult, HEEDED_NOTES } from './report-results';
 import { resultForm } from './result-form';
-import { ResultTable } from './ResultTable';
-import { TrendChart } from './TrendChart';
+import type { ResultTitle } from './result-titles';
 import './stored-report.css';
 
-/** Align only plain, typed measures in this table. Use the engine's decimal
- * strings, never the type's scale or a conversion to a binary number. */
-function tableFormats(answer: Answer, formats: ColumnFormat[]): ColumnFormat[] {
-  const { columns, column_types: types, rows, spec } = answer;
-  if (!spec || answer.engine !== 'queryspec' || types?.length !== columns.length || rows.length < 2)
-    return formats;
-  return formats.map((format, i) => {
-    const label = columns[i];
-    if (
-      format.decimals != null ||
-      format.kind !== 'measure' ||
-      !format.numeric ||
-      format.reading !== 'number' ||
-      !engineNumber(types[i]) ||
-      returnedRole(answer, i) !== 'measure' ||
-      columns.indexOf(label) !== columns.lastIndexOf(label) ||
-      spec.dimensions.some((d) => d.label === label) ||
-      answer.read?.ratios?.some((ratio) => ratio.position == null || ratio.position === i) ||
-      /%\s*[)\]]?\s*$/u.test(label.normalize('NFKC'))
-    )
-      return format;
-    const named = spec.measures.filter((m) => m.label === label);
-    if (named.length !== 1 || named[0].decimals != null || named[0].divide_by || named[0].derive)
-      return format;
-
-    let places = 0;
-    for (const row of rows) {
-      const value = row[i];
-      if (value === null) continue;
-      const decimal = /^-?(?:0|[1-9]\d*)(?:\.(\d{1,6}))?$/.exec(value);
-      if (!decimal) return format;
-      places = Math.max(places, decimal[1]?.length ?? 0);
-    }
-    return places ? { ...format, decimals: places } : format;
-  });
-}
-
-const placeOf = (index: number) => String(index + 1).padStart(2, '0');
+/** A result's number among those of its answer, the same wherever the answer names it. */
+export const placeOf = (index: number) => String(index + 1).padStart(2, '0');
 
 /** What the report draws as tables, each cell as it is written there. Two trends stand in place
- * of their tables until a reader asks for those. */
-export function reportTables(results: Question[], snapshot?: KnowledgeSnapshot): DrawnTable[] {
+ * of their tables until a reader asks for those, and so does a long one. */
+export function reportTables(
+  results: Question[],
+  snapshot?: KnowledgeSnapshot,
+  { order = results.map((q) => q.id), said = '' } = {},
+): DrawnTable[] {
+  const language = locale();
+  const known = answerKnowledgeLanguage(snapshot, language);
   if (pairedTrends(results.map((q) => q.answer))) return [];
-  return results.flatMap(({ answer }, index) => {
-    if (!answer) return [];
-    const formats = answerColumns(answer, snapshot);
-    if (['figure', 'figures'].includes(resultForm(answer, formats))) return [];
-    const drawn = tableFormats(answer, formats);
+  return results.flatMap((question) => {
+    if (!drawnResult(question)) return [];
+    const answer = answerLanguage(question.answer!, snapshot, language);
+    const formats = answerColumns(answer, known);
+    const measureAt = formats.findIndex((f) => f.kind === 'measure');
+    if (
+      resultForm(answer, formats) !== 'rows' ||
+      (answer.rows.length > REPORT_ROWS && answerTrend(answer, formats, measureAt))
+    )
+      return [];
+    const all = tableFormats(answer, formats);
+    const asked = askedColumns(answer, formats, [said, question.question], known);
+    const shown = asked ? withColumns(answer, asked) : answer;
+    const drawn = asked ? asked.map((i) => all[i]) : all;
     const exact = exactColumns(drawn, true, true);
-    const rows = answer.rows.map((row) => row.map((v, i) => cellText(v, drawn[i], exact[i])));
-    return [{ columns: answer.columns, rows, place: placeOf(index) }];
+    const rows = shown.rows.map((row) => row.map((v, i) => cellText(v, drawn[i], exact[i])));
+    return [{ columns: shown.columns, rows, place: placeOf(order.indexOf(question.id)) }];
   });
 }
 
@@ -91,147 +81,334 @@ function followDates({ currentTarget, target }: UIEvent<HTMLDivElement>) {
   }
 }
 
-/** A report is a presentation of the completed results. Never infer a relationship
- * from matching headings, merge equal rows or rewrite the numbers in the prose. */
-export const StoredReport = memo(function StoredReport({
+type Cell = { id: string; narrow: boolean };
+type Laid = { key: string; column: Map<string, number>; starts: Set<string> };
+
+/** Which of two columns each narrow result stands in. One already read keeps its own when
+ * another comes in before it: it starts a row then, rather than move beside the newcomer. */
+function laidOut(cells: Cell[], before?: Laid): Laid {
+  const starts = new Set(before?.starts);
+  const column = new Map<string, number>();
+  let next = 1;
+  for (const { id, narrow } of cells) {
+    if (next === 2 && before?.column.get(id) === 1) starts.add(id);
+    if (!narrow || starts.has(id)) next = 1;
+    column.set(id, next);
+    next = narrow && next === 1 ? 2 : 1;
+  }
+  return { key: keyOf(cells), column, starts };
+}
+const keyOf = (cells: Cell[]) => cells.map(({ id, narrow }) => `${id}:${narrow}`).join('|');
+
+/** One result's number and title, with the question it was calculated for a press away, and
+ * what of it is to be checked where that changes how its number is read. */
+function ResultHeading({
+  id,
+  place,
+  text,
+  asked,
+  checks,
+  onChecks,
+}: {
+  id: string;
+  place: string;
+  text: string;
+  asked?: string;
+  checks: number;
+  onChecks?: () => void;
+}) {
+  const { t } = useTranslation('agent');
+  const { t: project } = useTranslation('project');
+  const [open, setOpen] = useState(false);
+  const question = useId();
+  return (
+    <header className="report-result-head">
+      <h3 id={id}>
+        <span aria-hidden="true">{place}</span>
+        {text}
+      </h3>
+      {asked && (
+        <button
+          type="button"
+          className="report-result-asked"
+          aria-expanded={open}
+          aria-controls={question}
+          aria-label={t('report.question', { title: text })}
+          title={t('report.question', { title: text })}
+          onClick={() => setOpen(!open)}
+        >
+          <ChevronDown size={15} aria-hidden="true" />
+        </button>
+      )}
+      {checks > 0 && onChecks && (
+        <button
+          type="button"
+          className="report-result-checks"
+          aria-haspopup="dialog"
+          onClick={onChecks}
+        >
+          <TriangleAlert size={13} aria-hidden="true" />
+          {project('answer.notesToCheck', { count: checks })}
+        </button>
+      )}
+      {asked && (
+        <p id={question} hidden={!open}>
+          {asked}
+        </p>
+      )}
+    </header>
+  );
+}
+
+/**
+ * The results of one answer, from the first that may be read to the last: one heading for all,
+ * each under its own number and title. Each keeps its place and its nodes while others arrive
+ * and when the answer is complete; only the line that says what is still to come goes. A
+ * single result has no report around it, and becomes the first of one where it stands.
+ *
+ * A report is a presentation of the results. Never infer a relationship from matching
+ * headings, merge equal rows or rewrite the numbers in the prose.
+ */
+export function StoredReport({
   results,
   snapshot,
+  several = true,
+  order,
+  said = '',
+  titles,
+  busy = false,
+  status,
+  certified,
+  before,
+  after,
+  draw,
+  instead,
+  onChecks,
 }: {
   results: Question[];
   snapshot?: KnowledgeSnapshot;
+  several?: boolean;
+  /** Every result of the answer in the question's order, those not shown yet as well. */
+  order?: string[];
+  /** The person's question. */
+  said?: string;
+  /** What each is headed by (result-titles). */
+  titles?: ReadonlyMap<string, ResultTitle>;
+  /** Results or their explanation are still to come. */
+  busy?: boolean;
+  /** One line: what is still to come, then how many there are. */
+  status?: string;
+  certified?: ReadonlySet<string>;
+  before?: ReactNode;
+  after?: ReactNode;
+  /** One result with all that belongs beside it; without it, its figures or rows alone. */
+  draw?: (question: Question) => ReactNode;
+  /** What stands in a result's place without a number or a title of its own: a choice it
+   * waits for, one overview of several that came back empty, or that it may not be shown. */
+  instead?: (question: Question) => ReactNode;
+  onChecks?: (question: Question) => void;
 }) {
   const { t } = useTranslation('agent');
   const id = useId();
-  const paired = pairedTrends(results.map((q) => q.answer));
+  const language = locale();
+  const known = useMemo(() => answerKnowledgeLanguage(snapshot, language), [snapshot, language]);
+  const items = useMemo(
+    () =>
+      results.map((question) => {
+        const drawn = drawnResult(question);
+        const answer = drawn ? answerLanguage(question.answer!, snapshot, language) : undefined;
+        const formats = answer && answerColumns(answer, known);
+        const measureAt = formats?.findIndex((f) => f.kind === 'measure') ?? -1;
+        const form = answer && resultForm(answer, formats!);
+        const trend = form === 'rows' && Boolean(answerTrend(answer!, formats!, measureAt));
+        return {
+          question,
+          answer,
+          metric: answer?.columns[measureAt],
+          figures: form === 'figure' || form === 'figures',
+          narrow: Boolean(
+            answer && !trend && answer.columns.length <= 2 && answer.rows.length <= 10,
+          ),
+          checks:
+            drawn && question.answer!.notes.some(({ code }) => HEEDED_NOTES.has(code))
+              ? checksOf(question.answer).length
+              : 0,
+          said: [said, question.question],
+        };
+      }),
+    [results, said, snapshot, known, language],
+  );
+  const paired = several && pairedTrends(results.map((q) => q.answer));
   const [table, setTable] = useState(false);
+  // Rows already in use when a second trend joins them stay: both are shown as tables then.
+  const [used, setUsed] = useState(false);
+  const [wasPaired, setWasPaired] = useState(paired);
+  if (paired !== wasPaired) {
+    setWasPaired(paired);
+    setTable(paired && used);
+  }
   const cursor = useState<number | null>(null);
   const [at, setAt] = cursor;
   const charts = paired && !table;
+  const cells = items.map(({ question, narrow }) => ({
+    id: question.id,
+    narrow: narrow || paired,
+  }));
+  const [laid, setLaid] = useState(() => laidOut(cells));
+  if (laid.key !== keyOf(cells)) setLaid(laidOut(cells, laid));
+  // A reader writing in a card (what it was missing, a fix) goes on there when a second
+  // calculation turns it into the first of a report.
+  const [writing, setWriting] = useState<string | null>(null);
+  const [kept, setKept] = useState<string | null>(null);
+  const [wasSeveral, setWasSeveral] = useState(several);
+  if (several !== wasSeveral) {
+    setWasSeveral(several);
+    setKept(several ? writing : null);
+  }
+  const headed = (question: Question) => titles?.get(question.id)?.text ?? question.question;
+  const place = (question: Question, fallback: number) => {
+    const known = order?.indexOf(question.id) ?? -1;
+    return placeOf(known < 0 ? fallback : known);
+  };
+  const views = useMemo(
+    () =>
+      items.map(({ said }, index) => ({
+        paired: paired ? (charts ? ('trends' as const) : ('tables' as const)) : undefined,
+        cursor,
+        labelledBy: `${id}-${index}`,
+        said,
+      })),
+    // The cursor is a state's own pair: it is a new one whenever the date changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [items, paired, charts, id, at],
+  );
   return (
-    <div className="answer-report stored-report" data-paired={paired || undefined}>
-      <div className="report-toolbar">
-        <span>
-          <ChartNoAxesCombined aria-hidden size={18} />
-          {t('report.title')}
-        </span>
-        {paired && (
-          <div role="group" aria-label={t('report.title')} className="report-switch">
-            <button
-              type="button"
-              aria-pressed={!table}
-              aria-controls={id}
-              onClick={() => setTable(false)}
-            >
-              <ChartSpline size={14} aria-hidden />
-              {t('report.trends')}
-            </button>
-            <button
-              type="button"
-              aria-pressed={table}
-              aria-controls={id}
-              onClick={() => {
-                setAt(null);
-                setTable(true);
-              }}
-            >
-              <Table2 size={14} aria-hidden />
-              {t('report.table')}
-            </button>
-          </div>
-        )}
-      </div>
+    <div
+      className={several ? 'answer-report stored-report' : 'calculation-results-inline'}
+      role={several ? 'region' : undefined}
+      aria-label={several ? t('report.title') : undefined}
+      data-paired={paired || undefined}
+    >
+      {several && (
+        <div className="report-toolbar">
+          <span>
+            <ChartNoAxesCombined aria-hidden size={18} />
+            {t('report.title')}
+          </span>
+          {status && (
+            <span className="report-status" role="status" data-busy={busy || undefined}>
+              {busy && <LoaderCircle size={13} className="spin" aria-hidden="true" />}
+              {status}
+            </span>
+          )}
+          {paired && (
+            <div role="group" aria-label={t('report.title')} className="report-switch">
+              <button
+                type="button"
+                aria-pressed={!table}
+                aria-controls={id}
+                onClick={() => setTable(false)}
+              >
+                <ChartSpline size={14} aria-hidden />
+                {t('report.trends')}
+              </button>
+              <button
+                type="button"
+                aria-pressed={table}
+                aria-controls={id}
+                onClick={() => {
+                  setAt(null);
+                  setTable(true);
+                }}
+              >
+                <Table2 size={14} aria-hidden />
+                {t('report.table')}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       <div
-        className="stored-report-grid"
+        className={several ? 'stored-report-grid agent-results' : 'agent-results'}
         id={id}
-        onScrollCapture={paired && table ? followDates : undefined}
+        onScrollCapture={(event) => {
+          if (!paired && !used && (event.target as HTMLElement).matches?.('.answer-table-wrap'))
+            setUsed(true);
+          if (paired && table) followDates(event);
+        }}
+        onPointerDownCapture={(event) => {
+          if (!used && (event.target as HTMLElement).closest('.answer-table-wrap')) setUsed(true);
+        }}
+        onFocus={(event) => {
+          if (several || !event.target.matches('input, textarea, select, dialog *')) return;
+          setWriting(
+            event.target.closest<HTMLElement>('[data-result-id]')?.dataset.resultId ?? null,
+          );
+        }}
         onBlur={(event) => {
+          if (writing) setWriting(null);
           // A tap selects a point before the other plot blurs. Clear the shared
           // date only when focus leaves this pair, including for another report.
           if (charts && !event.currentTarget.contains(event.relatedTarget)) setAt(null);
         }}
       >
-        {results.map((question, index) => {
-          const { answer } = question;
-          if (!answer) return null;
-          const formats = answerColumns(answer, snapshot);
-          const form = resultForm(answer, formats);
-          const figure = form === 'figure' || form === 'figures';
-          const measureAt = formats.findIndex((f) => f.kind === 'measure');
-          const trend = !figure && answerTrend(answer, formats, measureAt);
-          const displayed = tableFormats(answer, formats);
-          const title = questionLabels(question.question, snapshot);
-          const metric = answer.columns[measureAt];
-          const ambiguous =
-            paired &&
-            results.some(
-              (q) =>
-                q.id !== question.id &&
-                questionLabels(q.question, snapshot).trim() === title.trim(),
+        {before}
+        {items.map(({ question, answer, metric, figures, narrow, checks }, index) => {
+          const other = several && instead?.(question);
+          if (other)
+            return (
+              <div
+                key={question.id}
+                className="stored-report-result agent-result"
+                data-result-id={question.id}
+                data-wide
+              >
+                {other}
+              </div>
             );
-          const narrow = !trend && answer.columns.length <= 2 && answer.rows.length <= 10;
+          const text = headed(question);
+          const ambiguous =
+            paired && results.some((q) => q.id !== question.id && headed(q).trim() === text.trim());
+          const named =
+            paired && metric && (!text.includes(metric) || (ambiguous && text.trim() !== metric))
+              ? [text, metric].filter(Boolean).join(' · ')
+              : text;
           return (
             <section
-              className={figure ? 'stored-report-result report-figures' : 'stored-report-result'}
-              aria-labelledby={`${id}-${index}`}
               key={question.id}
-              data-wide={(!paired && !narrow) || undefined}
+              className={[
+                several && 'stored-report-result',
+                'agent-result',
+                several && figures && 'report-figures',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              data-result-id={question.id}
+              data-certified-result={certified?.has(question.id) || undefined}
+              data-wide={(several && !paired && !narrow) || undefined}
+              data-start={laid.starts.has(question.id) || undefined}
+              data-long={(answer && answer.rows.length > REPORT_ROWS) || undefined}
+              aria-labelledby={several ? `${id}-${index}` : undefined}
             >
-              <h3 id={`${id}-${index}`}>
-                <span aria-hidden="true">{placeOf(index)}</span>
-                {paired && (!title.includes(metric) || (ambiguous && title.trim() !== metric))
-                  ? [title, metric].filter(Boolean).join(' · ')
-                  : title}
-              </h3>
-              {figure ? (
-                <dl className="report-counts">
-                  {answer.columns.map((column, i) => (
-                    <div key={column}>
-                      <dt>{column}</dt>
-                      <dd>
-                        {cellText(answer.rows[0][i], formats[i], formats[i].decimals == null)}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              ) : (
-                <>
-                  {trend && (!paired || charts) && (
-                    <TrendChart
-                      linked={
-                        charts
-                          ? {
-                              cursor,
-                              values: answer.rows.map((row) =>
-                                cellText(
-                                  row[measureAt],
-                                  displayed[measureAt],
-                                  displayed[measureAt].decimals == null,
-                                ),
-                              ),
-                            }
-                          : undefined
-                      }
-                      xs={trend.xs}
-                      series={trend.series}
-                      label={answer.columns[measureAt]}
-                      reading={formats[measureAt].reading}
-                      decimals={formats[measureAt].decimals}
-                    />
-                  )}
-                  {!charts && (
-                    <ResultTable
-                      className="answer-table-wrap"
-                      labelledBy={paired ? `${id}-${index}` : undefined}
-                      answer={answer}
-                      formats={displayed}
-                      full
-                      respectPrecision
-                      bars={!trend}
-                      grown
-                    />
-                  )}
-                </>
+              {several && (
+                <ResultHeading
+                  id={`${id}-${index}`}
+                  place={place(question, index)}
+                  text={named}
+                  asked={titles?.get(question.id)?.asked}
+                  checks={checks}
+                  onChecks={onChecks && (() => onChecks(question))}
+                />
               )}
+              <ReportHeading.Provider value={several}>
+                <ReportResult.Provider
+                  value={several && answer && kept !== question.id ? views[index] : null}
+                >
+                  {draw
+                    ? draw(question)
+                    : answer && <CalculationResult answer={answer} snapshot={known} />}
+                </ReportResult.Provider>
+              </ReportHeading.Provider>
             </section>
           );
         })}
@@ -239,10 +416,10 @@ export const StoredReport = memo(function StoredReport({
       {charts && (
         <span className="visually-hidden" aria-live="polite" aria-atomic="true">
           {at !== null &&
-            results
+            items
               .map(({ answer }) => {
                 if (!answer || !answer.rows[at]) return '';
-                const formats = tableFormats(answer, answerColumns(answer, snapshot));
+                const formats = tableFormats(answer, answerColumns(answer, known));
                 return answer.rows[at]
                   .map(
                     (value, i) =>
@@ -255,6 +432,7 @@ export const StoredReport = memo(function StoredReport({
               .join(', ')}
         </span>
       )}
+      {after}
     </div>
   );
-});
+}

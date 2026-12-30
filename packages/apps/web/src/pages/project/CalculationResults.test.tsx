@@ -1,11 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import type { AgentTurn } from '../../lib/agentChat';
 import type { Answer, Question } from '../../lib/questions';
 import { AgentExchange } from './AgentExchange';
 import type { SlotActions } from './AnswerSlot';
-import { CalculationResults, canSummarize } from './CalculationResults';
+import { canSummarize, reportsAll, ResultActions } from './CalculationResults';
 import { exchangesOf, type Exchange } from './agent-thread';
 import { conversationProgress } from './conversation-progress';
 
@@ -90,6 +90,7 @@ const actions: SlotActions = {
   trace: vi.fn(),
   untrace: vi.fn(),
   openDesk: vi.fn(),
+  openResults: vi.fn(),
   reply: vi.fn(),
   remember: vi.fn(),
   verify: vi.fn(),
@@ -99,16 +100,15 @@ const actions: SlotActions = {
   resume: vi.fn(),
 };
 
-test('one finished reply leads with its prose and one disclosure for four tables', async () => {
+test('a finished reply stands under the report of its results, and one line opens them one by one', async () => {
   const user = userEvent.setup();
   const { question, turn, results } = completed();
   const [exchange] = exchangesOf([question, ...results], [turn]);
-  const fold = canSummarize(exchange, progress(exchange));
-  expect(fold).toBe(true);
+  expect(canSummarize(exchange, progress(exchange))).toBe(true);
   render(
     <AgentExchange
       exchange={exchange}
-      summaryResults={fold ? exchange.results : undefined}
+      explains
       replying={false}
       canEdit={false}
       suggestions={[]}
@@ -118,48 +118,59 @@ test('one finished reply leads with its prose and one disclosure for four tables
   );
   const lead = question.answer!.message.split('\n')[0];
   const prose = await screen.findByText(lead);
-  const toggle = screen.getByRole('button', { name: /계산 결과 4개와 근거/ });
-  expect(prose).toBeVisible();
-  expect(prose.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(toggle).toHaveTextContent('직접 SQL 포함');
-  expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  expect(screen.getAllByRole('table')).toHaveLength(1);
-  const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!;
-  expect(panel).not.toBeVisible();
-  await user.click(toggle);
-  expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  expect(panel).toBeVisible();
-  expect(screen.getAllByRole('table')).toHaveLength(5);
-  await user.click(toggle);
-  expect(screen.getAllByRole('table')).toHaveLength(1);
+  const report = screen.getByRole('region', { name: '분석 결과' });
+  const open = screen.getByRole('button', { name: '계산 결과 4개와 근거' });
+  const follows = (one: Element, other: Element) =>
+    Boolean(one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(within(report).getAllByRole('table')).toHaveLength(4);
+  expect(within(report).getByRole('status')).toHaveTextContent('결과 4개');
+  expect(follows(report.querySelector('table')!, open)).toBe(true);
+  expect(follows(open, prose)).toBe(true);
   expect(screen.getAllByText(lead)).toHaveLength(1);
+  // How it was worked out is said, not pressed; nothing is laid open in the conversation.
+  expect(screen.getByText('직접 SQL 포함').closest('button')).toBeNull();
+  await user.click(open);
+  expect(actions.openResults).toHaveBeenLastCalledWith(question.id, { view: 'result' });
+  expect(screen.getAllByRole('table')).toHaveLength(5);
 });
 
-test.each(['keyboard', 'pointer'])(
-  'keep an early result open after %s interaction',
-  async (kind) => {
-    const user = userEvent.setup();
-    const view = (fold: boolean) => (
-      <CalculationResults fold={fold} results={completed().results} basis={<span>계산 기준</span>}>
-        <button>상세 조회</button>
-      </CalculationResults>
-    );
-    const { rerender } = render(view(false));
-    const original = screen.getByRole('button', { name: '상세 조회' });
-    if (kind === 'keyboard') await user.tab();
-    else await user.pointer({ target: original, keys: '[MouseLeft]' });
-    rerender(view(true));
-    expect(screen.getByRole('button', { name: '상세 조회' })).toBe(original);
-    expect(screen.getByRole('button', { name: /계산 결과/ })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    );
-    expect(screen.getByText('계산 기준')).toBeVisible();
-  },
-);
+test('a result already read is the same one once the others and the reply have come', async () => {
+  const { question, turn, results } = completed();
+  const view = (exchange: Exchange) => (
+    <AgentExchange
+      exchange={exchange}
+      explains={exchange.question.status === 'chat'}
+      replying={false}
+      canEdit={false}
+      suggestions={[]}
+      snapshot={undefined}
+      act={actions}
+    />
+  );
+  const { container, rerender } = render(
+    view({
+      question: { ...question, status: 'needs_clarification', answer: null },
+      turn: { ...turn, status: 'waiting' },
+      results: results.slice(1),
+    }),
+  );
+  const [west, table] = ['', ' table'].map((of) =>
+    container.querySelector(`[data-result-id="west"]${of}`),
+  );
+  expect(table).toBeVisible();
+  rerender(view({ question, turn, results }));
+  expect(await screen.findByText('네 지점의 합계를 비교했습니다.')).toBeVisible();
+  expect(container.querySelector('[data-result-id="west"]')).toBe(west);
+  expect(container.querySelector('[data-result-id="west"] table')).toBe(table);
+  expect(
+    [...container.querySelectorAll('[data-result-id]')].map((one) =>
+      one.getAttribute('data-result-id'),
+    ),
+  ).toEqual(['east', 'west', 'north', 'south']);
+});
 
 test.each(['failed', 'cancelled', 'needs_clarification', 'running', 'not_answerable'] as const)(
-  'a %s sibling prevents folding the remaining results',
+  'beside a %s sibling nothing is drawn from the words',
   (status) => {
     const reply = completed();
     reply.results[1].status = status;
@@ -167,7 +178,7 @@ test.each(['failed', 'cancelled', 'needs_clarification', 'running', 'not_answera
   },
 );
 
-test('a partial family, missing prose or access change cannot be folded', () => {
+test('nor for a partial family, missing prose or a change of access', () => {
   const reply = completed();
   const full = progress(reply)!;
   const partial = { ...reply, results: reply.results.slice(1) };
@@ -289,7 +300,37 @@ test('do not group one result or invalid scalar rows', () => {
   expect(canSummarize(reply, progress(reply))).toBe(false);
 });
 
-test('show the number of checks beside the folded tables without counting repaired attempts', () => {
+test('a report has all there is of its request only where nothing of it stands elsewhere', () => {
+  const reply = completed();
+  const whole = progress(reply)!;
+  expect(reportsAll(reply, whole)).toBe(true);
+  expect(reportsAll(reply, undefined)).toBe(false);
+  expect(reportsAll(reply, { ...whole, preparing: true })).toBe(false);
+  // Asked again in another exchange, it may have failed there, or wait for its reader.
+  const [other] = reply.results;
+  for (const state of [
+    'pending',
+    'running',
+    'failed',
+    'cancelled',
+    'unavailable',
+    'unconfirmed',
+    'answered',
+  ] as const)
+    expect(reportsAll(reply, { ...whole, [state]: [...whole[state], other] })).toBe(false);
+  // One of its own that came back empty is told in the report as well, but is no figure.
+  const [first, ...rest] = reply.results;
+  const none = {
+    ...reply,
+    results: [{ ...first, answer: { ...first.answer!, rows: [] } }, ...rest],
+  };
+  expect(progress(none)!.empty).toHaveLength(1);
+  expect(reportsAll(none, progress(none))).toBe(true);
+  expect(canSummarize(none, progress(none))).toBe(false);
+});
+
+test('the number of checks is a way of its own to them, without counting repaired attempts', async () => {
+  const user = userEvent.setup();
   const reply = completed();
   const first = reply.results[0].answer!;
   first.fallthrough = [
@@ -300,22 +341,28 @@ test('show the number of checks beside the folded tables without counting repair
     params: {},
     text: '',
   }));
-  const fold = canSummarize(reply, progress(reply));
-  expect(fold).toBe(true);
-  render(
-    <CalculationResults fold={fold} results={reply.results}>
-      <span>원본</span>
-    </CalculationResults>,
-  );
-  expect(screen.getByRole('button', { name: /계산 결과/ })).toHaveTextContent('확인할 점 1');
-  expect(screen.getByText('원본')).not.toBeVisible();
+  expect(canSummarize(reply, progress(reply))).toBe(true);
+  const open = vi.fn();
+  const { rerender } = render(<ResultActions results={reply.results} settled onOpen={open} />);
+  const checks = screen.getByRole('button', { name: '확인할 점 1' });
+  expect(checks.querySelector('button')).toBeNull();
+  expect(checks.closest('button')).toBe(checks);
+  await user.click(checks);
+  expect(open).toHaveBeenLastCalledWith('checks');
+  await user.click(screen.getByRole('button', { name: '계산 결과 4개와 근거' }));
+  expect(open).toHaveBeenLastCalledWith('result');
+  // While others are still counted it does not say how many there will be.
+  rerender(<ResultActions results={reply.results.slice(0, 2)} settled={false} onOpen={open} />);
+  expect(screen.getByRole('button', { name: '계산 결과와 근거' })).toBeVisible();
+  rerender(<ResultActions results={[]} settled={false} onOpen={open} />);
+  expect(screen.queryByRole('button')).toBeNull();
 });
 
 async function viewReport(exchange: Exchange) {
   const { container } = render(
     <AgentExchange
       exchange={exchange}
-      summaryResults={exchange.results}
+      explains
       suggestions={[]}
       replying={false}
       canEdit={false}
@@ -326,16 +373,6 @@ async function viewReport(exchange: Exchange) {
   await waitFor(() => expect(container.querySelector('.model-md-waiting')).toBeNull());
   return container;
 }
-
-test('a complete table can reorder the columns when their headers and values move together', async () => {
-  const reply = completed();
-  expect((await viewReport(reply)).querySelector('.stored-report')).toBeNull();
-  reply.results[1].answer!.rows[0][1] = '14';
-  reply.results[1].answer!.rows[1][1] = '12';
-  reply.question.answer!.message =
-    '직영점 실적입니다.\n\n|지역|north|east|south|west|\n|---|---|---|---|---|\n|상반기|12|12|12|14|\n|하반기|14|14|14|12|';
-  expect((await viewReport(reply)).querySelector('.stored-report')).toBeNull();
-});
 
 test.each([
   ['exchanged headings', '서울 | 8 | 12'],
@@ -448,19 +485,12 @@ function documented() {
   return results;
 }
 
-function documentPanel(results: Question[], fold = true) {
-  return (
-    <CalculationResults results={results} fold={fold}>
-      <span>집계 표</span>
-    </CalculationResults>
-  );
-}
+const documentPanel = (results: Question[]) => <ResultActions results={results} settled />;
 
-test('review the original passages once, then filter by calculation without opening the tables', async () => {
+test('review the original passages once, then filter by calculation', async () => {
   const user = userEvent.setup();
   render(documentPanel(documented()));
   const button = screen.getByRole('button', { name: '문서 근거 4' });
-  expect(screen.getByText('집계 표')).not.toBeVisible();
   expect(screen.queryByText('N > 2')).toBeNull();
   await user.click(button);
   const modal = screen.getByRole('dialog');
@@ -479,7 +509,6 @@ test('review the original passages once, then filter by calculation without open
   expect(modal.querySelectorAll('.answer-document')).toHaveLength(2);
   expect(modal).toHaveTextContent('N < 2');
   await user.click(screen.getByRole('button', { name: '닫기' }));
-  expect(screen.getByText('집계 표')).not.toBeVisible();
   await user.click(button);
   expect(screen.getByRole('combobox')).toHaveValue('');
 });
@@ -504,14 +533,63 @@ test.each([
   expect(screen.queryByRole('button', { name: /문서 근거/ })).toBeNull();
 });
 
-test('single citations, version conflicts and an unfinished reply stay on the individual cards', () => {
+test('the documents of one result among several are its own, read from the same line', async () => {
+  const results = documented().map((question, i) =>
+    i === 1 ? question : { ...question, answer: { ...question.answer!, evidence: [] } },
+  );
+  const { rerender } = render(documentPanel(results));
+  await userEvent.click(screen.getByRole('button', { name: '문서 근거 2' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('N < 2');
+  expect(screen.queryByRole('combobox')).toBeNull();
+  rerender(
+    documentPanel([results[0], { ...results[1], answer: null, withheld: 'access.narrowed' }]),
+  );
+  expect(screen.queryByText('N < 2')).toBeNull();
+});
+
+test('documents being read stay as they are while other results arrive', async () => {
   const results = documented();
-  const { rerender } = render(documentPanel(results, false));
-  expect(screen.queryByRole('button', { name: /문서 근거/ })).toBeNull();
+  const none = { ...results[2], answer: { ...results[2].answer!, evidence: [] } };
+  const shown = () => screen.getByRole('dialog').querySelectorAll('.answer-document').length;
+  const { rerender } = render(<ResultActions results={[results[0]]} settled={false} />);
+  await userEvent.click(screen.getByRole('button', { name: '문서 근거 1' }));
+  expect(shown()).toBe(1);
+  // One that stands on others, then one that stands on none: neither is put among them.
+  rerender(<ResultActions results={results.slice(0, 2)} settled={false} />);
+  expect(shown()).toBe(1);
+  expect(screen.queryByRole('combobox')).toBeNull();
+  rerender(<ResultActions results={[results[0], results[1], none]} settled />);
+  expect(shown()).toBe(1);
+  await userEvent.click(screen.getByRole('button', { name: '닫기' }));
+  await userEvent.click(screen.getByRole('button', { name: '문서 근거 2' }));
+  expect(shown()).toBe(2);
+  // What is read of a result goes with it at once.
+  rerender(<ResultActions results={[results[2]]} settled />);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('button', { name: '문서 근거 1' })).toBeVisible();
+});
+
+test('the documents are told apart by the numbers and titles their results have', async () => {
+  const headings = new Map([
+    ['east', { place: '02', text: '동부 반품' }],
+    ['west', { place: '04' }],
+  ]);
+  const results = documented().slice(0, 2);
+  render(<ResultActions results={results} settled headings={headings} />);
+  await userEvent.click(screen.getByRole('button', { name: /문서 근거/ }));
+  expect(screen.getAllByRole('option').map((one) => one.textContent)).toEqual([
+    '전체',
+    '02. 동부 반품',
+    `04. ${results[1].question}`,
+  ]);
+});
+
+test('version conflicts stay with the individual results', () => {
+  const results = documented();
+  const { rerender } = render(documentPanel(results));
+  expect(screen.getByRole('button', { name: /문서 근거/ })).toBeVisible();
   const changed = { ...results[0], answer: { ...results[0].answer!, knowledge_version: 2 } };
   rerender(documentPanel([changed, ...results.slice(1)]));
-  expect(screen.queryByRole('button', { name: /문서 근거/ })).toBeNull();
-  rerender(documentPanel([results[0], completed().results[1]]));
   expect(screen.queryByRole('button', { name: /문서 근거/ })).toBeNull();
 });
 
@@ -528,7 +606,7 @@ test('the actual results lead when the reply omits two tables with identical hea
   const { container, rerender } = render(
     <AgentExchange
       exchange={reply}
-      summaryResults={reply.results}
+      explains
       replying={false}
       canEdit={false}
       suggestions={[]}
@@ -586,7 +664,7 @@ test('show two differently scoped single numbers even if the writer only gave th
   const { container } = render(
     <AgentExchange
       exchange={exchange}
-      summaryResults={exchange.results}
+      explains
       suggestions={[]}
       replying={false}
       canEdit={false}
@@ -616,7 +694,7 @@ test('fold only harmless prose spacing in citations, preserving notation and the
   expect(modal.querySelector('blockquote')?.textContent).toBe('Keep  these rows.');
 });
 
-test('keep fields missing from the prose with their own key in a structured report', async () => {
+test('the report has every column of a result, whichever of them the words leave out', async () => {
   const reply = completed();
   reply.results = reply.results.slice(0, 2);
   reply.turn.question_ids = reply.results.map((q) => q.id);
@@ -649,12 +727,13 @@ test('keep fields missing from the prose with their own key in a structured repo
     '| 부산 | 7 |',
   ].join('\n');
   const view = await viewReport(reply);
-  const more = view.querySelector('.report-extra')!;
-  expect(more.querySelector('summary')).toHaveTextContent('담당자');
-  await userEvent.click(more.querySelector('summary')!);
-  expect(more.querySelector('table')).toBeVisible();
-  expect(more.querySelector('table')).toHaveTextContent(/지점담당자서울A-001부산B-310/);
-  expect(view.querySelectorAll('.report-extra')).toHaveLength(1);
+  const [all, stocked] = view.querySelectorAll('.stored-report table');
+  expect(all).toHaveTextContent(/지점담당자매출서울A-00112부산B-31014/);
+  expect(stocked).toHaveTextContent(/지점재고서울4부산7/);
+  // Of the two tables in the words, only the one the report has as it is waits folded.
+  const folds = view.querySelectorAll('.report-explanation details.repeated-table');
+  expect(folds).toHaveLength(1);
+  expect(folds[0].querySelector('summary')).toHaveTextContent('위 결과 02의 표와 같은 내용');
 });
 
 test('when a translated answer is pending, show the results regardless of the source wording', async () => {
@@ -687,12 +766,13 @@ const monthly = '|지점|매출|비용|\n|---|---|---|\n|서부|12|8|\n|동부|1
 const reportBody = (rows: string) =>
   ['지점별 결과입니다.', '## 월계', rows, '## 기준', '전체 지점 기준입니다.'].join('\n\n');
 
-test('a summary can show sibling measures together on the same unique key', async () => {
+test('a table in the words that puts two results together is shown beside both of them', async () => {
   const reply = paired();
   reply.question.answer!.message = reportBody(monthly);
   const view = await viewReport(reply);
-  expect(view.querySelector('.stored-report')).toBeNull();
-  expect(view.querySelector('.report-section table')).toHaveTextContent(/서부128.*동부145/);
+  expect(view.querySelectorAll('.stored-report-result')).toHaveLength(2);
+  expect(view.querySelector('.report-explanation table')).toHaveTextContent(/서부128.*동부145/);
+  expect(view.querySelector('.report-explanation details')).toBeNull();
 });
 
 test.each([
@@ -781,7 +861,7 @@ test('ordinary unscaled counts remain a chart with the exact source integers', a
   ].join('\n\n');
   const view = await viewReport(reply);
   expect(view.querySelector('.report-bars')).toHaveTextContent(/서부12.*동부14/);
-  expect(view.querySelector('.stored-report')).toBeNull();
+  expect(view.querySelector('.stored-report')).toHaveTextContent(/서부12.*동부14/);
 });
 
 test.each(['period', 'group', 'repeat', 'condition'])(

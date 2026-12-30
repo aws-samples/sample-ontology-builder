@@ -1423,6 +1423,48 @@
     --thread-fade: 20px;
     scroll-padding-block: 8px max(8px, var(--thread-fade));
   }
+
+  /* What is written and what sends it share one row under it. */
+  .question-main:has(> .question-thread) {
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .question-thread ~ .question-compose-area {
+    padding-top: 6px;
+  }
+  .question-thread ~ .question-compose-area .question-composer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    border-radius: 16px;
+  }
+  .question-thread ~ .question-compose-area .question-composer > * {
+    grid-column: 1 / -1;
+  }
+  .question-thread ~ .question-compose-area .composer-input {
+    --composer-tallest: 48px;
+    grid-column: 1;
+    padding: 6px 4px 6px 14px;
+  }
+  /* Its hint is one line there, however long, and so is the empty box. */
+  .question-thread ~ .question-compose-area textarea::placeholder,
+  .question-thread ~ .question-compose-area .composer-input:has(:placeholder-shown)::after {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .question-thread ~ .question-compose-area .composer-footer {
+    grid-column: 2;
+    gap: 6px;
+    padding: 6px 8px 6px 0;
+  }
+  .question-thread ~ .question-compose-area .composer-hint {
+    display: none;
+  }
+  /* The model is chosen near the right end there: its list opens leftward. */
+  .question-thread ~ .question-compose-area .model-popover {
+    right: 0;
+    left: auto;
+  }
 }
 
 /* The button back to the end is laid at the head of the thread and sticks from there, as far
@@ -1437,6 +1479,12 @@
 .question-thread:has(> .to-end)::after {
   content: '';
   height: calc(var(--thread-fade) + 16px - var(--thread-gap));
+}
+
+/* Room under a short answer whose first results stand at the top; no row of its own. */
+.thread-room {
+  height: 0;
+  margin-top: calc(-1 * var(--thread-gap));
 }
 
 .question-thread > .to-end {

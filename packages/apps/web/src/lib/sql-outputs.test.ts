@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { sqlOutputs } from './sql-outputs';
+import { sqlOutputs, sqlRows } from './sql-outputs';
 
 const stored = (table: string, column: string) => ({ table, column });
 const COUNTED = 'amount';
@@ -153,4 +153,76 @@ test('a query named after the table it reads, or after itself, does not go round
   ).toEqual([stored('orders', 'id')]);
   const deep = `${'('.repeat(400)}o.id${')'.repeat(400)}`;
   expect(sqlOutputs(`SELECT ${deep} AS id FROM orders o`)).toEqual([null]);
+});
+
+const ALL = Infinity;
+const by = (at: number, lowest = false, placed = false) => ({ at, lowest, placed });
+
+test.each<[string, ReturnType<typeof sqlRows>]>([
+  [
+    'SELECT a AS x, sum(b) AS y FROM t GROUP BY 1 ORDER BY 2 DESC LIMIT 5',
+    { limit: 5, kept: ALL, order: by(1) },
+  ],
+  [
+    'SELECT a AS x, sum(b) AS y FROM t GROUP BY 1 ORDER BY sum(b), a LIMIT 3',
+    { limit: 3, kept: ALL, order: by(1, true) },
+  ],
+  [
+    'WITH q AS (SELECT a, b FROM t) SELECT q.a AS a, q.b AS "B" FROM q ORDER BY q.b DESC NULLS LAST LIMIT 4',
+    { limit: 4, kept: ALL, order: by(1) },
+  ],
+  ['SELECT a AS x, b AS y FROM t ORDER BY b DESC', { limit: ALL, kept: ALL, order: by(1) }],
+  ['SELECT a AS x, b AS y FROM t ORDER BY c DESC LIMIT 5', { limit: 5, kept: ALL, order: null }],
+  ['SELECT * FROM t ORDER BY b DESC LIMIT 5', { limit: 5, kept: ALL, order: null }],
+  ['SELECT a AS x, b AS y FROM t ORDER BY 7 LIMIT 5', { limit: 5, kept: ALL, order: null }],
+  ['SELECT a AS x FROM t GROUP BY 1', { limit: ALL, kept: ALL, order: null }],
+])('how many rows it gives and in what order: %s', (sql, rows) => {
+  expect(sqlRows(sql)).toEqual(rows);
+});
+
+test.each<[string, number]>([
+  ['SELECT a, n FROM (SELECT a, n FROM t ORDER BY n DESC LIMIT 5) ORDER BY a', 5],
+  ['SELECT a, n FROM t WHERE a IN (SELECT a FROM u ORDER BY n LIMIT 7)', 7],
+  ['SELECT a, n FROM (SELECT a, n, RANK() OVER (ORDER BY n DESC) AS rk FROM t) WHERE rk <= 3.0', 3],
+  ['SELECT a, n FROM (SELECT a, n, RANK() OVER (ORDER BY n DESC) rk FROM t) q WHERE q.rk = 1', 1],
+  // The three first of each region.
+  [
+    'WITH q AS (SELECT a, n, ROW_NUMBER() OVER (PARTITION BY region ORDER BY n DESC) AS rn FROM t) SELECT a, n FROM q WHERE rn < 4',
+    4,
+  ],
+  ['SELECT a FROM (SELECT a, NTILE(4) OVER (ORDER BY n) AS q FROM t) WHERE q IN (1, 2)', 1],
+  ['SELECT a FROM (SELECT a, RANK() OVER (ORDER BY n) AS q FROM t) WHERE q > 3', 1],
+  // The newest row of each lift, and no more rows than a screen takes.
+  [
+    'WITH q AS (SELECT a, n, ROW_NUMBER() OVER (PARTITION BY a ORDER BY at DESC) AS rn FROM t) SELECT a, n FROM q WHERE rn = 1',
+    ALL,
+  ],
+  [
+    'SELECT "d0", "m0" FROM (SELECT "d0", "m0", ROW_NUMBER() OVER (ORDER BY "d0" DESC) AS "kept_at" FROM t) AS kept0 WHERE "kept_at" <= 1001 ORDER BY "kept_at" = 1001 DESC, "d0" ASC',
+    1001,
+  ],
+  ['SELECT a, RANK() OVER (ORDER BY n DESC) AS rk FROM t', ALL],
+])('how many of an order it kept on its way: %s', (sql, kept) => {
+  expect(sqlRows(sql)!.kept).toBe(kept);
+});
+
+test('an order by a place in an order, however it is worked out', () => {
+  const ranked = (over: string, order: string, place = 'q.r') =>
+    sqlRows(
+      `WITH q AS (SELECT a, n, RANK() OVER (${over}) AS r FROM t) SELECT q.a AS a, ${place} AS p FROM q ORDER BY ${order} LIMIT 5`,
+    )!.order;
+  expect(ranked('ORDER BY n DESC', 'p')).toEqual(by(1, true, true));
+  expect(ranked('ORDER BY n DESC', '2 DESC', 'CAST(q.r AS INTEGER)')).toEqual(by(1, false, true));
+  // Those of no value apart, all the others are one order; those of each region are not.
+  expect(ranked('PARTITION BY (n IS NULL) ORDER BY n DESC', 'p')).toEqual(by(1, true, true));
+  expect(ranked('PARTITION BY region ORDER BY n DESC', 'p')).toBeNull();
+  expect(ranked('ORDER BY n DESC', 'a')).toEqual(by(0, true));
+});
+
+test('rows it skips, or a query it does not read, are the first of nothing', () => {
+  const skips = { limit: 1, kept: ALL, order: null };
+  expect(sqlRows('SELECT a, n FROM t ORDER BY n DESC OFFSET 5 LIMIT 5')).toEqual(skips);
+  expect(sqlRows('SELECT a, n FROM t ORDER BY n DESC FETCH FIRST 5 ROWS ONLY')).toEqual(skips);
+  expect(sqlRows('SELECT a FROM t LIMIT ALL')).toEqual(skips);
+  for (const sql of ['', 'SELECT count(* FROM t']) expect(sqlRows(sql)).toBeNull();
 });

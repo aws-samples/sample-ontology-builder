@@ -36,6 +36,7 @@ const stands = (format: ColumnFormat) =>
  */
 export function ResultTable({
   className,
+  id,
   labelledBy,
   answer,
   formats,
@@ -51,6 +52,8 @@ export function ResultTable({
 }: {
   /** The host's own frame (how tall it may be). */
   className: string;
+  /** The frame's, for what changes the columns in it. */
+  id?: string;
   labelledBy?: string;
   answer: Answer;
   formats: ColumnFormat[];
@@ -99,6 +102,7 @@ export function ResultTable({
     // Reachable by Tab and scrolled by the arrow keys, its bar hidden or not.
     <div
       ref={frame}
+      id={id}
       className={`result-scroll ${className}`}
       tabIndex={0}
       role="region"

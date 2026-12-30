@@ -19,8 +19,11 @@ HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
 // jsdom does not lay out, so it has no scrolling.
 Element.prototype.scrollIntoView ??= function scrollIntoView() {};
 
-// A draft is kept in localStorage; each test starts without one.
-afterEach(() => localStorage.clear());
+// A draft is kept in the browser's storage; each test starts without one.
+afterEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
 
 // A find or waitFor gives up after this long, not the default second: a full run beside
 // the other packages' suites on a busy machine can take longer than a second to render,

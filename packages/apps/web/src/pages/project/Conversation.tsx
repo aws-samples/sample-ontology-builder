@@ -25,7 +25,6 @@ import { useDraft } from '../../lib/draft';
 import { transientConversationError } from '../../lib/conversation-read';
 import { useModelChoice } from '../../lib/model-choice';
 import { keys } from '../../lib/query-keys';
-import { knowledgeApi } from '../../lib/knowledge';
 import {
   questionsApi,
   type ClarificationBatchItem,
@@ -36,19 +35,22 @@ import type { AnswerTrace } from '../source/knowledge-search';
 import { useKnowledge } from '../../lib/useKnowledge';
 import { useAgentAvailability } from '../../lib/useAgentAvailability';
 import { useAgentWake } from '../../lib/useAgentWake';
-import { AnswerExplorer } from './AnswerExplorer';
+import { AnswerExplorer, DESK_COVERS_PX, type AnswerExplorerTab } from './AnswerExplorer';
 import { documentAnswerPassages } from './document-references';
 import type { SlotActions } from './AnswerSlot';
 import { AgentExchange } from './AgentExchange';
-import { canSummarize } from './CalculationResults';
+import { canSummarize, reportsAll } from './CalculationResults';
 import { RequestResults } from './RequestResults';
-import { orderRequestResults, requestResultGroups } from './request-results';
+import { inQuestionOrder, orderRequestResults, requestResultGroups } from './request-results';
 import { exchangesOf } from './agent-thread';
 import { acknowledgedChoices } from './acknowledged-choices';
 import { clarificationOffer, isPendingClarification } from './clarification-batch';
 import { createConversationProgressIndex } from './conversation-progress';
 import { requestFamilies } from './request-families';
 import { certifiedResults } from './certified-results';
+import { detailedResults, severalResults, shownResults } from './report-results';
+import { ResultsExplorer, useResultItems } from './ResultsExplorer';
+import { useAnswerKnowledge } from './useAnswerKnowledge';
 import { useRequestHosts } from './useRequestHosts';
 import { ChoiceDrafts } from './ChoiceDrafts';
 import { ConversationProgress } from './ConversationProgress';
@@ -62,6 +64,10 @@ import { useSteward } from './StewardDock';
 import { useQuestionLifecycle } from './useQuestionLifecycle';
 import { useAnswerDesk, useArrivalNews } from './useThreadScreen';
 import './conversation-refresh.css';
+
+// What of a result is read: its table, its figures or its line.
+const RESULT_VALUES =
+  '.answer-table-wrap, .report-counts, .answer-figures-box, .answer-figure, .trend';
 
 /**
  * The conversation on the project page: its thread of answers (or, before one, the way to
@@ -168,7 +174,10 @@ export function Conversation({
     Record<string, SubmittedSelection[]>
   >({});
   const selectionBucket = JSON.stringify([choiceOwnerKey, projectId, current]);
-  const exchanges = useMemo(() => exchangesOf(shownThread, turns), [shownThread, turns]);
+  const exchanges = useMemo(
+    () => exchangesOf(shownThread, turns).map((exchange) => inQuestionOrder(exchange, shownThread)),
+    [shownThread, turns],
+  );
   const progressIndex = useMemo(
     () => createConversationProgressIndex(shownThread, turns),
     [shownThread, turns],
@@ -227,40 +236,42 @@ export function Conversation({
   if (placedFamilies.scope !== selectionBucket || inlineFamilies.size !== placedFamilies.ids.size)
     setPlacedFamilies({ scope: selectionBucket, ids: inlineFamilies });
   const placementKey = [...inlineFamilies].sort().join('\0');
-  const { resultGroups, summaries } = useMemo(() => {
-    const groups = requestResultGroups(
+  const { resultGroups, reported, explaining } = useMemo(() => {
+    const byId = new Map(exchanges.map((exchange) => [exchange.question.id, exchange]));
+    // What was asked and answered in one exchange has its report there, watched or read again.
+    // Only a request that went on over several (a choice, a continuation) is put together
+    // under the last of them.
+    const resultGroups = requestResultGroups(
       shownThread,
       turns,
       exchanges,
       progress,
       requestWorking,
       progressIndex,
-    ).filter(
-      (group) => !inlineFamilies.has(progressIndex.familyKey(group.plan.questions[0]) ?? ''),
-    );
-    // One reply may carry its own supporting tables. Keep shared requests and
-    // applied conditions in their original group with their access checks.
-    const groupById = new Map(groups.map((group) => [group.id, group]));
-    const byId = new Map<string, Question[]>();
-    for (const exchange of exchanges) {
-      const { question, results } = exchange;
-      const family = familyLayout.byQuestion.get(question.id);
-      if (family?.owner.id !== question.id || !canSummarize(exchange, family.progress)) continue;
-      const group = groupById.get(question.id);
-      if (group) {
-        if (
-          group.afterId !== question.id ||
-          group.plan.conditions.length ||
-          group.plan.questions.length !== results.length ||
-          !results.every(({ id }) => group.plan.resultIds.has(id))
+    ).filter(({ id, afterId, plan }) => {
+      const own = byId.get(id);
+      return (
+        !inlineFamilies.has(progressIndex.familyKey(plan.questions[0]) ?? '') &&
+        !(
+          own?.turn &&
+          id === afterId &&
+          plan.questions.every((q) => own.results.some((result) => result.id === q.id))
         )
-          continue;
-        byId.set(question.id, group.plan.questions);
-      } else if (inlineFamilies.has(progressIndex.familyKey(question) ?? '')) {
-        byId.set(question.id, results);
-      }
-    }
-    return { summaries: byId, resultGroups: groups.filter(({ id }) => !byId.has(id)) };
+      );
+    });
+    const grouped = new Set(resultGroups.map(({ id }) => id));
+    const reports = exchanges.flatMap((exchange) => {
+      const { id } = exchange.question;
+      const family = familyLayout.byQuestion.get(id);
+      return family?.owner.id === id && !grouped.has(id) && reportsAll(exchange, family.progress)
+        ? [{ id, explains: canSummarize(exchange, family.progress) }]
+        : [];
+    });
+    // Whose own report says that all of it is in, and how many results that is.
+    const reported = new Set(reports.map(({ id }) => id));
+    // Whose reply may draw the figures it explains (AnswerReport).
+    const explaining = new Set(reports.flatMap(({ id, explains }) => (explains ? [id] : [])));
+    return { resultGroups, reported, explaining };
     // The key changes only when another family receives a visible certified result.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -327,11 +338,60 @@ export function Conversation({
       !heldRequestIds.has(q.id) &&
       (q.status === 'answered' || Boolean(documentAnswers.get(q.id)?.length)),
   );
-  const { onDesk, deskOpen, deskTab, deskOpening, deskRow, closeDesk, openDesk } = useAnswerDesk(
-    answered,
-    follow,
-    unfollow,
-  );
+  // An answer made of several results is read one result at a time, and only by those its own
+  // exchange shows now: never another answer's, nor one still to be confirmed.
+  const exchangeOf = (id: string) =>
+    exchanges.find(
+      ({ question, turn, results }) =>
+        question.id === id ||
+        results.some((result) => result.id === id) ||
+        live[question.id]?.ready.some(
+          (event) => event.turn_id === turn?.id && event.part_id === id,
+        ),
+    );
+  const resultsOf = (owner: string) => {
+    const exchange = exchanges.find(({ question }) => question.id === owner);
+    return exchange
+      ? detailedResults(
+          shownResults(exchange, live[owner], heldRequestIds.has(owner)).listed,
+        ).filter(({ id }) => !consolidated.resultIds.has(id))
+      : [];
+  };
+  const {
+    onDesk,
+    results: deskResults,
+    current: deskResult,
+    desk,
+    closeDesk,
+    showResult,
+    showChecks,
+    ...onDeskAct
+  } = useAnswerDesk({ answered, follow, unfollow, resultsOf });
+  // What was pressed to open it: put away, the desk gives it the focus, and the thread, wider
+  // or narrower, keeps it where it was. (A press does not focus a button in every browser.)
+  const pressed = useRef<HTMLElement | null>(null);
+  const openDesk = (id: string, tab?: AnswerExplorerTab, row?: number) => {
+    look(pressed.current);
+    const exchange = exchangeOf(id);
+    const owner = exchange?.question.id;
+    if (
+      exchange &&
+      owner &&
+      owner !== id &&
+      (severalResults(exchange, live[owner]) || heldRequestIds.has(id)) &&
+      resultsOf(owner).some((result) => result.id === id)
+    )
+      onDeskAct.openResults(owner, { id, tab, row });
+    else onDeskAct.openDesk(id, tab, row);
+  };
+  const openResults: NonNullable<SlotActions['openResults']> = (owner, how) => {
+    look(pressed.current);
+    onDeskAct.openResults(owner, how);
+  };
+  const putAway = () => {
+    look(pressed.current);
+    closeDesk();
+  };
   // The turn whose work made the answer on the desk: its own, or the one it was asked in.
   const deskTurn = onDesk
     ? turns.find(
@@ -341,22 +401,24 @@ export function Conversation({
           turn.question_ids.includes(onDesk.id),
       )
     : undefined;
-  const answerVersion = onDesk?.answer?.knowledge_version;
-  const needsAnswerKnowledge =
-    deskOpen &&
-    onDesk?.status === 'answered' &&
-    !readUnavailable &&
-    !onDesk?.withheld &&
-    !onDesk?.cancel_requested &&
-    answerVersion != null &&
-    answerVersion !== knowledge.data?.snapshot.version;
-  const answerKnowledge = useQuery({
-    queryKey: [...keys.knowledge.at(projectId, answerVersion), accessEpoch],
-    queryFn: ({ signal }) => knowledgeApi.version(projectId, answerVersion!, signal),
-    enabled: enabled && needsAnswerKnowledge,
-    staleTime: 5 * 60_000,
-    retry: false,
+  const answerKnowledge = useAnswerKnowledge({
+    projectId,
+    question: onDesk,
+    current: knowledge.data?.snapshot,
+    open: enabled && desk.open && !readUnavailable,
+    accessEpoch,
   });
+  const deskExchange =
+    deskResults && !readUnavailable
+      ? exchanges.find(({ question }) => question.id === desk.owner)
+      : undefined;
+  const read = useResultItems(
+    deskExchange,
+    deskResults,
+    deskExchange && live[deskExchange.question.id],
+    Boolean(deskExchange && heldRequestIds.has(deskExchange.question.id)),
+    knowledge.data?.snapshot,
+  );
   const arrivalBoundary = useMemo(
     () => [projectId, current, accessEpoch],
     [projectId, current, accessEpoch],
@@ -370,11 +432,21 @@ export function Conversation({
     question.answer && question.status === 'answered'
       ? onTrace(new Set(answerTables(question.answer)))
       : undefined;
+  // The answer whose results come in one by one, from the first of them: they are read where
+  // they stand until it is complete.
+  const underWay = exchanges.find(({ question }) => question.status === 'running');
+  const underWayId = underWay?.question.id ?? '';
+  const reporting =
+    underWay &&
+    severalResults(underWay, live[underWayId]) &&
+    shownResults(underWay, live[underWayId], heldRequestIds.has(underWayId)).certified.length > 0;
   // Followed while the reader is at the end; scrolled up, it stays where they read.
   const {
     attach: followThread,
     atEnd,
     toEnd,
+    spacer,
+    look,
   } = useStickToBottom<HTMLDivElement>(
     [
       choiceHost,
@@ -391,6 +463,19 @@ export function Conversation({
     ],
     // A question back that ends the thread is read from its first line, however long it is.
     () => (clarificationBusy || familyLayout.families.at(-1) !== revealFamily ? null : choiceHost),
+    {
+      thread: current,
+      rows: 'data-result-id',
+      values: RESULT_VALUES,
+      report: reporting ? underWayId : undefined,
+      lead: () => {
+        const from = document.querySelector(`[data-turn="${CSS.escape(underWayId)}"]`);
+        const to = from?.querySelector('.stored-report');
+        return from && to ? { from, to } : null;
+      },
+      live: underWay !== undefined,
+      aside: desk.open,
+    },
   );
   const pendingChoiceKey = shownThread
     .filter(isPendingClarification)
@@ -440,7 +525,13 @@ export function Conversation({
     if (ready && question.trim() && !answering) {
       toEnd();
       ask.mutate(question.trim());
+      return true;
     }
+    return false;
+  };
+  // On a phone the desk covers the conversation that the question goes to.
+  const sendFromDesk = (question: string) => {
+    if (send(question) && window.innerWidth <= DESK_COVERS_PX) closeDesk();
   };
   // What a card does, through one stable object: a card is drawn again only when its own
   // question changes, not on every keystroke in the box or every poll of another answer.
@@ -493,6 +584,7 @@ export function Conversation({
   const latest = useRef({
     trace,
     openDesk,
+    openResults,
     send,
     onOpenKnowledge,
     resume: resumeWhenReady,
@@ -503,6 +595,7 @@ export function Conversation({
     latest.current = {
       trace,
       openDesk,
+      openResults,
       send,
       onOpenKnowledge,
       resume: resumeWhenReady,
@@ -515,6 +608,7 @@ export function Conversation({
       trace: (question) => latest.current.trace(question),
       untrace: () => onTrace(null),
       openDesk: (id, tab, row) => latest.current.openDesk(id, tab, row),
+      openResults: (owner, how) => latest.current.openResults(owner, how),
       reply: (id, answer) => latest.current.reply(id, answer),
       replyBatch: (items) => latest.current.replyBatch(items),
       remember: (id, index) => remember.mutate({ id, index }),
@@ -593,7 +687,13 @@ export function Conversation({
           });
         }}
       />
-      <section className="question-main" aria-label={t('page.conversation')}>
+      <section
+        className="question-main"
+        aria-label={t('page.conversation')}
+        onClickCapture={({ target }) => {
+          pressed.current = (target as Element).closest<HTMLElement>('button, summary, a, tr');
+        }}
+      >
         {showReadError ? (
           <div className="question-thread">
             <LoadError error={readError} onRetry={() => void questions.refetch()} />
@@ -674,7 +774,7 @@ export function Conversation({
                 <Fragment key={cards[exchange.question.id] ?? exchange.question.id}>
                   <AgentExchange
                     exchange={exchange}
-                    summaryResults={summaries.get(exchange.question.id)}
+                    explains={explaining.has(exchange.question.id)}
                     holdResults={heldRequestIds.has(exchange.question.id)}
                     ownsRequestProgress={ownsFamily}
                     requestChoosing={ownsFamily && Boolean(family?.progress?.pending.length)}
@@ -751,7 +851,7 @@ export function Conversation({
                     }
                     connection={connections[exchange.question.id]}
                     live={live[exchange.question.id]}
-                    pickedId={onDesk?.id}
+                    pickedId={onDesk?.id ?? deskResult}
                     replying={clarificationBusy}
                     batchReplies={useAgent}
                     replyFailedFor={reply.isError ? reply.variables?.id : undefined}
@@ -767,7 +867,7 @@ export function Conversation({
                         <RequestResults
                           plan={group.plan}
                           proseByResult={resultProse}
-                          pickedId={onDesk?.id}
+                          pickedId={onDesk?.id ?? deskResult}
                           replying={clarificationBusy}
                           canEdit={canEdit}
                           suggestions={suggestions}
@@ -780,6 +880,7 @@ export function Conversation({
                 </Fragment>
               );
             })}
+            <div className="thread-room" aria-hidden="true" ref={spacer} />
             <ToEndButton shown={!atEnd && !hasPendingChoices} onClick={toEnd} />
           </div>
         )}
@@ -807,7 +908,8 @@ export function Conversation({
             status={
               !unread &&
               !readUnavailable &&
-              !(activeFamily && summaries.has(activeFamily.owner.id)) ? (
+              !(activeFamily && reported.has(activeFamily.owner.id)) &&
+              !(reporting && !progress?.pending.length) ? (
                 <ConversationProgress
                   progress={progress}
                   onViewAnswer={(id) => openDesk(id)}
@@ -836,26 +938,50 @@ export function Conversation({
           />
         </div>
       </section>
+      {read && (
+        <ResultsExplorer
+          key={desk.owner}
+          {...read}
+          current={deskResult}
+          view={desk.view}
+          opened={desk}
+          checksFrom={desk.from}
+          opener={pressed}
+          onShow={showResult}
+          onShowChecks={showChecks}
+          onClose={putAway}
+          projectId={projectId}
+          snapshot={knowledge.data?.snapshot}
+          accessEpoch={accessEpoch}
+          progress={
+            deskExchange?.turn && !deskExchange.turn.withheld
+              ? { turn: deskExchange.turn, live: live[deskExchange.question.id] }
+              : undefined
+          }
+          canEdit={canEdit}
+          onAsk={sendFromDesk}
+          onOpenKnowledge={onOpenKnowledge}
+          onCompare={(id) => compare.mutate(id)}
+          onVerify={(id) => verify.mutate(id)}
+          onDiscuss={act.discuss}
+        />
+      )}
       {!readUnavailable && onDesk && (
         <AnswerExplorer
           question={onDesk}
           projectId={projectId}
           documentPassages={documentAnswers.get(onDesk.id)}
-          snapshot={
-            needsAnswerKnowledge ? answerKnowledge.data?.snapshot : knowledge.data?.snapshot
-          }
-          knowledgeLoading={needsAnswerKnowledge && answerKnowledge.isFetching}
-          knowledgeFailed={needsAnswerKnowledge && answerKnowledge.isError}
-          onRetryKnowledge={() => void answerKnowledge.refetch()}
-          onAsk={send}
+          {...answerKnowledge}
+          onAsk={sendFromDesk}
           onOpenKnowledge={onOpenKnowledge}
           onCompare={() => compare.mutate(onDesk.id)}
           onVerify={canEdit ? () => verify.mutate(onDesk.id) : undefined}
-          open={deskOpen}
-          initialTab={deskTab}
-          opening={deskOpening}
-          initialRow={deskRow}
-          onClose={closeDesk}
+          open={desk.open}
+          initialTab={desk.tab}
+          opening={desk.opening}
+          initialRow={desk.row}
+          opener={pressed}
+          onClose={putAway}
           progress={
             deskTurn && !deskTurn.withheld ? { turn: deskTurn, live: live[deskTurn.id] } : undefined
           }

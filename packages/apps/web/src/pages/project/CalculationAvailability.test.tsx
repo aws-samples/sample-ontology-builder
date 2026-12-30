@@ -4,7 +4,8 @@ import { afterEach, expect, test } from 'vitest';
 import i18n from '../../i18n';
 import type { Note } from '../../lib/notes';
 import type { Answer, Question } from '../../lib/questions';
-import { AnswerCard, CalculationResult } from './AnswerCard';
+import { AnswerCard } from './AnswerCard';
+import { CalculationResult } from './CalculationResult';
 import { CalculationPreview } from './CalculationPreview';
 
 afterEach(async () => {

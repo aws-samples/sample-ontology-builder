@@ -199,6 +199,27 @@ test('the panel opens without a modal, restores focus, and supports keyboard res
   opener.remove();
 });
 
+test('opened from a row of a table, it gives the focus back to the table', () => {
+  const props = { question, snapshot, onClose: () => {} };
+  render(
+    <div tabIndex={0} data-testid="table">
+      <table>
+        <tbody>
+          <tr>
+            <td>12</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>,
+  );
+  // A row takes no focus itself: the browser had put it on the table it is in.
+  const pressed = { current: screen.getByRole('row') };
+  const { rerender } = render(<AnswerExplorer {...props} open opener={pressed} />);
+  expect(screen.getByRole('heading', { name: question.question })).toHaveFocus();
+  rerender(<AnswerExplorer {...props} open={false} opener={pressed} />);
+  expect(screen.getByTestId('table')).toHaveFocus();
+});
+
 test('selecting a sorted result preserves its identity and reveals its grouping definition', async () => {
   const ask = vi.fn();
   render(

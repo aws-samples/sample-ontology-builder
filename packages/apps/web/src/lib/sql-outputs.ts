@@ -19,6 +19,7 @@ const TOKEN =
 
 const set = (words: string) => new Set(words.split(' '));
 // Functions that give a number of things, or a place among them.
+const RANKS = set('cume_dist dense_rank ntile percent_rank rank row_number');
 const COUNTS = set(
   'approx_distinct avg cardinality count count_if date_diff dense_rank ntile rank row_number sum',
 );
@@ -232,4 +233,134 @@ export function sqlOutputs(sql: string): SqlOutput[] | null {
     const said = outputOf(query, item.parts, 0);
     return said === 'number' ? null : said;
   });
+}
+
+const number = (part: Part | undefined) =>
+  /^\d+(\.\d+)?$/.test(word(part)) ? Number(word(part)) : NaN;
+
+/** Whether places are told in each group of rows apart (`PARTITION BY id`). Beside rows of no
+ * value, all the others are still one order. */
+function inGroups(rows: Part | undefined): boolean {
+  if (!Array.isArray(rows)) return true;
+  const at = rows.findIndex((part) => word(part) === 'partition');
+  const by = rows[at + 2];
+  const empty = Array.isArray(by) && word(by.at(-2)) === 'is' && word(by.at(-1)) === 'null';
+  return at >= 0 && !empty;
+}
+
+/** What each place in an order (`rank() OVER (…)`) is told among, for those written here. */
+function placesIn(parts: Part[]): (Part | undefined)[] {
+  return parts.flatMap((part, i) => {
+    if (Array.isArray(part)) return placesIn(part);
+    const [given, over, rows] = parts.slice(i + 1, i + 4);
+    return RANKS.has(word(part)) && Array.isArray(given) && word(over) === 'over' ? [rows] : [];
+  });
+}
+
+/** The same for an output, followed to the queries it is worked out in. */
+function placesOf(query: Query, parts: Part[], seen = new Set<Part[]>()): (Part | undefined)[] {
+  if (seen.has(parts)) return [];
+  seen.add(parts);
+  const read = (some: Part[]): (Part | undefined)[] =>
+    some.flatMap((part, i) => {
+      if (Array.isArray(part)) return read(part);
+      if (!isName(part) || Array.isArray(some[i + 1]) || some[i + 1] === '.') return [];
+      const of = some[i - 1] === '.' ? nameOf(some[i - 2]) : null;
+      return query.sources
+        .filter(({ alias }) => of === null || alias === of)
+        .flatMap(({ query: inner }) =>
+          (inner?.items ?? [])
+            .filter((item) => item.name === nameOf(part))
+            .flatMap((item) => placesOf(inner!, item.parts, seen)),
+        );
+    });
+  return [...placesIn(parts), ...read(parts)];
+}
+
+/** Every list of parts in a query, the innermost as well. */
+const lists = (parts: Part[]): Part[][] => [
+  parts,
+  ...parts.flatMap((part) => (Array.isArray(part) ? lists(part) : [])),
+];
+
+/**
+ * How many of the first rows of an order are kept on the way, the fewest: by a LIMIT in a
+ * query it reads, or by the place of a row (`rk <= 5`); Infinity where none are. The first of
+ * each thing (`PARTITION BY id`, `= 1`) is one row read of it, not the first of them all.
+ */
+function firstsKept(parts: Part[]): number {
+  const [, ...inner] = lists(parts);
+  const limits = inner.flatMap((some) =>
+    some.flatMap((part, i) => (word(part) === 'limit' ? [number(some[i + 1])] : [])),
+  );
+  const ranked = [parts, ...inner].flatMap((some) => {
+    const from = some.findIndex((part) => word(part) === 'from');
+    const at = some.findIndex((part) => word(part) === 'select');
+    return at < 0 || from < at
+      ? []
+      : listed(some.slice(at + 1, from)).flatMap((item) => {
+          const places = placesIn(item);
+          return places.length ? [{ name: nameOf(item.at(-1)), each: places.some(inGroups) }] : [];
+        });
+  });
+  const kept = ranked.flatMap(({ name, each }) =>
+    [parts, ...inner].flatMap((some) =>
+      some.flatMap((part, i) => {
+        if (!isName(part) || nameOf(part) !== name) return [];
+        const sign = some
+          .slice(i + 1, i + 3)
+          .filter((one) => ['<', '>', '='].includes(word(one)))
+          .join('');
+        if (!sign) return ['between', 'in'].includes(word(some[i + 1])) ? [1] : [];
+        const rows = number(some[i + 1 + sign.length]);
+        if (each && sign === '=' && rows === 1) return [];
+        return [sign.startsWith('>') ? 1 : rows];
+      }),
+    ),
+  );
+  return Math.min(Infinity, ...[...limits, ...kept].map((rows) => (Number.isNaN(rows) ? 1 : rows)));
+}
+
+export type SqlRows = {
+  /** How many rows it gives at most; Infinity where it does not say. */
+  limit: number;
+  /** The fewest first rows of an order it kept on its way to them; Infinity where none. */
+  kept: number;
+  /** The output its rows are put in order by first. `placed`: itself a place among them all, so
+   * the lowest of it come first whichever way they were ranked. */
+  order: { at: number; lowest: boolean; placed: boolean } | null;
+};
+
+/** Which rows a query gives, and in what order; null where it is not read. */
+export function sqlRows(sql: string): SqlRows | null {
+  const parts = nested(sql);
+  if (!parts?.length) return null;
+  const query = queryOf(parts, new Map());
+  const ends = parts.findLastIndex((part) => word(part) === 'limit');
+  const from = parts.findLastIndex((part) => word(part) === 'order');
+  const limit = ends < 0 ? Infinity : number(parts[ends + 1]);
+  const skips = parts.some((part) => ['offset', 'fetch'].includes(word(part)));
+  const given = { limit: skips || Number.isNaN(limit) ? 1 : limit, kept: firstsKept(parts) };
+  if (!query || skips || query.items.some(isEvery) || from < 0 || word(parts[from + 1]) !== 'by')
+    return { ...given, order: null };
+  const [first = []] = listed(parts.slice(from + 2, ends < from ? undefined : ends));
+  const way = first.findIndex((part) => ['asc', 'desc', 'nulls'].includes(word(part)));
+  const by = way < 0 ? first : first.slice(0, way);
+  const last = by.at(-1);
+  const plain = by.length === 1 || (by.length === 3 && by[1] === '.');
+  const at = /^\d+$/.test(word(by[0]))
+    ? by.length - 1 || Number(word(by[0])) - 1
+    : query.items.findIndex(
+        (item) =>
+          (plain && isName(last) && item.name === nameOf(last)) ||
+          JSON.stringify(item.parts) === JSON.stringify(by),
+      );
+  const places = query.items[at] ? placesOf(query, query.items[at].parts) : [];
+  return {
+    ...given,
+    order:
+      query.items[at] && !places.some(inGroups)
+        ? { at, lowest: word(first[way]) !== 'desc', placed: places.length > 0 }
+        : null,
+  };
 }

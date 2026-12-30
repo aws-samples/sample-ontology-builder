@@ -154,8 +154,10 @@ export type Answer = {
     records_from?: { table: string } | null;
     filters?: ConditionNode[];
     period: { start: string; end: string } | null;
-    /** The first or last n, when the question asked for them. */
-    top?: { n: number; lowest: boolean } | null;
+    /** The first or last n, when the question asked for them, by one of the measures (the
+     * first unless it says which); `offset`: after how many others. */
+    top?: { n: number; lowest: boolean; measure?: number } | null;
+    offset?: number;
     reason: string;
     used_terms?: string[];
     assumed_terms?: { term: string; meaning: string; refers: TermRef[] }[];

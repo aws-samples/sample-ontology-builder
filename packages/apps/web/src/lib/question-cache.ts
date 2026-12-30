@@ -17,13 +17,14 @@ export function newestQuestion(incoming: Question, previous?: Question): Questio
     previous.status === 'cancelled'
   )
     return incoming;
-  if (
-    incoming.revision !== undefined &&
-    previous.revision !== undefined &&
-    incoming.revision < previous.revision
-  )
+  const since =
+    incoming.revision === undefined || previous.revision === undefined
+      ? 0
+      : incoming.revision - previous.revision;
+  if (since < 0) return previous;
+  // A read begun before it settled; written since, it does run again.
+  if (incoming.status === 'running' && previous.status !== 'running' && since === 0)
     return previous;
-  if (incoming.status === 'running' && previous.status !== 'running') return previous;
   if (
     previous.status === 'clarified' &&
     incoming.status === 'needs_clarification' &&

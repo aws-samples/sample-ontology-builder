@@ -4,12 +4,16 @@ import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { request } from '../../lib/api';
+import { useDraft } from '../../lib/draft';
 import type { Question } from '../../lib/questions';
 
 /**
  * "도움이 안 됐어요": a reader's explicit word that an answer did not help, with what was
  * missing if they say. A signal of the gap queue only (gap_queue.py): it changes no
  * answer and no knowledge, and can be taken back.
+ *
+ * What is being written is kept for this tab: an answer put away and opened again, or another
+ * looked at in between, gives it back where it was.
  *
  * `row`: where the words are written, a row of the card's own under its buttons. Laid over
  * them it hid the ones beside it, and on a phone it began outside the screen.
@@ -23,8 +27,10 @@ export function AnswerFeedback({
 }) {
   const { t } = useTranslation('project');
   const reduced = useReducedMotion();
-  const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState('');
+  const [reason, setReason] = useDraft(`knoria-draft:feedback:${question.id}`);
+  // Begun before, it is there to go on with, and takes the focus only once it is asked for.
+  const [open, setOpen] = useState(reason !== '');
+  const [asked, setAsked] = useState(false);
   const [down, setDown] = useState(question.feedback === 'down');
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -71,7 +77,7 @@ export function AnswerFeedback({
           }}
         >
           <input
-            autoFocus
+            autoFocus={asked}
             aria-label={t('gaps.feedback.reason')}
             placeholder={t('gaps.feedback.reason')}
             value={reason}
@@ -94,7 +100,11 @@ export function AnswerFeedback({
         aria-expanded={open}
         title={t('gaps.feedback.down')}
         aria-label={t('gaps.feedback.down')}
-        onClick={() => (down ? send.mutate(true) : setOpen((o) => !o))}
+        onClick={() => {
+          setAsked(true);
+          if (down) send.mutate(true);
+          else setOpen((o) => !o);
+        }}
       >
         <ThumbsDown size={13} aria-hidden="true" />
       </button>

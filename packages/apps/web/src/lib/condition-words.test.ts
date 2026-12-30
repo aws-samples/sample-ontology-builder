@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'vitest';
 import i18n from '../i18n';
-import { besidePeriod, conditionWords } from './condition-words';
+import { besidePeriod, conditionWords, periodOf } from './condition-words';
 
 afterAll(async () => {
   await i18n.changeLanguage('ko');
@@ -98,6 +98,7 @@ describe('a period is said once', () => {
     [[on('>=', '2026-08-01'), on('<=', '2026-08-31')]],
   ])('%j says no more than the period', (conditions) => {
     expect(besidePeriod(conditions, period)).toEqual([]);
+    expect(periodOf([...conditions, on('<>', '취소')])).toEqual(period);
   });
   test('the day of a one-day period', () => {
     const day = { start: '2026-08-31', end: '2026-08-31' };
@@ -112,5 +113,21 @@ describe('a period is said once', () => {
     [[on('between', '2026-08-01', '2026-08-31')], null],
   ])('%j is still said', (conditions, given) => {
     expect(besidePeriod(conditions, given)).toEqual(conditions);
+  });
+  test.each([
+    // Half of one, one of two columns, two at once, and numbers that are no days.
+    [[on('>=', '2026-08-01')]],
+    [[on('>=', '2026-08-01'), { ...on('<', '2026-09-01'), column: 'closed_at' }]],
+    [
+      [
+        on('between', '2026-07-01', '2026-07-31'),
+        { ...on('between', '2026-08-01', '2026-08-31'), column: 'closed_at' },
+      ],
+    ],
+    [[on('>=', '50'), on('<', '60')]],
+    [[on('>=', '202608'), on('<=', '202609')]],
+    [[on('=', '2026-08-31')]],
+  ])('%j keeps to no days of its own', (conditions) => {
+    expect(periodOf(conditions)).toBeNull();
   });
 });

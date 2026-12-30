@@ -16,6 +16,12 @@ export function recountNote(answer: Answer): Note | undefined {
   );
 }
 
+/** The days a plan counted: what the data holds of those asked for, else those themselves. */
+export function countedPeriod(answer: Answer): { start: string; end: string } | null {
+  const { start, end } = recountNote(answer)?.params ?? answer.spec?.period ?? {};
+  return typeof start === 'string' && typeof end === 'string' ? { start, end } : null;
+}
+
 /** What of the period asked for the data holds, and the period counted instead, if any. */
 export function availabilityNotes(answer: Answer): Note[] {
   const recounted = recountNote(answer);

@@ -4,7 +4,26 @@ import { Dialog } from '../../components/Dialog';
 import { SqlView, useFormattedSql } from '../../components/SqlView';
 import './answer-basis.css';
 
-/** An answer's SQL in a window of its own: laid out and marked, and copied from there. */
+/** An answer's SQL laid out and marked, and copied from there. */
+export function SqlText({ sql }: { sql: string }) {
+  const { t } = useTranslation('project');
+  const laid = useFormattedSql(sql);
+  return (
+    <div className="basis-sql">
+      <SqlView sql={sql} />
+      <CopyButton
+        text={laid}
+        said={{
+          copy: t('desk.copySql'),
+          copied: t('desk.copied'),
+          failed: t('desk.copyFailed'),
+        }}
+      />
+    </div>
+  );
+}
+
+/** The same in a window of its own. */
 export function SqlDialog({
   sql,
   open,
@@ -14,23 +33,9 @@ export function SqlDialog({
   open: boolean;
   onClose: () => void;
 }) {
-  const { t } = useTranslation('project');
-  const laid = useFormattedSql(sql);
   return (
     <Dialog open={open} title="SQL" onClose={onClose} className="basis-sql-dialog">
-      {open && (
-        <div className="basis-sql">
-          <SqlView sql={sql} />
-          <CopyButton
-            text={laid}
-            said={{
-              copy: t('desk.copySql'),
-              copied: t('desk.copied'),
-              failed: t('desk.copyFailed'),
-            }}
-          />
-        </div>
-      )}
+      {open && <SqlText sql={sql} />}
     </Dialog>
   );
 }

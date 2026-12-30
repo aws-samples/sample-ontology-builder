@@ -2,7 +2,7 @@ import { FileText } from 'lucide-react';
 import { useContext, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ModelMarkdown, preloadMarkdown } from '../../components/ModelMarkdown';
-import { AnswerReport, ReportResults } from './AnswerReport';
+import { AnswerReport, ExplainedResults } from './AnswerReport';
 import { DrawnTables, UnderDrawnTables } from './RepeatedTables';
 import { locale } from '../../i18n';
 import type { AgentTurn, PublishedAnswerSection } from '../../lib/agentChat';
@@ -105,7 +105,7 @@ export function AgentResponse({
   hostReply?: string;
 }) {
   const { t } = useTranslation('agent');
-  const results = useContext(ReportResults);
+  const explained = useContext(ExplainedResults) !== null;
   const drawn = useContext(DrawnTables).length > 0;
   const language = locale();
   const sameLanguage = !question.response_language || question.response_language === language;
@@ -233,7 +233,7 @@ export function AgentResponse({
         <ModelMarkdown
           key="prose"
           layout={
-            results &&
+            explained &&
             sameLanguage &&
             !running &&
             mode === 'answer' &&

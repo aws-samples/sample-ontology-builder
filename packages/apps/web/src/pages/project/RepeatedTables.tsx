@@ -28,24 +28,38 @@ function repeats(
   );
 }
 
-/** A reply as it was written, but for a table that stands above it already: that one waits
- * behind one line, in its place, and opens there. What is copied is the reply itself. */
-export function WithoutRepeats({ drawn, children }: { drawn: DrawnTable[]; children: ReactNode }) {
+/** The drawn tables a node of a reply writes again; none where it is no table, or its own. */
+export function repeatsOf(node: ReactNode, drawn: DrawnTable[]): DrawnTable[] {
+  const table = plainTable(node);
+  return table ? drawn.filter((one) => repeats(table, one)) : [];
+}
+
+/** A table that stands above its reply already waits behind one line, in its place, and
+ * opens there. */
+export function RepeatedTable({ same, children }: { same: DrawnTable[]; children: ReactNode }) {
   const { t } = useTranslation('agent');
+  const place = same.length === 1 ? same[0].place : undefined;
+  return (
+    <details className="repeated-table">
+      <summary>
+        <Table2 size={14} aria-hidden="true" />
+        <span>{place ? t('report.repeatedAt', { place }) : t('report.repeated')}</span>
+        <ChevronDown size={14} aria-hidden="true" />
+      </summary>
+      {children}
+    </details>
+  );
+}
+
+/** A reply as it was written, but for the tables it repeats. What is copied is the reply. */
+export function WithoutRepeats({ drawn, children }: { drawn: DrawnTable[]; children: ReactNode }) {
   return reportNodes(children).map((node, i) => {
-    const table = plainTable(node);
-    const same = table ? drawn.filter((one) => repeats(table, one)) : [];
+    const same = repeatsOf(node, drawn);
     if (!same.length) return <Fragment key={i}>{node}</Fragment>;
-    const place = same.length === 1 ? same[0].place : undefined;
     return (
-      <details key={i} className="repeated-table">
-        <summary>
-          <Table2 size={14} aria-hidden="true" />
-          <span>{place ? t('report.repeatedAt', { place }) : t('report.repeated')}</span>
-          <ChevronDown size={14} aria-hidden="true" />
-        </summary>
+      <RepeatedTable key={i} same={same}>
         {node}
-      </details>
+      </RepeatedTable>
     );
   });
 }

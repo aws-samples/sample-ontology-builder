@@ -7,6 +7,8 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
+  type RefObject,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ModelMarkdown } from '../../components/ModelMarkdown';
@@ -34,7 +36,7 @@ import { AnswerProcess } from './AnswerProcess';
 import { AnswerBasisContent } from './AnswerBasisDialog';
 import { hasAnswerDetails } from './answer-details';
 import { VerifyAnswer } from './AnswerVerification';
-import { SqlDialog } from './SqlDialog';
+import { SqlDialog, SqlText } from './SqlDialog';
 import { ReviewLoading } from './ReviewLoading';
 import { AnswerDocumentEvidence } from './AnswerDocumentEvidence';
 import { ProgressSection, type AnswerProgress } from './ProgressTimeline';
@@ -67,6 +69,8 @@ type Props = {
   /** The turn that made this answer: how it went heads the process tab (a document
    * answer's evidence), folded unless the desk opened on the process tab. */
   progress?: AnswerProgress;
+  /** What was pressed to open it, which has the focus back once it is put away. */
+  opener?: RefObject<HTMLElement | null>;
 };
 
 export function AnswerExplorer(props: Props) {
@@ -80,20 +84,75 @@ export function AnswerExplorer(props: Props) {
   return <Explorer {...props} />;
 }
 
-/** A nonmodal desk: the conversation and other answers stay usable beside it. */
+/** One answer on the desk. */
 function Explorer(props: Props) {
+  const { t } = useTranslation('project');
+  return (
+    <ExplorerFrame
+      kicker={t('explorer.title')}
+      title={props.question.question}
+      opening={props.opening}
+      opener={props.opener}
+      onClose={props.onClose}
+    >
+      {props.question.status === 'chat' && props.documentPassages?.length ? (
+        <AnswerDocumentEvidence
+          key={props.question.id}
+          question={props.question}
+          passages={props.documentPassages}
+          projectId={props.projectId}
+          progress={
+            props.progress && {
+              ...props.progress,
+              defaultOpen: props.initialTab === 'process',
+              opening: props.opening,
+            }
+          }
+        />
+      ) : (
+        <div className="answer-explorer-page">
+          <ExplorerContent key={props.question.id} {...props} />
+        </div>
+      )}
+    </ExplorerFrame>
+  );
+}
+
+/** In a window this narrow the desk covers the conversation (answer-explorer.css). */
+export const DESK_COVERS_PX = 600;
+
+/**
+ * A nonmodal desk: the conversation and other answers stay usable beside it (over it on a
+ * phone). Its heading and the button that puts it away stay in sight whatever is read in it,
+ * so one press, or Escape, always goes back to where the reader was.
+ */
+export function ExplorerFrame({
+  kicker,
+  title,
+  opening,
+  opener: pressed,
+  onClose,
+  children,
+}: {
+  kicker: ReactNode;
+  title: ReactNode;
+  opening?: number;
+  opener?: RefObject<HTMLElement | null>;
+  onClose: () => void;
+  children: ReactNode;
+}) {
   const { t } = useTranslation('project');
   const { t: common } = useTranslation();
   const [width, setWidth] = useState(560);
   const [viewport, setViewport] = useState(() => window.innerWidth);
-  const mobile = viewport <= 600;
+  const mobile = viewport <= DESK_COVERS_PX;
   const host = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const drag = useRef<{ x: number; width: number } | null>(null);
-  const close = useRef(props.onClose);
+  const close = useRef(onClose);
   useLayoutEffect(() => {
-    close.current = props.onClose;
-  }, [props.onClose]);
+    close.current = onClose;
+  }, [onClose]);
   useEffect(() => {
     const resized = () => setViewport(window.innerWidth);
     window.addEventListener('resize', resized);
@@ -115,10 +174,14 @@ function Explorer(props: Props) {
   // Each opening takes the focus and remembers what to give it back to when put away.
   const opener = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && !host.current?.contains(active)) opener.current = active;
+    // A press gives a button the focus in some browsers only: what was pressed comes first. A
+    // row of a table takes none itself, but the table it is in does.
+    const from = (pressed?.current ?? document.activeElement)?.closest<HTMLElement>(
+      'button, summary, a, input, select, textarea, [tabindex]',
+    );
+    if (from && !host.current?.contains(from)) opener.current = from;
     heading.current?.focus({ preventScroll: true });
-  }, [props.opening]);
+  }, [opening, pressed]);
   useLayoutEffect(
     () => () => {
       if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
@@ -133,7 +196,8 @@ function Explorer(props: Props) {
         document.querySelector('dialog[open]')
       )
         return;
-      if (host.current?.contains(document.activeElement)) {
+      const active = document.activeElement;
+      if (!active || active === document.body || host.current?.contains(active)) {
         event.preventDefault();
         close.current();
       }
@@ -146,6 +210,8 @@ function Explorer(props: Props) {
     <aside
       ref={host}
       className="answer-explorer"
+      // Words pressed in it keep the focus here, so that Escape still puts it away.
+      tabIndex={-1}
       role={mobile ? 'dialog' : undefined}
       aria-modal={mobile || undefined}
       aria-labelledby={id}
@@ -219,38 +285,28 @@ function Explorer(props: Props) {
         <div>
           <span>
             <GitBranch size={16} />
-            {t('explorer.title')}
+            {kicker}
           </span>
           <h2 ref={heading} tabIndex={-1} id={id}>
-            {props.question.question}
+            {title}
           </h2>
         </div>
-        <button type="button" onClick={props.onClose} aria-label={common('close')}>
-          <X size={19} />
+        <button type="button" className="answer-explorer-close" onClick={onClose}>
+          {common('close')}
+          <X size={16} aria-hidden="true" />
         </button>
       </header>
-      {props.question.status === 'chat' && props.documentPassages?.length ? (
-        <AnswerDocumentEvidence
-          key={props.question.id}
-          question={props.question}
-          passages={props.documentPassages}
-          projectId={props.projectId}
-          progress={
-            props.progress && {
-              ...props.progress,
-              defaultOpen: props.initialTab === 'process',
-              opening: props.opening,
-            }
-          }
-        />
-      ) : (
-        <ExplorerContent key={props.question.id} {...props} />
-      )}
+      {children}
     </aside>
   );
 }
 
-function ExplorerContent({
+/** What scrolls what a tab shows: its own box, or in a low window the page around it. */
+const scrollers = (body: HTMLElement | null) => [body, body?.parentElement];
+
+/** An answer's details, read by its tabs: what it says, how it was reached, what it stands on.
+ * `inline`: its SQL is read here too, not in a window over it. */
+export function ExplorerContent({
   question: recordedQuestion,
   initialTab = 'explore',
   initialRow,
@@ -264,7 +320,16 @@ function ExplorerContent({
   knowledgeFailed,
   onRetryKnowledge,
   progress,
-}: Props) {
+  inline = false,
+  intro,
+  tools,
+}: Omit<Props, 'open' | 'onClose' | 'opener'> & {
+  inline?: boolean;
+  /** Said before what each tab shows. */
+  intro?: ReactNode;
+  /** What else can be done with this answer, after its own tools. */
+  tools?: ReactNode;
+}) {
   const { t } = useTranslation('project');
   const language = locale();
   const snapshot = useMemo(
@@ -299,9 +364,13 @@ function ExplorerContent({
   );
   const [direction, setDirection] = useState(1);
   const openers = useRef<(HTMLElement | null)[]>([]);
+  // The query is read from its start, and the tab goes on where it was left for it.
+  const body = useRef<HTMLDivElement>(null);
+  const left = useRef<number[]>([]);
   useLayoutEffect(() => {
     openers.current = [];
-  }, [initialTab, opening]);
+    if (initialRow != null) left.current = [0, 0];
+  }, [initialTab, initialRow, opening]);
   const view = trail.at(-1)!;
   const openView = (next: ExploreView) => {
     if (next === view) return;
@@ -334,9 +403,9 @@ function ExplorerContent({
     setPickedValue(null);
     setSelected(null);
     setTrail(validInitialRow ? ['overview', 'result'] : ['overview']);
-    if (initialRow == null) {
-      setBasisModel(false);
-    }
+    // Asked for one of its rows, that is what it shows, not the query read before.
+    if (initialRow != null) setSqlOpen(false);
+    else setBasisModel(false);
   }
   const showingModel = tab === 'basis' && basisModel;
   const ids = useId();
@@ -369,6 +438,17 @@ function ExplorerContent({
     ),
   ];
   const sql = answer.sql_pretty || answer.sql || '';
+  const sqlShown = inline && sqlOpen && sql !== '';
+  const toggleSql = () => {
+    if (!sqlShown) left.current = scrollers(body.current).map((box) => box?.scrollTop ?? 0);
+    setSqlOpen(!sqlShown);
+  };
+  useLayoutEffect(() => {
+    if (!inline || !left.current.length) return;
+    scrollers(body.current).forEach((box, i) => {
+      if (box) box.scrollTop = sqlShown ? 0 : left.current[i];
+    });
+  }, [inline, sqlShown]);
   const openGraph = () =>
     onOpenKnowledge?.({
       title: question.question,
@@ -422,12 +502,14 @@ function ExplorerContent({
         ))}
       </div>
       <TabList
-        className="answer-explorer-tabs"
+        className={`answer-explorer-tabs${sqlShown ? ' answer-explorer-tabs-aside' : ''}`}
         label={t('explorer.title')}
         idBase={ids}
         tabs={ANSWER_EXPLORER_TABS}
         value={tab}
         onChange={(next) => {
+          if (next !== tab) left.current = [0, 0];
+          setSqlOpen(false);
           setTab(next);
           if (next === 'explore') {
             setTrail(['overview']);
@@ -437,13 +519,21 @@ function ExplorerContent({
         render={(key) => t(key === 'explore' ? 'explorer.explore' : `details.tabs.${key}`)}
       />
       <div
+        ref={body}
         className="answer-explorer-body"
-        data-drilldown={tab === 'explore' || undefined}
+        data-drilldown={(tab === 'explore' && !sqlShown) || undefined}
         role="tabpanel"
         id={panelId(ids, tab)}
         aria-labelledby={tabId(ids, tab)}
       >
-        {tab === 'explore' && (
+        {intro}
+        {sqlShown && (
+          <section className="answer-explorer-sql" aria-label="SQL">
+            <h3>SQL</h3>
+            <SqlText sql={sql} />
+          </section>
+        )}
+        {tab === 'explore' && !sqlShown && (
           <>
             {knowledgeLoading && <ReviewLoading compact label={t('explorer.loadingDefinitions')} />}
             {knowledgeFailed && (
@@ -785,7 +875,7 @@ function ExplorerContent({
             />
           </>
         )}
-        {tab === 'process' && (
+        {tab === 'process' && !sqlShown && (
           <>
             {progress && (
               <ProgressSection key={opening} {...progress} defaultOpen={initialTab === 'process'} />
@@ -797,13 +887,13 @@ function ExplorerContent({
             )}
           </>
         )}
-        {tab === 'basis' && (
+        {tab === 'basis' && !sqlShown && (
           <AnswerBasisContent
             question={{ ...question, answer: recordedAnswer }}
             snapshot={map.snapshot}
             view={{ model: basisModel, onChange: setBasisModel }}
             showActions={false}
-            onShowSql={() => setSqlOpen(true)}
+            onShowSql={toggleSql}
             onOpenGraph={(tables, terms) =>
               onOpenKnowledge?.({ title: question.question, tables, terms })
             }
@@ -818,6 +908,7 @@ function ExplorerContent({
             aria-label={t(showingModel ? 'diorama.hide' : 'diorama.show')}
             title={t(showingModel ? 'diorama.hide' : 'diorama.show')}
             onClick={() => {
+              setSqlOpen(false);
               setTab('basis');
               setBasisModel(!showingModel);
             }}
@@ -859,7 +950,8 @@ function ExplorerContent({
             type="button"
             aria-label={t('basis.showSql')}
             title={t('basis.showSql')}
-            onClick={() => setSqlOpen(true)}
+            aria-pressed={inline ? sqlShown : undefined}
+            onClick={toggleSql}
           >
             <Code2 size={14} />
             SQL
@@ -872,8 +964,9 @@ function ExplorerContent({
             label={t('explorer.tools.save')}
           />
         )}
+        {tools}
       </footer>
-      <SqlDialog sql={sql} open={sqlOpen} onClose={() => setSqlOpen(false)} />
+      {!inline && <SqlDialog sql={sql} open={sqlOpen} onClose={() => setSqlOpen(false)} />}
     </>
   );
 }

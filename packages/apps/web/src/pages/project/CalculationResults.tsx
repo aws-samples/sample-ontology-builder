@@ -1,5 +1,4 @@
-import { ChevronDown, Table2 } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { PanelRightOpen, Table2, TriangleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { pairedTrends } from '../../lib/answer-trend';
 import { resultForm } from './result-form';
@@ -11,44 +10,55 @@ import type { Question } from '../../lib/questions';
 import type { Exchange } from './agent-thread';
 import { assumedNotes, leftOutNotes } from './AnswerAssumptions';
 import { availabilityNotes } from './CalculationAvailability';
-import { noteGroup } from './note-group';
+import type { PlanHeading } from './CurrentCalculation';
+import { checksOf } from './note-group';
 import { DocumentsSay, sharedDocuments } from './DocumentsSay';
 import type { ConversationProgress } from './conversation-progress';
+import { HEEDED_NOTES } from './report-results';
+import type { ResultsView } from './useThreadScreen';
 
-/** A compact report can present the original cells even if the explanation
- * contains no table. A collapsed panel is then only a duplicate of those
- * results, with the detailed evidence and feedback controls. */
-export function canSummarize(
+/** Whether an answer's own report has all there is of its request, each of it settled: none
+ * failed, waits for its reader or could not be confirmed, and none stands in another exchange. */
+export function reportsAll(
   { question, turn, results }: Exchange,
   progress?: ConversationProgress,
-) {
+): progress is ConversationProgress {
+  return Boolean(
+    progress &&
+    !progress.preparing &&
+    !progress.pending.length &&
+    !progress.running.length &&
+    !progress.failed.length &&
+    !progress.cancelled.length &&
+    !progress.unavailable.length &&
+    !progress.unconfirmed.length &&
+    question.status === 'chat' &&
+    question.answer?.message.trim() &&
+    !question.withheld &&
+    !question.projection_scope &&
+    !question.cancel_requested &&
+    turn?.status === 'completed' &&
+    !turn.withheld &&
+    !turn.cancel_requested &&
+    results.length > 1 &&
+    results.length === progress.answered.length + progress.empty.length,
+  );
+}
+
+/** Whether the explanation of an answer may draw its own figures, bars and rank lines
+ * (AnswerReport): every result is whole, checked and told without a reservation, so what the
+ * words say of them can be held to them. */
+export function canSummarize(exchange: Exchange, progress?: ConversationProgress) {
+  const { question, turn, results } = exchange;
   if (
-    !progress ||
-    progress.preparing ||
-    progress.pending.length ||
-    progress.running.length ||
-    progress.failed.length ||
-    progress.cancelled.length ||
-    progress.unavailable.length ||
-    progress.unconfirmed.length ||
-    progress.empty.length ||
-    question.status !== 'chat' ||
-    !question.answer?.message.trim() ||
-    question.withheld ||
-    question.projection_scope ||
-    question.cancel_requested ||
-    turn?.status !== 'completed' ||
-    turn.withheld ||
-    turn.cancel_requested ||
-    results.length < 2 ||
-    results.length !== progress.answered.length ||
+    !reportsAll(exchange, progress) ||
     new Set(results.map((q) => q.id)).size !== results.length ||
     results.some(
       (q) =>
         q.projection_scope ||
         q.project_id !== question.project_id ||
         q.conversation_id !== question.conversation_id ||
-        (q.agent_turn_id && q.agent_turn_id !== turn.id) ||
+        (q.agent_turn_id && q.agent_turn_id !== turn?.id) ||
         q.answer?.knowledge_version !== results[0].answer?.knowledge_version,
     ) ||
     results.some(
@@ -85,110 +95,74 @@ export function canSummarize(
       !leftOutNotes(answer).length &&
       !assumedNotes(answer).length &&
       !availabilityNotes(answer).length &&
-      !answer.notes.some(({ code }) =>
-        [
-          'answer.rows_counted',
-          'answer.rows_uncounted',
-          'answer.truncated',
-          'answer.truncated_newest',
-          'across.figures_unmet',
-          'service.assumed',
-          'join.parent_repeats',
-          'membership.overlap',
-          'membership.unclassified',
-          'membership.subset_totals',
-          'rows_in.partial',
-          'rows_in.period_partial',
-          'rows_in.range_partial',
-          'defined.empty',
-          'condition.holders',
-          'window.rows_partial',
-          'answer.asked_unshown',
-          'document.route_conflict',
-          'document.route_partial',
-          'documents.evidence_partial',
-        ].includes(code),
-      ),
+      !answer.notes.some(({ code }) => HEEDED_NOTES.has(code)),
   );
 }
 
-/** The same result nodes stay mounted from the first checked row through completion.
- * If a reader has already started using them, leave them open. */
-export function CalculationResults({
+/**
+ * One line under a report: the way into its results one by one, how many of what they say is
+ * to be checked, and the documents they stand on. While others are still counted it opens
+ * those there are, without saying how many that will be.
+ */
+export function ResultActions({
   results,
-  fold,
+  settled,
+  headings,
   snapshot,
-  basis,
-  children,
+  onOpen,
 }: {
   results: Question[];
-  fold: boolean;
+  settled: boolean;
+  /** The number and the title each has in the report. */
+  headings?: ReadonlyMap<string, PlanHeading>;
   snapshot?: KnowledgeSnapshot;
-  basis?: ReactNode;
-  children: ReactNode;
+  onOpen?: (view: ResultsView) => void;
 }) {
   const { t } = useTranslation('agent');
   const { t: project } = useTranslation('project');
-  const checks = fold
-    ? results.reduce(
-        (n, item) =>
-          n + (item.answer?.notes.filter((note) => noteGroup(note) === 'check').length ?? 0),
-        0,
-      )
-    : 0;
-  const sources = fold ? sharedDocuments(results, snapshot) : null;
-  const panel = useId();
-  const [open, setOpen] = useState(false);
-  const keepOpen = fold ? undefined : () => setOpen(true);
+  const checks = results.reduce((n, { answer }) => n + checksOf(answer).length, 0);
+  const cited = results.filter(({ answer }) => answer?.evidence?.length);
+  // Of one of them only, they are its own; of several that cannot be put together, each
+  // result's are read with it on the desk.
+  const sources =
+    sharedDocuments(results, snapshot, headings) ??
+    (cited.length === 1
+      ? [{ id: cited[0].id, label: '', evidence: cited[0].answer!.evidence! }]
+      : null);
+  if (!results.length) return null;
   return (
-    <div className={fold ? 'calculation-results' : 'calculation-results-inline'}>
-      {fold && (
-        <div className="calculation-summary">
-          <button
-            type="button"
-            className="calculation-results-toggle"
-            aria-controls={panel}
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-          >
-            <Table2 size={15} aria-hidden="true" />
-            <span>
-              {t(sources ? 'results.tables' : 'results.summary', { count: results.length })}
-            </span>
-            {results.some((item) => item.answer?.engine === 'direct') && (
-              <small>{t('results.direct')}</small>
-            )}
-            {checks > 0 && (
-              <small className="calculation-results-check">
-                {project('answer.notesToCheck', { count: checks })}
-              </small>
-            )}
-            <ChevronDown size={15} aria-hidden="true" />
-          </button>
-          {sources && (
-            <DocumentsSay
-              key={JSON.stringify(
-                results.map((q) => [
-                  q.project_id,
-                  q.conversation_id,
-                  q.id,
-                  q.answer?.knowledge_version,
-                ]),
-              )}
-              sources={sources}
-            />
-          )}
-        </div>
-      )}
-      <div
-        id={panel}
-        hidden={fold && !open}
-        onFocusCapture={keepOpen}
-        onPointerDownCapture={keepOpen}
+    <div className="calculation-summary">
+      <button
+        type="button"
+        className="calculation-results-toggle"
+        aria-haspopup="dialog"
+        onClick={() => onOpen?.('result')}
       >
-        {fold && basis}
-        {children}
-      </div>
+        <Table2 size={15} aria-hidden="true" />
+        <span>
+          {settled
+            ? t(sources ? 'results.tables' : 'results.summary', {
+                count: results.length,
+              })
+            : t('results.open')}
+        </span>
+        <PanelRightOpen size={15} aria-hidden="true" />
+      </button>
+      {results.some((item) => item.answer?.engine === 'direct') && (
+        <small className="calculation-results-path">{t('results.direct')}</small>
+      )}
+      {checks > 0 && (
+        <button
+          type="button"
+          className="calculation-results-check"
+          aria-haspopup="dialog"
+          onClick={() => onOpen?.('checks')}
+        >
+          <TriangleAlert size={14} aria-hidden="true" />
+          {project('answer.notesToCheck', { count: checks })}
+        </button>
+      )}
+      {sources && <DocumentsSay sources={sources} />}
     </div>
   );
 }

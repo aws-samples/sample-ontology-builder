@@ -95,12 +95,15 @@ function passageKey(item: DocumentEvidence) {
 }
 
 type Source = { id: string; label: string; evidence: DocumentEvidence[] };
+/** What each result is headed by where they stand together: its number and its title. */
+type Headings = ReadonlyMap<string, { place: string; text?: string }>;
 
 /** Only combine citations from readable calculations of this exchange and version.
  * The individual result cards remain available if provenance is incomplete. */
 export function sharedDocuments(
   results: Question[],
   snapshot?: KnowledgeSnapshot,
+  headings?: Headings,
 ): Source[] | null {
   const [first] = results;
   if (!first || new Set(results.map((q) => q.id)).size !== results.length) return null;
@@ -122,7 +125,12 @@ export function sharedDocuments(
     if (!evidence.length) continue;
     if (evidence.some((e) => !e.document_id || !Number.isInteger(e.segment) || e.segment < 0))
       return null;
-    sources.push({ id: q.id, label: questionLabels(q.question, snapshot), evidence });
+    const { place, text } = headings?.get(q.id) ?? {};
+    sources.push({
+      id: q.id,
+      label: `${place ?? sources.length + 1}. ${text ?? questionLabels(q.question, snapshot)}`,
+      evidence,
+    });
   }
   return sources.length > 1 ? sources : null;
 }
@@ -170,10 +178,15 @@ type Evidence = { evidence: DocumentEvidence[] } | { sources: Source[] };
 
 export function DocumentsSay(props: Evidence) {
   const { t } = useTranslation('project');
-  const [open, setOpen] = useState(false);
-  const evidence = 'sources' in props ? props.sources.flatMap((s) => s.evidence) : props.evidence;
-  if (!evidence.length) return null;
-  const count = new Set(evidence.map(passageKey)).size;
+  // Opened, it stays on the results it was opened with: those that come in meanwhile are read
+  // the next time, and one that may no longer be read goes at once.
+  const [held, setHeld] = useState<ReadonlySet<string> | null>(null);
+  const sources =
+    'sources' in props ? props.sources : [{ id: '', label: '', evidence: props.evidence }];
+  const read = held ? sources.filter(({ id }) => held.has(id)) : sources;
+  if (held && !read.some((source) => source.evidence.length)) setHeld(null);
+  const count = new Set(sources.flatMap((source) => source.evidence).map(passageKey)).size;
+  if (!count) return null;
   const label = t('answer.documentsSay');
   return (
     <>
@@ -181,20 +194,20 @@ export function DocumentsSay(props: Evidence) {
         type="button"
         className="answer-documents-toggle"
         aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
+        onClick={() => setHeld(new Set(sources.map(({ id }) => id)))}
       >
         <FileText size={14} aria-hidden="true" />
         <span>{label}</span> <span className="answer-notes-count">{count}</span>
       </button>
       <Dialog
-        open={open}
+        open={held !== null}
         title={label}
-        onClose={() => setOpen(false)}
+        onClose={() => setHeld(null)}
         className="answer-documents-dialog"
       >
         <DocumentPassages
-          evidence={evidence}
-          sources={'sources' in props ? props.sources : undefined}
+          evidence={read.flatMap((source) => source.evidence)}
+          sources={read.length > 1 ? read : undefined}
         />
       </Dialog>
     </>
@@ -237,9 +250,9 @@ function DocumentPassages({
           <span>{agent('results.filter')}</span>
           <select value={current?.id ?? ''} onChange={(e) => select(e.target.value)}>
             <option value="">{agent('results.all')}</option>
-            {sources.map(({ id, label }, index) => (
+            {sources.map(({ id, label }) => (
               <option key={id} value={id}>
-                {index + 1}. {label}
+                {label}
               </option>
             ))}
           </select>

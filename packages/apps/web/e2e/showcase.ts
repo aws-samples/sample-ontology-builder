@@ -763,10 +763,16 @@ export const knowledgePage = (options: { json: unknown }) => ({
   },
 });
 
-export async function showcase(page: Page, projectId: string, { review = false } = {}) {
+/** `tables`: more of them in the project's knowledge, for a test that asks about its own. */
+export async function showcase(
+  page: Page,
+  projectId: string,
+  { review = false, tables: more = [] as typeof tables } = {},
+) {
   const json = (data: unknown) => ({ json: data });
   const at = (path: string) => `**/api/projects/${projectId}${path}`;
-  const snapshot = review ? showcaseReviewSnapshot : showcaseSnapshot;
+  const known = review ? showcaseReviewSnapshot : showcaseSnapshot;
+  const snapshot = { ...known, tables: [...known.tables, ...more] };
   await page.route(at('/knowledge/pages'), (r) =>
     r.fulfill(knowledgePage(json({ version: versions[0], snapshot }))),
   );
