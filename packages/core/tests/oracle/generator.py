@@ -6292,7 +6292,8 @@ def joined_day_example(c: Chooser, kind: str | None = None, shape: str | None = 
 # of a date of their own as well, or cut by the day they were loaded; heads cut by day, met whole
 # or each by the line's own day; a table of dates two ways lead to, one written; the period of an
 # inner query; one moved back; beside their heads' own figures again, whatever date they have, the
-# way to their head named with the period's date; and each refusal, by both.
+# way to their head named with the period's date; lines of no date along a trend of their heads'
+# (across.of_parent, D77), in a period or in none; and each refusal, by both.
 PARENT_DATE_KINDS = (
     "grammar",
     "undated",
@@ -6305,6 +6306,7 @@ PARENT_DATE_KINDS = (
     "shifted",
     "refused",
     "named",
+    "along",
 )
 HEADS, LINES = "o.heads", "o.lines"
 HEAD_IDS = ["h1", "h2", "h3", "h4", "h5"]
@@ -6650,8 +6652,8 @@ def _lines_refused(c: Chooser) -> Example:
         spec["period"] = _dated_by_parent(c, ColumnRef(table=HEADS, column="base_dt"))
     elif why == "cut_state":
         w = lines_world(c, cut="snapshot", loaded=c.chance(0.5))
-    elif why == "no_date":  # lines met on the heads' day, of which they have none of their own
-        w = lines_world(c)
+    elif why == "no_date":  # lines met on the day of heads that are kept by the day
+        w = lines_world(c, cut=c.pick(["dimension", "dictionary"]))
         spec["measures"].append(Measure(table=HEADS, aggregation="count", label="주문"))
         spec["dimensions"] = [
             Dimension(table=HEADS, column="paid_on", label="기간", time_grain="month")
@@ -6704,7 +6706,8 @@ def parent_date_example(c: Chooser, kind: str | None = None) -> Example:
         elif loaded:
             own.append((LINES, "load_dt"))
         named = on_heads.model_copy(update={"via": [w.snapshot.joins[0].id]})
-        spec["period"] = _dated_by_parent(c, {"beside": on_heads, "named": named}.get(kind))
+        said = {"beside": on_heads, "named": named, "along": on_heads}
+        spec["period"] = _dated_by_parent(c, said.get(kind))
     spec["measures"] = [_line_figure(c)]
     if kind == "inner":
         each = c.pick(
@@ -6739,7 +6742,7 @@ def parent_date_example(c: Chooser, kind: str | None = None) -> Example:
             rate = Derived(op=c.pick(["change_rate", "difference"]), of=0, other=1)
             spec["measures"].append(Measure(label="증감", derive=rate))
         spec["dimensions"] = [d for d in _line_groups(c, most=1) if not d.time_grain]
-    elif kind in ("beside", "named"):
+    elif kind in ("beside", "named", "along"):
         heads = c.pick(
             [
                 Measure(table=HEADS, aggregation="count", label="주문"),
@@ -6757,10 +6760,13 @@ def parent_date_example(c: Chooser, kind: str | None = None) -> Example:
             Dimension(table=PLAYERS, column="country", label="국가"),
         ]
         spec["dimensions"] = c.subset(both, 0, 2)
-        if kind == "named" and c.chance(0.5):  # along the one date both are read by
+        if kind == "along" or (kind == "named" and c.chance(0.5)):
+            # Along the one date both are read by.
             grain = c.pick(["month", "week", "day"])
             along = Dimension(table=HEADS, column="paid_on", label="기간", time_grain=grain)
             spec["dimensions"] = [along, *spec["dimensions"][:1]]
+            if kind == "along" and c.chance(0.5):
+                del spec["period"]
         elif own and kind == "beside" and c.chance(0.5):
             day_kept = c.pick([(HEADS, "paid_on"), (LINES, "made_on")])
             grain = c.pick(["month", "week", "day"])
@@ -6784,8 +6790,8 @@ def parent_date_example(c: Chooser, kind: str | None = None) -> Example:
 
 
 def _dated_on(spec: dict[str, Any]) -> str:
-    period = spec["over"].period if "over" in spec else spec["period"]
-    return f"{period.column.table}.{period.column.column}"
+    period = spec["over"].period if "over" in spec else spec.get("period")
+    return f"{period.column.table}.{period.column.column}" if period else "none"
 
 
 # Definition table over.inner_cut: the inner query a question of its own. Figures of two

@@ -460,8 +460,8 @@ no date of their own):
 - 815496e3b749d1a8 and ad193d4edca1fe02: orders cut by day and not joined day by day, so
   read on their newest day. The partition's own date of a register kept whole, and any date
   of a table of events, would count that one day alone: `period.column_one_day`.
-- 0f6d2cbbbc404927: orders and fees by month of payment. A table with no date is not laid
-  on another's axis (`period.no_time`).
+- 0f6d2cbbbc404927: orders and fees by month of payment. The fees have no date, so each is
+  of the month its order was paid in, as where the fees are asked alone (D77).
 - 72d2d4ceaaeaa7f8: `fill` over the months of the order's date. The calendar is of the
   counted rows' own date (`plan.unplanned`).
 

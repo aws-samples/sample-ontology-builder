@@ -986,6 +986,15 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # each belongs to: the lines of the slips a later one took the place of. A line that says no slip
 # is of neither (D8). Where no row of the table names another, it is whether that slip is there.
 
+# D77 (definition table across.of_parent) A bucket of a counted table's date reads each other figure
+# by a date of its own table (D12). A table that has no date, each of whose rows belongs to one row
+# of the table the bucket is of by the one way there, is read by the date of that row: the fees of
+# the orders by the month their order was paid, beside the orders of each month, as they are where
+# they are asked by themselves. A fee of no order, or of an order never paid, is of no month. A
+# table of several dates, none of them said, is not read so (which of them is meant is not known),
+# nor one whose way goes to a table kept by the day (it is met on its newest day alone). A calendar
+# over it (a fill, a figure read back or added up along the bucket) is not covered.
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -6565,7 +6574,9 @@ def _own_bucketed(data: Data, dims: list[DimRead], t_i: int, figures: list[Figur
         bucketed = {
             _bucketed_by(data, dr, f)
             for f in figures
-            if _with_their_rows(data, dr, f) or _own_time_column(data, dr, f)
+            if _with_their_rows(data, dr, f)
+            or _of_its_rows(data, dr, f)
+            or _own_time_column(data, dr, f)
         }
     return any(
         i != t_i and r.kind == "plain" and (r.dim.table, r.dim.column, tuple(r.dim.via)) in bucketed
@@ -9155,7 +9166,9 @@ def aggregated_answer(ctx: Context) -> Answer:
     # (a bucket on another date than a figure's is not a calendar of its data); a figure
     # read back walks it to compute, and adds no row before the period.
     own_times = t_i is not None and all(
-        _bucket_column(dims[t_i], f, data.readings) == f.time for f in groups_of
+        _bucket_column(dims[t_i], f, data.readings) == f.time
+        and not _of_its_rows(data, dims[t_i], f)
+        for f in groups_of
     )
     spine = t_i is not None and (fill or (own_times and "spine_fill_only" not in data.readings))
     if t_i is not None and dims[t_i].dim.table == "over":
@@ -9222,8 +9235,11 @@ def aggregated_answer(ctx: Context) -> Answer:
             and dims[t_i].kind == "own_time"
             and (ctx.period or calendar_walked)
         ):
+            of_its_rows = _of_its_rows(data, dims[t_i], f)
+            if calendar_walked and of_its_rows:
+                raise uncovered("spine.other_column", f.table)  # as over any date not its own
             need_time(f)
-            theirs = _with_their_rows(data, dims[t_i], f)
+            theirs = _with_their_rows(data, dims[t_i], f) or of_its_rows
             if not theirs and _bucket_column(dims[t_i], f, data.readings) is None:
                 need_own_time(f)  # counted by its parent's date (D54), and met on none
             if calendar_walked and _bucket_column(dims[t_i], f, data.readings) != f.time:
@@ -9271,7 +9287,9 @@ def aggregated_answer(ctx: Context) -> Answer:
 
     def on_time(f: Figure) -> bool:
         """The time bucket groups this figure by its own time column."""
-        return t_i is not None and _bucket_column(dims[t_i], f, data.readings) == f.time
+        if t_i is None or _of_its_rows(data, dims[t_i], f):
+            return False
+        return _bucket_column(dims[t_i], f, data.readings) == f.time
 
     def lookback(key: tuple, f: Figure) -> bool:
         if not calendar_walked or not on_time(f) or ctx.period is None or key[t_i] is None:
@@ -9758,11 +9776,30 @@ def _with_their_rows(data: Data, dr: DimRead, f: Figure) -> bool:
     return True
 
 
+def _of_its_rows(data: Data, dr: DimRead, f: Figure) -> bool:
+    """D77: whether a bucket of another counted table's date groups the rows of a table that has no
+    date by that of the row each belongs to there."""
+    of = dr.dim.table
+    dated = f.own_date or f.grouped_on is not None or f.time_ambiguous
+    if dr.kind != "own_time" or of is None or of == f.table or dated:
+        return False
+    try:
+        chain = data.path(f.table, of)
+    except Undefined:
+        return False
+    return bool(chain) and not any(
+        data.table(j.parent_table).temporal_partition_keys for j in chain
+    )
+
+
 def _bucketed_by(data: Data, dr: DimRead, f: Figure) -> tuple[str, str, tuple[str, ...]]:
     """The column an own-time bucket groups a figure's rows by, with the way to it from them."""
     if _with_their_rows(data, dr, f):
         assert isinstance(f.time, ParentDate)
         return f.time.table, f.time.column, f.time.via
+    if _of_its_rows(data, dr, f):
+        assert dr.dim.table is not None and dr.dim.column is not None
+        return dr.dim.table, dr.dim.column, ()
     return f.table, _own_time_column(data, dr, f) or need_own_time(f), ()
 
 

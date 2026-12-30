@@ -1167,8 +1167,9 @@ def test_what_a_subject_s_rows_come_to_made_of_figures_answers_as_the_interprete
 def test_a_period_on_the_date_of_the_row_each_belongs_to_answers_as_the_interpreter_counts(kind):
     """Definition table period.parent (D54): lines counted by the day of the head each belongs
     to, or of its player; beside their heads' own figures, with dates of their own to be grouped
-    by, cut by day on either side, by one of two ways, in an inner query, moved back; 0 only where
-    both tables' data holds a day of the period; its refusals refused by both."""
+    by, cut by day on either side, by one of two ways, in an inner query, moved back; lines of no
+    date along a trend of their heads' (D77); 0 only where both tables' data holds a day of the
+    period; its refusals refused by both."""
     kinds: Counter = Counter()
     wrong = []
     n = max(200, N // 10)

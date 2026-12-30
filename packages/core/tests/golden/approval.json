@@ -77565,13 +77565,233 @@
     "today_is": "2026-12-03"
    },
    "expect": {
-    "refusal": {
-     "code": "period.no_time",
-     "params": {
-      "measure": "-",
-      "table": "수수료"
+    "head": [],
+    "notes": [
+     {
+      "code": "period.on",
+      "params": {
+       "column": "주문.결제일"
+      },
+      "text": "기간은 주문.결제일 기준으로 셌습니다."
      },
-     "text": "-: 수수료에는 날짜가 없어 기간을 걸 수 없습니다."
+     {
+      "code": "across.met_along",
+      "params": {
+       "tables": "주문, 수수료",
+       "breakdown": "월"
+      },
+      "text": "주문, 수수료의 수치를 각각 집계해 월 기준으로 맞췄습니다. 한쪽에 행이 없는 기간의 건수·합계는 0이고, 다른 값은 빈칸입니다."
+     }
+    ],
+    "basis": [
+     {
+      "code": "period.range",
+      "params": {
+       "start": "2026-06-01",
+       "end": "2026-08-31"
+      },
+      "text": "2026-06-01~2026-08-31 기준입니다."
+     }
+    ],
+    "explain": "Sort keys: d0 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last\n      Project outputs: d0 DATE, m0 BIGINT, m1 BIGINT\n        Meet on: d0; empty: m0: 0 where a part has no row, m1: 0 where a part has no row\n          Project outputs: d0 DATE, m0 BIGINT\n            Aggregate grain: d0=month(d.heads.paid_on) <- dimensions[0]; measures: m0=count(*) by d.heads.paid_on <- measures[0]\n              Filter scope: row; predicate: d.heads.paid_on in 2026-06-01~2026-08-31  <- period\n                Scan table: d.heads; days: notsnapshot; reads: d.heads\n          Project outputs: d0 DATE, m1 BIGINT\n            Aggregate grain: d0=month(d.heads.paid_on) <- dimensions[0]; measures: m1=sum(d.fees.fee) by d.heads.paid_on <- measures[1]\n              Filter scope: row; predicate: d.heads.paid_on in 2026-06-01~2026-08-31  <- period\n                JoinN1 table: d.heads; on: head_id = id; evidence: {'coverage': None, 'parent_unique': None, 'beaten': []}; reads: d.heads\n                  Scan table: d.fees; days: notsnapshot; reads: d.fees",
+    "explain_json": {
+     "node": "Sort",
+     "source": [],
+     "keys": [
+      "d0 asc nulls last"
+     ],
+     "first": "the row read beyond those shown",
+     "input": {
+      "node": "Limit",
+      "source": [],
+      "n": 1001,
+      "offset": 0,
+      "input": {
+       "node": "Sort",
+       "source": [],
+       "keys": [
+        "d0 desc nulls last"
+       ],
+       "input": {
+        "node": "Project",
+        "source": [],
+        "outputs": [
+         {
+          "name": "d0",
+          "label": "월",
+          "type": "DATE",
+          "value": "d0"
+         },
+         {
+          "name": "m0",
+          "label": "주문 수",
+          "type": "BIGINT",
+          "value": "m0"
+         },
+         {
+          "name": "m1",
+          "label": "수수료",
+          "type": "BIGINT",
+          "value": "m1"
+         }
+        ],
+        "input": {
+         "node": "Meet",
+         "source": [],
+         "on": [
+          "d0"
+         ],
+         "empty": [
+          "m0: 0 where a part has no row",
+          "m1: 0 where a part has no row"
+         ],
+         "ratios": [],
+         "parts": [
+          {
+           "node": "Project",
+           "source": [],
+           "outputs": [
+            {
+             "name": "d0",
+             "label": "월",
+             "type": "DATE",
+             "value": "d0"
+            },
+            {
+             "name": "m0",
+             "label": "주문 수",
+             "type": "BIGINT",
+             "value": "m0"
+            }
+           ],
+           "input": {
+            "node": "Aggregate",
+            "source": [],
+            "grain": [
+             {
+              "name": "d0",
+              "column": "d.heads.paid_on",
+              "grain": "month",
+              "source": [
+               "dimensions[0]"
+              ]
+             }
+            ],
+            "measures": [
+             {
+              "name": "m0",
+              "label": "주문 수",
+              "aggregation": "count",
+              "target": "*",
+              "additivity": "additive",
+              "source": [
+               "measures[0]"
+              ],
+              "time": "d.heads.paid_on"
+             }
+            ],
+            "input": {
+             "node": "Filter",
+             "source": [
+              "period"
+             ],
+             "scope": "row",
+             "predicate": "d.heads.paid_on in 2026-06-01~2026-08-31",
+             "input": {
+              "node": "Scan",
+              "source": [],
+              "table": "d.heads",
+              "days": "notsnapshot",
+              "reads": [
+               "d.heads"
+              ]
+             }
+            }
+           }
+          },
+          {
+           "node": "Project",
+           "source": [],
+           "outputs": [
+            {
+             "name": "d0",
+             "label": "월",
+             "type": "DATE",
+             "value": "d0"
+            },
+            {
+             "name": "m1",
+             "label": "수수료",
+             "type": "BIGINT",
+             "value": "m1"
+            }
+           ],
+           "input": {
+            "node": "Aggregate",
+            "source": [],
+            "grain": [
+             {
+              "name": "d0",
+              "column": "d.heads.paid_on",
+              "grain": "month",
+              "source": [
+               "dimensions[0]"
+              ]
+             }
+            ],
+            "measures": [
+             {
+              "name": "m1",
+              "label": "수수료",
+              "aggregation": "sum",
+              "target": "d.fees.fee",
+              "additivity": "additive",
+              "source": [
+               "measures[1]"
+              ],
+              "time": "d.heads.paid_on"
+             }
+            ],
+            "input": {
+             "node": "Filter",
+             "source": [
+              "period"
+             ],
+             "scope": "row",
+             "predicate": "d.heads.paid_on in 2026-06-01~2026-08-31",
+             "input": {
+              "node": "JoinN1",
+              "source": [],
+              "table": "d.heads",
+              "on": [
+               "head_id = id"
+              ],
+              "evidence": {
+               "coverage": null,
+               "parent_unique": null,
+               "beaten": []
+              },
+              "reads": [
+               "d.heads"
+              ],
+              "input": {
+               "node": "Scan",
+               "source": [],
+               "table": "d.fees",
+               "days": "notsnapshot",
+               "reads": [
+                "d.fees"
+               ]
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     }
     }
    },
    "features": [
