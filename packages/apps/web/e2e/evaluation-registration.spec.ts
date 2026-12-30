@@ -4,6 +4,7 @@ import { showcase } from './showcase';
 import type { RegistrationDraft, RegistrationSession } from '../src/lib/evaluation-imports';
 import { newCheck } from '../src/pages/evaluation/reference-form';
 import type { ReferenceCase } from '../src/lib/evaluations';
+import { wheelToEdge } from './wheel';
 
 const NAME = 'e2e evaluation registration';
 let project = '';
@@ -503,7 +504,7 @@ test('long conversations keep the composer visible and preserve the place being 
     // Up as a reader goes, by the wheel: what was sent is still being laid out, and a jump
     // no one's hand made can be overtaken by the thread following its own end.
     await thread.hover();
-    await page.mouse.wheel(0, -100_000);
+    await wheelToEdge(page, thread, 'up');
     await expect(dialog.getByRole('button', { name: '맨 아래로', exact: true })).toBeVisible();
     release();
     await expect(

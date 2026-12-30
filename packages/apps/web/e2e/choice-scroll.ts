@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { wheelToEdge } from './wheel';
 
 /** Exercise real navigation and body scrolling without auto-scrolling the footer. */
 export async function expectChoiceThreadScroll(
@@ -147,10 +148,7 @@ export async function expectChoiceThreadScroll(
     await expect.poll(bodyTop).toBeLessThan(beforeUp);
     await contentNotCovered();
     await overPanel();
-    await page.mouse.wheel(0, 10_000);
-    await expect
-      .poll(() => panel.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
-      .toBeLessThanOrEqual(2);
+    await wheelToEdge(page, panel, 'down');
     await expect
       .poll(async () => Math.abs((await thread.evaluate((node) => node.scrollTop)) - threadTop))
       .toBeLessThanOrEqual(1);

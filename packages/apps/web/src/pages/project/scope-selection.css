@@ -110,6 +110,8 @@
   flex: 1 1 0;
   overflow-x: hidden;
   overflow-y: auto;
+  /* The first and the last of it, reached with the keyboard, come with the space beside them. */
+  scroll-padding-block: 16px 24px;
   overscroll-behavior-y: auto;
   scrollbar-gutter: stable;
   scrollbar-width: thin;

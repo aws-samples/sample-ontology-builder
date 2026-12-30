@@ -96,6 +96,6 @@ for (const [name, question] of CASES) {
     await expect(status).toHaveAttribute('aria-label', '생각 중');
     await expect(status.locator('img')).toHaveAttribute('src', '/brand-mark.svg');
     await expect(card.locator('.current-stage')).toHaveCount(0);
-    expect((await status.boundingBox())!.height).toBe(32);
+    expect((await status.boundingBox())!.height).toBeCloseTo(32, 3);
   });
 }

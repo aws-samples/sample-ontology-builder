@@ -6,6 +6,8 @@ import { oneAnswer } from './one-answer';
 
 const NAME = 'e2e answer copy';
 const made: string[] = [];
+// Only Chromium lets a test read what was copied.
+test.skip(({ browserName }) => browserName !== 'chromium');
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 test.afterEach(async ({ request }) => {
   for (const id of made.splice(0))

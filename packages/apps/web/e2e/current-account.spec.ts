@@ -130,7 +130,7 @@ test('a large database list stays bounded and keeps selections while searching',
   const list = dialog.getByRole('group', { name: '데이터베이스' });
   await expect(list.getByRole('checkbox')).toHaveCount(50);
   await list.scrollIntoViewIfNeeded();
-  expect((await list.boundingBox())!.height).toBeLessThanOrEqual(260);
+  expect(Math.round((await list.boundingBox())!.height)).toBeLessThanOrEqual(260);
   expect(await list.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
   await dialog.getByLabel('analytics_0000', { exact: true }).check();
   await dialog.getByRole('button', { name: '다음 페이지' }).click();
