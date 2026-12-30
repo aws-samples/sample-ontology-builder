@@ -475,6 +475,44 @@ def test_each_reader_reads_the_answer_as_its_path_wrote_it():
     assert payload("sql") == {}
 
 
+def _counted(**more):
+    count = {"table": "db.orders", "aggregation": "count", "label": "orders"}
+    return QuerySpec.model_validate({"answerable": True, "measures": [count], **more})
+
+
+BY_SHOP = [{"table": "db.orders", "column": "shop", "label": "Shop"}]
+
+
+@pytest.mark.parametrize(
+    "spec, sql, told",
+    [
+        (_counted(dimensions=BY_SHOP), "", True),
+        (_counted(dimensions=BY_SHOP, top={"n": 3}), "", True),
+        (_counted(dimensions=BY_SHOP, top={"n": 1}), "", False),  # the first of them alone
+        (_counted(), "", False),
+        (_counted(dimensions=BY_SHOP, measures=[]), "", False),  # a list of shops, no figure
+        (None, "SELECT shop, COUNT(*) FROM db.orders GROUP BY shop", True),
+        (
+            None,
+            "WITH a AS (SELECT shop, COUNT(*) n FROM db.orders GROUP BY 1) SELECT * FROM a",
+            True,
+        ),
+        (None, "SELECT COUNT(*) FROM db.orders", False),
+        (None, "not sql at all (", False),
+    ],
+)
+def test_an_answer_broken_down_says_how_one_number_of_all_of_it_is_answered(spec, sql, told):
+    """ "How many of them are new?", after the sites of each type: each type's was shown again,
+    and no row said how many. A request after any other answer is as it was, to the byte."""
+    before = PreviousAnswer(
+        question="q", engine="direct" if sql else "queryspec", sql=sql, spec=spec
+    )
+    with following(before):
+        for reader in ("spec", "sql", "sparql"):
+            assert ("broken_down" in payload(reader)["previous_answer"]) == told
+        assert "broken_down" not in payload("review")["previous_answer"]
+
+
 def test_the_path_that_wrote_it_is_asked_first():
     paths = [Path("ontop", lambda *_: None), Path("direct", lambda *_: None)]
     assert [p.engine for p in preferred(paths)] == ["ontop", "direct"]
