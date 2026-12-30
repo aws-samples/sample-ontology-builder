@@ -126,6 +126,71 @@ def test_only_the_sentence_goes_where_none_has_a_space_after_it():
     assert shown("매출을 셌습니다.누적은 derive로 구했습니다.") == "매출을 셌습니다."
 
 
+def test_a_name_of_several_words_is_the_catalog_s_and_none_of_the_spec_s():
+    """ "Invoice count" is a metric's name, though count is one of the spec's words."""
+    from core.knowledge.model import TextForm
+
+    def form(label):
+        return TextForm(label=label, origin="generated", basis="b")
+
+    sums = {"ja": form("請求書の件数"), "ko": form("청구서 수")}
+    column = SALES.columns[1].model_copy(update={"label": "Filters used", "i18n": {}})
+    table = SALES.model_copy(update={"label": "Orders", "columns": [column], "i18n": {}})
+    metric = REVENUE.model_copy(update={"label": "Invoice count", "i18n": sums})
+    known = SNAPSHOT.model_copy(
+        update={"base_language": "en", "tables": [table], "metrics": [metric]}
+    )
+    for text, wanted in (
+        (
+            "指標「Invoice count」を使いました。CRN は含めていません。",
+            "指標「請求書の件数」を使いました。CRN は含めていません。",
+        ),
+        ("청구서 수(invoice count)를 셌습니다.", "청구서 수를 셌습니다."),
+        ("The invoice count of July.", "The invoice count of July."),
+        # One of no name in the reader's language is said as it is written, not as it is stored.
+        ("Filters used로 나눴습니다. count로 셌습니다.", "Filters used로 나눴습니다."),
+        # Other words that hold the name's are not the name.
+        ("Invoice counts로 셌습니다. 끝입니다.", "Invoice counts로 셌습니다. 끝입니다."),
+    ):
+        assert shown_reason(text, spec(), known) == wanted
+    # A name that two things have says neither of them by its own.
+    other = metric.model_copy(update={"id": "m2", "name": "docs", "i18n": {"ko": form("문서 수")}})
+    both = known.model_copy(update={"metrics": [metric, other]})
+    assert shown_reason("Invoice count를 셌습니다.", spec(), both) == "Invoice count를 셌습니다."
+
+
+@pytest.mark.parametrize(
+    "text, wanted",
+    [
+        # A table `lot` and a column `sold` are plain words of English too.
+        ("Each lot is sold once.", "Each lot is sold once."),
+        ("A fee (minimum of 12 per lot) is due.", "A fee (minimum of 12 per lot) is due."),
+        ("A fee (due by lot.day of 9:00) is due.", "A fee (due by Sale day of 9:00) is due."),
+        ("Placed by day (lot.day).", "Placed by day."),
+        ("Placed by day (the day a lot is sold).", "Placed by day (the day a lot is sold)."),
+        # A name as it is stored, which this reader has no other for, is not shown in a gloss.
+        ("Sold lots (a lot with sold_cd Y) count.", "Sold lots count."),
+        ("Counted by lot.day (grain=day).", "Counted by Sale day."),
+        ("It is grouped (over=lot) by day.", "It is grouped by day."),
+    ],
+)
+def test_the_plain_words_of_an_english_sentence_are_its_own(text, wanted):
+    lot = SALES.model_copy(
+        update={
+            "id": "dw.lot",
+            "name": "lot",
+            "label": "Auction lots",
+            "columns": [
+                ColumnKnowledge(name="day", type="date", label="Sale day"),
+                ColumnKnowledge(name="sold", type="string", label="Sold flag"),
+                ColumnKnowledge(name="sold_cd", type="string", label="sold_cd"),
+            ],
+        }
+    )
+    known = SNAPSHOT.model_copy(update={"base_language": "en", "tables": [lot], "metrics": []})
+    assert shown_reason(text, spec(), known) == wanted
+
+
 @pytest.mark.parametrize("word", sorted(spec_words()))
 def test_no_field_of_the_spec_is_ever_shown(word):
     # Every field, a new one too: walked from the models, never listed.
@@ -272,7 +337,7 @@ def test_english_reason_does_not_reinsert_korean_catalog_labels():
     )
     assert (
         shown_reason("Counted revenue using net_revenue.", spec(), snapshot)
-        == "Counted Revenue using Net revenue."
+        == "Counted revenue using Net revenue."  # a plain word is the sentence's own
     )
     assert SNAPSHOT.metrics[0].label == "총 매출액"
 

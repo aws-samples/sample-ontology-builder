@@ -11,7 +11,8 @@ is rewritten from what the spec resolved:
   is taken out: the words before it already say it;
 - `period_relative(…)` and a relative period's kind (last_n_days) are the days the spec
   resolved, `data_until` and `today` are said;
-- a table or column named as the catalog has it is its label;
+- a table or column named as the catalog has it is its label, and so is a name of several words
+  in another of the catalog's languages, whose words are never the spec's ("Invoice count");
 - a sentence that still names a field of the spec is dropped whole, so what is left is
   sentences as the model wrote them.
 Code values (GOOGLE_PLAY) are the data's own and stay.
@@ -51,6 +52,8 @@ _PAREN = re.compile(r"\(([^()]*)\)")
 _CALL = re.compile(rf"(?<![A-Za-z0-9_.])({_IDENT})\(([^()]*)\)")
 # What a gloss may hold besides names: values given to them, numbers, and the joints.
 _GLOSS_REST = re.compile(r"""=\s*('[^']*'|"[^"]*"|[^\s,)]+)|[\d\s,/·:~+\-'"=]|등|및|와|과""")
+# A value given to a name in a gloss.
+_VALUE_GIVEN = re.compile(r"""=\s*('[^']*'|"[^"]*"|[^\s,)]+)""")
 _KEY = re.compile(r"[a-z][a-z0-9_]*")
 # A question back is shown whole: past this many characters it is no question of a person's.
 MOST_ASKED = 4000
@@ -135,6 +138,11 @@ def _types(annotation: object) -> list[object]:
     return [t for a in args for t in _types(a)]
 
 
+def _as_code(token: str) -> bool:
+    """Whether a name is written as code is, and no word of an English sentence is."""
+    return "_" in token or "." in token
+
+
 def _language(text: str) -> str:
     # A local name in a sentence does not choose the language of the explanation.
     # Outside a question there is no reader, even though READER defaults to Korean.
@@ -198,6 +206,25 @@ def _catalog_names(snapshot: KnowledgeSnapshot) -> set[str]:
     return names
 
 
+def _named_in_words(text: str, snapshot: KnowledgeSnapshot, language: str) -> list[tuple[str, str]]:
+    """The names of several words that the text calls something of the catalog by, in any of the
+    catalog's languages ("Invoice count"), the longest first, each with the reader's name for it.
+    One with none in the reader's language, or that names two things, is as it is written."""
+    folded = text.casefold()
+    called: dict[str, set[str]] = {}
+    columns = (c for t in snapshot.tables for c in t.columns)
+    for item in (*snapshot.metrics, *snapshot.tables, *columns):
+        labels = {snapshot.base_language: item.label}
+        labels |= {of: form.label for of, form in item.i18n.items()}
+        for name in labels.values():
+            if name and " " in name.strip() and name.casefold() in folded:
+                called.setdefault(name, set()).add(labels.get(language) or name)
+    return [
+        (name, next(iter(said)) if len(said) == 1 else name)
+        for name, said in sorted(called.items(), key=lambda x: (-len(x[0]), x[0]))
+    ]
+
+
 def _period(spec: QuerySpec) -> str:
     if spec.period is None:
         return ""
@@ -226,12 +253,22 @@ def shown_reason(reason: str, spec: QuerySpec, snapshot: KnowledgeSnapshot) -> s
         parts = token.split(".")
         if not any(p in words or p == "QuerySpec" for p in parts):
             return False
-        return lang != "en" or "_" in token or "." in token
+        return lang != "en" or _as_code(token)
+
+    def said_in_words(item: str) -> bool:
+        # An English gloss of words of its own, "minimum of 12 per lot", is no name of the table
+        # `lot`. One with a name as it is stored, which the reader has no other for, is code.
+        tokens = _TOKEN.findall(_VALUE_GIVEN.sub("", item))
+        return any(t not in labels and t not in words and not _as_code(t) for t in tokens) and all(
+            labels.get(t, t) != t for t in tokens if _as_code(t)
+        )
 
     def code(item: str) -> bool:
         # Only names of the spec's or the catalog's, the values given them and joints.
         tokens = _TOKEN.findall(item)
         if not any(is_word(t) or t in labels for t in tokens):
+            return False
+        if lang == "en" and said_in_words(item):
             return False
         return not _GLOSS_REST.sub("", _TOKEN.sub("", item))
 
@@ -242,6 +279,17 @@ def shown_reason(reason: str, spec: QuerySpec, snapshot: KnowledgeSnapshot) -> s
         if len(rest) == len(items):
             return match.group(0)
         return f"({', '.join(rest)})" if rest else ""
+
+    # The words of a name are none of the spec's: "Invoice count" names a metric, not a count.
+    names: list[str] = []
+    for name, theirs in _named_in_words(text, snapshot, lang):
+
+        def keep(match: re.Match[str], theirs: str = theirs) -> str:
+            same = match.group(0).casefold() == theirs.casefold()
+            names.append(match.group(0) if same else theirs)
+            return f"\x00{len(names) - 1}\x00"
+
+        text = re.sub(rf"(?i)(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", keep, text)
 
     text = _PAREN.sub(gloss, text)
 
@@ -268,8 +316,15 @@ def shown_reason(reason: str, spec: QuerySpec, snapshot: KnowledgeSnapshot) -> s
     text = _TOKEN.sub(said_word, text)
     # What still names a field of the spec is not said: its sentence goes, whole.
     kept = without(text, lambda s: any(is_word(t) for t in _TOKEN.findall(s)))
+
     # The catalog's names last, so a label is never read as a spec's word.
-    said = _TOKEN.sub(lambda m: labels.get(m.group(0), m.group(0)), kept)
+    def called(match: re.Match[str]) -> str:
+        # In English a plain word is the sentence's own: "each sale", where a table is `sale`.
+        token = match.group(0)
+        return token if lang == "en" and not _as_code(token) else labels.get(token, token)
+
+    said = _TOKEN.sub(called, kept)
+    said = re.sub("\x00([0-9]+)\x00", lambda m: names[int(m.group(1))], said)
     # A label beside the gloss it was written with says it once: 매출액(매출액).
     said = re.sub(r"([^\s(]+(?: [^\s(]+)*)\(\1\)", r"\1", said)
     said = re.sub(r"\s{2,}", " ", said)
