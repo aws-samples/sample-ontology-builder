@@ -223,6 +223,12 @@ export default {
       "{{table}}: 문서 '{{document}}'의 규칙대로 다른 행을 되풀이한 행은 세지 않았습니다(자료 기준, 미승인).",
     rows_every:
       "{{table}}: 되풀이된 행 자체를 묻는 질문이라 모든 행을 셌습니다. 문서 '{{document}}'의 규칙은 하나만 세는 것입니다.",
+    unit_given:
+      "{{columns}}: 문서 '{{document}}'의 규칙대로 {{kept}} 단위로 저장된 값을 {{given}} 단위로 바꿔 보였습니다({{by}}, 자료 기준, 미승인).",
+    unit_compared:
+      "{{said}}은(는) {{given}} 단위로 읽고, 저장된 단위인 {{kept}}에 맞춰 {{number}}(으)로 견주었습니다(문서 '{{document}}' 기준, 미승인).",
+    unit_kept:
+      "{{figures}}: 저장된 단위인 {{kept}} 그대로입니다. 문서 '{{document}}'은(는) 이런 값을 {{given}} 단위로 보입니다.",
     rows_left_out:
       "{{table}}: 문서 '{{document}}'의 규칙대로 {{condition}}인 행은 세지 않았습니다(자료 기준, 미승인).",
     rows_left_in:

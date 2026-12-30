@@ -8,6 +8,7 @@ words: a sentence no item quotes, or one claiming nothing the SQL contradicts, s
 """
 
 from collections.abc import Callable, Sequence
+from fractions import Fraction
 
 import sqlglot
 from sqlglot import exp
@@ -76,7 +77,8 @@ def steps_taken(sql: str) -> set[str]:
 
 
 def scale_factors(sql: str) -> set[str]:
-    """The numbers the SQL scales a value by (/ 60000, * 100), as plain digits."""
+    """The numbers the SQL scales a value by (/ 60000, * 100), as plain digits: of one it
+    multiplies by a part of one (* 0.01) what it divides by, too."""
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
     except Exception:
@@ -84,14 +86,26 @@ def scale_factors(sql: str) -> set[str]:
     found = set()
     for node in tree.find_all(exp.Div, exp.Mul):
         for side in (node.left, node.right):
+            if not isinstance(side, (exp.Literal, exp.Cast)):
+                continue
             literal = side if isinstance(side, exp.Literal) else side.find(exp.Literal)
-            if (
-                isinstance(side, (exp.Literal, exp.Cast))
-                and literal is not None
-                and not literal.is_string
-            ):
+            if literal is not None and (not literal.is_string or _written(side, literal)):
                 found.add(_digits(literal.this))
-    return found - {""}
+    return (found | {_over(n) for n in found}) - {""}
+
+
+def _written(cast: exp.Expression, literal: exp.Literal) -> bool:
+    """Whether a text is a number a plan writes exactly: CAST('0.01' AS DECIMAL(3, 2))."""
+    return cast.this is literal and cast.is_type(*exp.DataType.NUMERIC_TYPES)
+
+
+def _over(number: str) -> str:
+    """What a value is divided by that is multiplied by a part of one: 100, by 0.01."""
+    try:
+        part = Fraction(number)
+    except ValueError:
+        return ""
+    return str(part.denominator) if part < 1 and part.numerator == 1 else ""
 
 
 def _digits(number: str) -> str:

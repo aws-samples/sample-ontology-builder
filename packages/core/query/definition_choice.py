@@ -1226,7 +1226,7 @@ def uncomputed_formulas(
         if d.rules:
             # Every rule of it, or none: each column and number they name, and said so.
             unread = tuple(".".join(min(n)) for n in built if not n & read)
-            lacking = tuple(f"{n:g}" for n in spec_lacks(spec, d.meaning))
+            lacking = tuple(f"{n:g}" for n in spec_lacks(snapshot, spec, d.meaning))
             if unread or lacking or not _says_it_read(used, d, canon):
                 found.append(Uncomputed(d, unread, lacking=lacking))
             continue

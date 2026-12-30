@@ -1611,6 +1611,20 @@ class DocumentPipeline:
             )
             return False
 
+    def _units_ahead(self, document: Document, analysis: DocumentAnalysis) -> bool:
+        """Whether some of what the document says of the units its data is kept in is still to be
+        read (statement_units). Its calculations wait for none of it: they turn what they have to
+        by the document's own words. A page read by code is asked nothing."""
+        from application.documents.statement_units import left_of
+
+        if not self.document_bearings or self._by_code(document):
+            return False
+        try:
+            return left_of(self.files, analysis, lambda: self._snapshot(analysis.project_id)).any
+        except Exception:
+            log.exception("what %s says of units was not found", document.id)
+            return False
+
     def _bearings_left(
         self,
         document: Document,
@@ -1625,7 +1639,13 @@ class DocumentPipeline:
         round has read the rules since. A read that fails leaves the document as it was
         published."""
         ahead = self._rules_ahead(document, analysis)
-        if not (ahead or deferred or self._changed_by(document) or self._uncounted_ahead(analysis)):
+        if not (
+            ahead
+            or deferred
+            or self._changed_by(document)
+            or self._uncounted_ahead(analysis)
+            or self._units_ahead(document, analysis)
+        ):
             return
         try:
             if self.start_bearings is not None:
@@ -1637,6 +1657,7 @@ class DocumentPipeline:
         except Exception:
             log.exception("what the rules of %s bear on was not read", document.id)
         if self.start_bearings is None:
+            self._read_units(document, analysis, remaining_s)
             self._calculate(document, remaining_s)
 
     def _changed_by(self, document: Document) -> list[str]:
@@ -1797,6 +1818,32 @@ class DocumentPipeline:
             log.exception("what the rules of %s say of repeated rows was not read", document.id)
             return False
 
+    def _read_units(
+        self, document: Document, analysis: DocumentAnalysis, remaining_s: Callable[[], float]
+    ) -> bool:
+        """In which unit the document says its data is kept, and in which figures of it are given.
+        Whether the time ran out with some left. A read that fails leaves its statements to be
+        given as their words."""
+        from application.documents.statement_bearings import CALL_RESERVE_S
+        from application.documents.statement_units import read_units
+
+        if not self._units_ahead(document, analysis):
+            return False
+        try:
+            read_units(
+                self.files,
+                analysis,
+                lambda: self._snapshot(document.project_id),
+                lambda: self._counted(document),
+                self._model_for(document),
+                remaining_s,
+                lambda: self._is_current(document, analysis.version),
+            )
+        except Exception:
+            log.exception("what %s says of units was not read", document.id)
+            return False
+        return remaining_s() < CALL_RESERVE_S and self._units_ahead(document, analysis)
+
     def _is_current(self, document: Document, version: int | None) -> bool:
         """Whether the document's published analysis is still this one: a later one may have
         been published since it was begun with, or the document removed."""
@@ -1829,6 +1876,7 @@ class DocumentPipeline:
             self._read_bearings(document, analysis, remaining_s)
             more = remaining_s() < CALL_RESERVE_S and bool(left_of(self.files, analysis).parts)
             more = more or self._read_repeats(document, analysis, remaining_s)
+            more = more or self._read_units(document, analysis, remaining_s)
         if not more:
             more = self._calculate(document, remaining_s)
         return {"document": document_id, "more": more}

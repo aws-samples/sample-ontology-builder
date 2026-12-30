@@ -1104,6 +1104,10 @@ SAID_NOTES = frozenset(
         "document.rows_once",
         "document.copies_out",
         "document.rows_every",
+        # That of the one that says in which unit columns are kept, and what they are called.
+        "document.unit_given",
+        "document.unit_compared",
+        "document.unit_kept",
         # That of the one whose rule leaves rows out of every figure, and what tells those rows.
         "document.rows_left_out",
         "document.rows_left_in",

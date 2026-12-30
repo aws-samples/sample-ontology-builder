@@ -40,7 +40,9 @@ from core.query.plan.bound import (
     BoundDay,
     BoundElapsed,
     BoundExpression,
+    BoundGiven,
     BoundMapped,
+    BoundMeasure,
     BoundMoment,
     BoundNumber,
     BoundOneRow,
@@ -710,6 +712,59 @@ def function_of(name: RowFunction, of: Sequence[float | None]) -> float | None:
     except TypeError, ValueError, OverflowError:
         return None
     return made if math.isfinite(made) else None
+
+
+def number_of(m: BoundMeasure) -> BoundExpression | None:
+    """The number computed on each row that a figure aggregates, None for one of a column as it is
+    kept (or of no number of the row): its expression, or its column, with every column of them
+    said to be read in the unit it is given in so read (definition table measure.given_in)."""
+    value = m.expression if m.expression is not None else m.target
+    return as_given(value, m.given) if m.given and value is not None else m.expression
+
+
+def as_given(e: BoundExpression, given: Sequence[BoundGiven]) -> BoundExpression:
+    """`e` with the columns `given` names read each in the unit it is given in, wherever the
+    number is made of one. A condition of a case compares its columns as they are kept."""
+    if isinstance(e, BoundColumn):
+        turn = next((g for g in given if (g.table, g.column) == (e.table.id, e.name)), None)
+        return e if turn is None else _turned(e, turn)
+    if isinstance(e, BoundArithmetic):
+        return replace(e, left=as_given(e.left, given), right=as_given(e.right, given))
+    if isinstance(e, BoundCase):
+        return replace(
+            e,
+            branches=tuple((when, as_given(then, given)) for when, then in e.branches),
+            otherwise=None if e.otherwise is None else as_given(e.otherwise, given),
+        )
+    if isinstance(e, BoundApplied | BoundRounded | BoundSquareRoot):
+        return replace(e, value=as_given(e.value, given))
+    return e
+
+
+def numbers_read(e: BoundExpression) -> Iterator[BoundColumn]:
+    """The columns whose own values a number is made of (as_given): none of those its cases choose
+    by, or read as other numbers."""
+    if isinstance(e, BoundColumn):
+        yield e
+    elif isinstance(e, BoundArithmetic):
+        yield from (*numbers_read(e.left), *numbers_read(e.right))
+    elif isinstance(e, BoundCase):
+        for number in (*(then for _, then in e.branches), e.otherwise):
+            yield from numbers_read(number) if number is not None else ()
+    elif isinstance(e, BoundApplied | BoundRounded | BoundSquareRoot):
+        yield from numbers_read(e.value)
+
+
+def _turned(column: BoundColumn, turn: BoundGiven) -> BoundExpression:
+    """A column's value in the unit it is given in: exact where the column's is and the one unit
+    is a power of ten of the other, as a DECIMAL holds it (one place left for the mean of two of
+    them, agg.median), else a DOUBLE quotient."""
+    if turn.op == "*":
+        return BoundArithmetic("*", column, BoundNumber(Decimal(turn.by)))
+    (kind, scale), places = column_kind(column.type), len(str(turn.by)) - 1
+    if kind != "double" and turn.by == 10**places and scale + places < MOST_SCALE:
+        return BoundArithmetic("*", column, BoundNumber(Decimal(1).scaleb(-places)))
+    return BoundArithmetic("/", column, BoundNumber(Decimal(turn.by)))
 
 
 def column_kind(type_: str) -> tuple[Kind, int]:

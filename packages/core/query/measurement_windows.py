@@ -134,7 +134,7 @@ def held_windows(
                     and not metric.filters
                     and not metric.divide_by
                     and not measure.model_dump(
-                        exclude_defaults=True, exclude={"metric", "label", "decimals"}
+                        exclude_defaults=True, exclude={"metric", "label", "decimals", "given_in"}
                     )
                 ):
                     read.add((metric.table, metric.target_column))

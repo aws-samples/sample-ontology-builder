@@ -40,8 +40,10 @@ from core.query.document_uncounted import READINGS, TOOL, Counted, DocumentUncou
 from core.query.held import HeldDefinition
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
+sys.path.insert(0, str(Path(__file__).parent))
 from test_document_uncounted import BLANK, IN_NONE, OF_ONE, other, out
 from test_rows_alike import Asks
+from test_statement_units import of_no_unit
 from test_uncounted_evidence import (
     ANSWERS,
     BLANKS,
@@ -769,6 +771,8 @@ class Noting(Client):
         self.done = done
 
     def converse(self, **request: Any) -> dict[str, Any]:
+        if (none := of_no_unit(request)) is not None:
+            return none
         with self.lock:
             self.done.append("asked")
         return super().converse(**request)

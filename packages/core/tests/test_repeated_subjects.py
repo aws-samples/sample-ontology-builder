@@ -33,6 +33,8 @@ from core.query.spec import (
     Derived,
     Dimension,
     Expression,
+    GivenColumn,
+    GivenIn,
     InnerQuery,
     LabelBranch,
     Labels,
@@ -70,6 +72,12 @@ KIND = Dimension(table="shop.items", column="kind", label="Kind")
 LINKS = Measure(table="shop.stock", aggregation="count", label="Links")
 ITEMS = Measure(table="shop.items", aggregation="count", label="Items")
 AT_X = Condition(table="shop.warehouses", column="title", op="=", value="Xi")
+UNITS_IN_ANOTHER = Dimension(
+    table="shop.stock",
+    column="units",
+    label="U",
+    given_in=GivenIn(columns=[GivenColumn(table="shop.stock", column="units")], op="/", by=100),
+)
 
 
 def decided(policy="once"):
@@ -486,6 +494,7 @@ def test_a_period_is_of_the_date_the_question_names_or_the_only_one_there_is():
             ]
         },
         {"dimensions": [LINK, Dimension(table="shop.stock", column="units", label="U", bins=[1])]},
+        {"dimensions": [LINK, UNITS_IN_ANOTHER]},
     ],
 )
 def test_a_shape_two_aggregations_do_not_tell_is_not_planned(fields):

@@ -58,6 +58,8 @@ from core.query.spec import (
     FigureFormula,
     Funnel,
     Gap,
+    GivenColumn,
+    GivenIn,
     InnerQuery,
     LabelBranch,
     Labels,
@@ -10950,6 +10952,153 @@ def median_example(c: Chooser, kind: str | None = None) -> Example:
         if spec != ex.spec:
             break
     return Example(ex.world, spec, ex.features | {f"agg.median.{kind}"})
+
+
+# ======================================================================================
+# Numbers kept in one unit and given in another (definition table measure.given_in, D75)
+# ======================================================================================
+
+# The kinds drawn, each the questions of the grammars above with some of the columns their figures
+# are made of, or are broken down by, given in another unit than they are kept in: as for the
+# middle of the values, and by a column of numbers or its ranges. `refused`: what has none.
+GIVEN_KINDS = (*(k for k in MEDIAN_KINDS if k != "subjects"), "broken_down", "refused")
+# Ten or a hundred to one, a thousand, and one no decimal holds a part of exactly; the other way.
+_TURNS: tuple[tuple[Any, int], ...] = (("/", 100), ("/", 10), ("/", 1000), ("/", 60), ("*", 1000))
+_READS_A_NUMBER = frozenset({*_HAVE_A_MIDDLE, "median", "first", "last"})
+
+
+def _numbers_of(w: World) -> set[tuple[str, str]]:
+    kinds = ("tinyint", "smallint", "int", "bigint", "double", "float", "real", "decimal")
+    return {
+        (t.id, c.name) for t in w.snapshot.tables for c in t.columns if c.type.startswith(kinds)
+    }
+
+
+def _made_of_columns(e: Expression | None) -> list[tuple[str, str]]:
+    """The columns a number of the row is made of the values of."""
+    if e is None:
+        return []
+    if e.column is not None:
+        return [(e.column.table, e.column.column)]
+    case = [*(b.then for b in e.case.branches), e.case.otherwise] if e.case is not None else []
+    of = [e.applied.of] if e.applied is not None else []
+    of += [e.rounded.of] if e.rounded is not None else []
+    return [c for x in (e.left, e.right, e.sqrt, *case, *of) for c in _made_of_columns(x)]
+
+
+def _with_units(c: Chooser, w: World, spec: QuerySpec, often: float) -> QuerySpec:
+    """The question, this often a figure of it or of its first question, or a breakdown by a
+    number, given its values in another unit: of one column it reads, or of each in its own."""
+    numbers = _numbers_of(w)
+    metrics = {m.id: m for m in w.snapshot.metrics}
+
+    def turned(columns: list[tuple[str, str]]) -> list[GivenIn]:
+        kept = c.subset(columns, 1, len(columns)) if len(columns) > 1 else columns
+        op, by = c.pick(_TURNS)
+        if len(kept) > 1 and c.chance(0.5):
+            other = c.pick(_TURNS)
+            ways = [(op, by) if i % 2 else other for i in range(len(kept))]
+        else:
+            ways = [(op, by)] * len(kept)
+        of = [GivenColumn(table=t, column=name) for t, name in kept]
+        among = [
+            (way, [x for x, its in zip(of, ways, strict=True) if its == way])
+            for way in dict.fromkeys(ways)
+        ]
+        return [GivenIn(columns=columns, op=op, by=by) for (op, by), columns in among]
+
+    def figures(measures: list[Measure]) -> list[Measure]:
+        made = []
+        for m in measures:
+            metric = metrics.get(m.metric or "")
+            how = metric.aggregation if metric else m.aggregation
+            table, column = (metric.table, metric.target_column) if metric else (m.table, m.column)
+            reads = _made_of_columns(m.expression) or (
+                [(table, column)] if table and column else []
+            )
+            reads = [x for x in dict.fromkeys(reads) if x in numbers]
+            if how in _READS_A_NUMBER and reads and not m.gap and not m.between and c.chance(often):
+                m = m.model_copy(update={"given_in": turned(reads)})
+            made.append(m)
+        return made
+
+    def broken(dimensions: list[Dimension]) -> list[Dimension]:
+        return [
+            d.model_copy(update={"given_in": turned([(d.table, d.column)])[0]})
+            if (d.table, d.column) in numbers
+            and not (d.rows_in or d.labels or d.time_grain or d.fill or d.membership)
+            and c.chance(often)
+            else d
+            for d in dimensions
+        ]
+
+    update: dict[str, Any] = {
+        "measures": figures(spec.measures),
+        "dimensions": broken(spec.dimensions),
+    }
+    if isinstance(spec.over, InnerQuery):
+        inner = {
+            "measures": figures(spec.over.measures),
+            "dimensions": broken(spec.over.dimensions),
+        }
+        update["over"] = spec.over.model_copy(update=inner)
+    return spec.model_copy(update=update)
+
+
+def _broken_down_by_a_number(c: Chooser) -> Example:
+    """Purchases by what they came to, or by its ranges, beside figures of it."""
+    w = expression_world(c)
+    name = c.pick(["amt", "qty", "price"])
+    edges = sorted(
+        {c.pick([0.5, 1, 2, 5, 10, 20, 50, 100, 1000]) for _ in range(c.pick([1, 2, 3]))}
+    )
+    by = Dimension(table=PAY, column=name, label="얼마", bins=edges if c.chance(0.6) else None)
+    others = [Dimension(table=PLAYERS, column="country", label="국가")] if c.chance(0.4) else []
+    measures = [Measure(table=PAY, aggregation="count", label="건수")]
+    if c.chance(0.7):
+        how = c.pick(["sum", "avg", "min", "max"])
+        measures.append(Measure(table=PAY, aggregation=how, column=name, label="값"))
+    given = {"filters": [_cond(c, *c.pick(_conditions_for(w, PAY)))]} if c.chance(0.4) else {}
+    spec = QuerySpec(answerable=True, measures=measures, dimensions=[by, *others], **given)
+    return Example(w, spec, set(w.features))
+
+
+def _refused_unit(c: Chooser, ex: Example) -> QuerySpec:
+    """One of its figures said to give in another unit what it has no number of."""
+    turn = GivenIn(columns=[GivenColumn(table=PAY, column="amt")], op="/", by=100)
+    which = c.pick(["count", "list", "unread", "twice", "text"])
+    m: dict[str, Any] = {"table": PAY, "aggregation": "sum", "column": "amt", "label": "값"}
+    if which == "count":
+        m |= {"aggregation": c.pick(["count", "count_distinct"])}
+    elif which == "list":
+        m |= {"aggregation": "list", "column": "qty"}
+        turn = turn.model_copy(update={"columns": [ColumnRef(table=PAY, column="qty")]})
+    elif which == "unread":
+        m |= {"column": "qty"}
+    elif which == "text":
+        m |= {"aggregation": "max", "column": "platform"}
+        turn = turn.model_copy(update={"columns": [ColumnRef(table=PAY, column="platform")]})
+    given = [turn, turn.model_copy(update={"by": 10})] if which == "twice" else [turn]
+    return QuerySpec(answerable=True, measures=[Measure(**m, given_in=given)])
+
+
+def given_example(c: Chooser, kind: str | None = None) -> Example:
+    """A question of another grammar whose numbers are given in another unit than they are kept
+    in; drawn again where none of its figures, nor its breakdowns, is made of a number."""
+    kind = kind or c.pick(GIVEN_KINDS)
+    for _ in range(12):
+        drawn = "drawn" if kind == "refused" else kind
+        ex = _broken_down_by_a_number(c) if kind == "broken_down" else _middle_drawn(c, drawn)
+        if kind == "refused":
+            ex = replace(ex, world=expression_world(c))
+            spec = _refused_unit(c, ex)
+            break
+        spec = _with_units(c, ex.world, ex.spec, 0.7)
+        if spec == ex.spec:
+            spec = _with_units(c, ex.world, ex.spec, 1)
+        if spec != ex.spec:
+            break
+    return Example(ex.world, spec, ex.features | {f"measure.given_in.{kind}"})
 
 
 # ======================================================================================

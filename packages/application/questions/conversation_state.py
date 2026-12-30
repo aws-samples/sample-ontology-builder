@@ -211,8 +211,10 @@ def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | N
                     if dim.column and not dim.via:
                         named_dimensions.add((dim.table, dim.column, label))
     from core.query.exact_numbers import narrowing_ranked_report
+    from core.query.kept_units import as_written
     from core.query.month_display import stored_projection
 
+    of_spec = found.engine == "queryspec" and not stored_projection(found)
     return PreviousAnswer(
         question=last.question,
         engine=found.engine,
@@ -223,7 +225,8 @@ def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | N
         rank_words=_previous_display_words(turns, [last], question, immediate=True)
         if found.engine == "direct" and narrowing_ranked_report(question.question)
         else (),
-        spec=found.spec if found.engine == "queryspec" and not stored_projection(found) else None,
+        # As it was written: in which unit its figures are given is this question's to be told.
+        spec=as_written(found.spec) if of_spec and found.spec is not None else None,
         sparql=found.source if found.engine == "ontop" else "",
         tables=(
             frozenset(t.id for t in found.read.tables) if found.read is not None else frozenset()

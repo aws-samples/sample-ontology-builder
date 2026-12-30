@@ -40,7 +40,7 @@ from core.query.plan.digits import (
     rows_come_to,
 )
 from core.query.plan.errors import PlanBug, Unsupported
-from core.query.plan.expression import sql_type_of
+from core.query.plan.expression import as_given, number_of, sql_type_of
 from core.query.plan.lower_calendar import (
     _covered,
     _covered_from,
@@ -490,6 +490,8 @@ def _key(q: _Query, k: GrainKey, output_type: str) -> exp.Expr:
     if k.labels is not None:
         return cast(label_chosen(q, k.labels), output_type)
     ref = q.ref(k.column)
+    if k.given is not None:
+        ref = expression_sql(q.ref, as_given(k.column, (k.given,)), lambda c: condition(q, c))
     if k.unless is not None:
         return cast(_unless(q, k.unless, ref), output_type)
     if k.bins:
@@ -552,14 +554,15 @@ def _of_row(q: _Query, m: AggMeasure) -> _OfRow:
         target = col(q.base, GAP)
     if m.elapsed is not None:
         target = _elapsed(q, m.elapsed)
-    if measure.expression is not None:
-        target = expression_sql(q.ref, measure.expression, lambda c: condition(q, c))
+    made = number_of(measure)
+    if made is not None:
+        target = expression_sql(q.ref, made, lambda c: condition(q, c))
     by: exp.Expr | None = q.ref(measure.by) if measure.by is not None else None
     input_type = (
-        q.type_of(measure.target)
+        sql_type_of(made, measure.label)
+        if made is not None
+        else q.type_of(measure.target)
         if measure.target is not None and measure.gap is None and m.elapsed is None
-        else sql_type_of(measure.expression, measure.label)
-        if measure.expression is not None
         else ""
     )
     return _OfRow(target, all_of(own), by, input_type)

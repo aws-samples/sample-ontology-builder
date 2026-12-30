@@ -1505,6 +1505,24 @@ class Repeats(BaseModel):
     count: Literal["once", "each"]
 
 
+class GivenColumn(BaseModel):
+    """A column of GivenIn, by its name alone: what reads it is the figure's own fields, which say
+    by which path."""
+
+    table: str
+    column: str
+
+
+class GivenIn(BaseModel):
+    """The columns a figure or a breakdown reads that are kept in another unit than readers are
+    given them in, as a document says (query/kept_units.py), and what turns a value as it is kept
+    into one as it is given: the cents of a till, divided by 100. Never the model's to write."""
+
+    columns: list[GivenColumn] = Field(min_length=1)
+    op: Literal["/", "*"]
+    by: int = Field(gt=1)
+
+
 # What a measure's aggregation is to the writer: every one but a Spread.
 _Shown = Aggregation | Literal["first", "last", "list"] | None
 _SHOWN: TypeAdapter[_Shown] = TypeAdapter(_Shown)
@@ -1674,6 +1692,9 @@ class Measure(BaseModel):
     narrowed: SkipJsonSchema[Narrowed | None] = Field(default=None, exclude_if=_unset)
     # Set by the code on a definition's average over rows that repeat its subject.
     repeats: SkipJsonSchema[Repeats | None] = Field(default=None, exclude_if=_unset)
+    # Set by the code: those of the columns it reads the numbers of that are each read in the unit
+    # they are given in (definition table measure.given_in).
+    given_in: SkipJsonSchema[list[GivenIn]] = Field(default=[], exclude_if=_empty)
 
     @field_validator("aggregation", mode="wrap")
     @classmethod
@@ -1689,6 +1710,8 @@ class Measure(BaseModel):
     def _weighed_by_the_code(self, info: ValidationInfo) -> Self:
         if self.repeats is not None and (info.context or {}).get("model"):
             raise PydanticCustomError("repeats_server_only", "repeats is server-issued")
+        if self.given_in and (info.context or {}).get("model"):
+            raise PydanticCustomError("given_in_server_only", "given_in is server-issued")
         return self
 
 
@@ -1741,11 +1764,16 @@ class Dimension(BaseModel):
     )
     # "<id>@<digest>" on a breakdown the code expanded from one. Never the model's.
     held: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
+    # Set by the code on a breakdown by a column of numbers: its values, and the edges of its
+    # `bins`, are in the unit they are given in (definition table measure.given_in).
+    given_in: SkipJsonSchema[GivenIn | None] = Field(default=None, exclude_if=_unset)
 
     @model_validator(mode="after")
     def _said_of_it(self, info: ValidationInfo) -> Self:
         if self.blank and (info.context or {}).get("model"):
             raise PydanticCustomError("blank_server_only", "blank is server-issued")
+        if self.given_in is not None and (info.context or {}).get("model"):
+            raise PydanticCustomError("given_in_server_only", "given_in is server-issued")
         if self.within is not None and self.definition is None and self.held is None:
             raise PydanticCustomError("dimension_within", "within is said beside a definition")
         return self

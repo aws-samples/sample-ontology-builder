@@ -39,6 +39,7 @@ from oracle.generator import (
     FORMULA_KINDS,
     FOUND_KINDS,
     GAP_OWN_KINDS,
+    GIVEN_KINDS,
     INNER_KINDS,
     JOIN_DAY_KINDS,
     LAST_ROW_KINDS,
@@ -88,6 +89,7 @@ from oracle.generator import (
     formula_example,
     found_example,
     gap_own_example,
+    given_example,
     identity_example,
     inner_example,
     joined_day_example,
@@ -1059,6 +1061,30 @@ def test_the_middle_of_the_values_answers_as_the_interpreter_counts(kind):
             wrong.append((i, out.kind, out.detail[:200]))
     print(kind, dict(kinds))
     assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 4), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", GIVEN_KINDS)
+def test_numbers_given_in_another_unit_answer_as_the_interpreter_counts(kind):
+    """Definition table measure.given_in (D75): the values of a column kept in one unit read in
+    another wherever a figure or a breakdown is made of them, of a column or of a number of each
+    row, one column or several each in its own, exact where a decimal is; what no number is read
+    of refused by both. The questions are those of every grammar here."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = given_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        # (The grammars draw shapes no plan has, and what `known` names.)
+        if out.kind in ("mismatch", "compiled_undefined", "crash") and not _known(ex, out):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    if kind == "refused":
+        assert kinds["match"] == 0, dict(kinds)
+    else:
+        assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 4), dict(kinds)
     assert not wrong, wrong[:5]
 
 

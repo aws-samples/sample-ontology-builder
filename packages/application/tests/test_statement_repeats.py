@@ -39,6 +39,7 @@ from core.query import document_repeats as core_module
 from core.query.document_repeats import READINGS, TOOL, DocumentRepeats
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
+sys.path.insert(0, str(Path(__file__).parent))
 from test_document_repeats import (
     COPIES,
     EDITION,
@@ -51,6 +52,7 @@ from test_document_repeats import (
     other,
     rows,
 )
+from test_statement_units import of_no_unit
 
 NOW = datetime(2026, 12, 28, tzinfo=UTC)
 EACH_LANGUAGE = pytest.mark.parametrize("language", SAME)
@@ -401,6 +403,8 @@ class Model:
         self.lock = threading.Lock()
 
     def converse(self, **request: Any) -> dict[str, Any]:
+        if (none := of_no_unit(request)) is not None:
+            return none
         name = request["toolConfig"]["tools"][0]["toolSpec"]["name"]
         with self.lock:
             self.done.append({BEARINGS_TOOL: "roles", TOOL: "repeats"}[name])

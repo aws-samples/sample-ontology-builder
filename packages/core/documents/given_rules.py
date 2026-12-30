@@ -58,6 +58,7 @@ from core.knowledge.document_definitions import (
     said_at,
 )
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.kept_units import GivenUnit
 from core.query.repeated_rows import Upheld
 from core.query.uncounted_rows import LeftOut
 
@@ -335,15 +336,23 @@ def given_rules(
                 for at, x in sheet.uncounted
                 if i == at and i in kept[n]
             ]
+            # By the one that says in which unit they are kept, where the other is given with it.
+            entries[n][i].units = [
+                GivenUnit(document_id=sheet.document_id, document=sheet.name, unit=x)
+                for at, x in sheet.units
+                if i == at[0] and {*at} <= kept[n] & chosen[n]
+            ]
             given.append(entries[n][i])
     return given
 
 
 def _by_code(sheet: Sheet, asked: set[str]) -> set[int]:
-    """The places of what code holds of the rows of the tables `asked`: those written twice, and
-    those in no figure."""
+    """The places of what code holds of the rows of the tables `asked`, those written twice and
+    those in no figure, and of the unit their columns are kept in."""
     twice = {i for at, x in sheet.repeats if x.table in asked for i in at}
-    return twice | {i for i, x in sheet.uncounted if asked & {t.table for t in x.tables}}
+    units = {i for at, x in sheet.units if x.table in asked for i in at}
+    out = {i for i, x in sheet.uncounted if asked & {t.table for t in x.tables}}
+    return twice | units | out
 
 
 def _left_out(sheet: Sheet, declined: Declined) -> set[int]:

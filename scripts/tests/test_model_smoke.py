@@ -195,6 +195,40 @@ def test_the_smoke_of_rows_in_no_figure_takes_only_an_answer_that_reads_its_rule
     assert path.check(reply({"rules": [{"n": 1, "kind": "no such kind"}]}))
 
 
+def test_the_smokes_of_a_unit_take_only_an_answer_that_reads_its_statements():
+    found, read = (
+        next(p for p in paths("test-model") if p.name == f"document_units.{name}")
+        for name in ("find", "read")
+    )
+    shown = []
+    for path in (found, read):
+        recorder = Recorder()
+        path.run(recorder, "test-model")
+        shown.append(recorder.calls[0][1])
+    asked = [json.loads(x["messages"][0]["content"][0]["text"]) for x in shown]
+    assert [s["n"] for s in asked[0]["statements"]] == [1, 2]
+    assert [s["n"] for s in asked[1]["sections"][0]["statements"]] == [1, 2]
+    assert "shop.purchase_order" in json.dumps(shown[1]["system"])
+
+    def reply(name, value):
+        use = {"toolUse": {"name": name, "input": value}}
+        return {"output": {"message": {"content": [use]}}}
+
+    one = "record_unit_statements"
+    assert found.check(reply(one, {"kept": [1], "given": [2]})) == ""
+    assert "is not found" in found.check(reply(one, {"kept": [], "given": [2]}))
+    names = {"en": "x", "ko": "x", "ja": "x"}
+
+    def units(by):
+        kept = {"n": 1, "quote": "kept in cents", "names": names}
+        given = {"n": 2, "quote": "shown in dollars", "names": names, "op": "/", "by": by}
+        return {"units": [{"columns": ["c"], "kept": kept, "given": given}]}
+
+    assert read.check(reply("record_units", units(100))) == ""
+    assert "not divided by a hundred" in read.check(reply("record_units", units(1)))
+    assert read.check(reply("record_units", {"units": [{"columns": ["c"]}]}))
+
+
 def test_smoke_exercises_the_real_grader_tool_choice_and_validates_its_reply():
     path = next(p for p in paths("test-model") if p.name == "evaluation.grader")
     recorder = Recorder()

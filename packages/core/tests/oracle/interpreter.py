@@ -397,7 +397,7 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # question asks no other, those of every row it reads, no figure's own conditions choosing.
 # D41 (definition table top.rows) A top or an offset over the groups of one table's question
 # picks rows of it when its breakdown holds the table's whole key (key_columns counted
-# unique), each a dimension of the table's own column as it is (no join, bucket, range,
+# unique), each a dimension of the table's own column as it is (no join, bucket, range, unit,
 # label or presence); `top.rows` adds the key's columns missing after the asked ones. A
 # table with no key adds instead every column of it the figures read (each figure's column,
 # its `by`, its expression's columns in order, a case's conditions' too, and for a parent's
@@ -955,6 +955,17 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # time where all of them are of one TIMESTAMP type, and else the day, each read as its rows write it
 # (D1). What is said of a date of the table is said of it: a period, a bucket, a condition, an
 # order. It is none of the dates the table holds: where none is named, one of those is meant (C3b).
+
+# D75 (definition table measure.given_in) A column of numbers may be kept in one unit and given to
+# readers in another, one so many of the other whatever they are of (the cents of a till, given in
+# dollars). A figure said to read a column so reads each row's value of it as it is given wherever
+# the number of the row is made of that value: exactly, of a whole number or a decimal where the
+# one unit is a power of ten of the other (12345 cents are 123.45 dollars), else as D33 divides.
+# What only chooses rows or puts them in order reads the value as it is kept: a condition, the
+# figure's own or a case's, and what a first or a last is told by. A breakdown said so is by the
+# values as they are given, and the edges of its ranges (D21) are in that unit. Not covered: a
+# figure that reads no such number (a count), one whose values are a text (a list), a column it
+# does not read.
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -3323,8 +3334,9 @@ _NOT_LABELLED = (
     "derive",
     "overall",
     "reading",
+    "given_in",
 )
-_NOT_LABELLED_ROW = ("column", "via", "rows_in", "bins", "time_grain", "fill")
+_NOT_LABELLED_ROW = ("column", "via", "rows_in", "bins", "time_grain", "fill", "given_in")
 
 
 def _with_trees(spec: QuerySpec) -> QuerySpec:
@@ -3949,7 +3961,10 @@ def resolve_measures(data: Data, spec: QuerySpec) -> list[Figure | DerivedFigure
         if m.derive is not None:
             # D17: the base's own fields written again on it are the same words twice.
             base = spec.measures[m.derive.of] if 0 <= m.derive.of < len(spec.measures) else None
-            fields = ("metric", "aggregation", "period_shift", "gap", "between", "expression")
+            fields = (
+                *("metric", "aggregation", "period_shift", "gap", "between", "expression"),
+                "given_in",
+            )
             if any(
                 getattr(m, f) and (base is None or getattr(base, f) != getattr(m, f))
                 for f in fields
@@ -4054,6 +4069,10 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         data.column(table, m.gap.per)
         column = None
     kind = _expression_checked(data, table, m, column, agg) if m.expression is not None else ""
+    number = m.expression
+    if m.given_in:
+        number = _number_given(data, table, m, agg, column)
+        kind = _number_typed(data, table, number, agg)
     own, candidates = resolve_time(data, spec, table, metric_time=metric_time)
     time: str | ParentDate | None = own
     if not metric_time and (belongs := belongs_on(data, spec, table, (own, candidates))):
@@ -4063,7 +4082,7 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         label=m.label,
         table=table,
         agg=agg,
-        column=column,
+        column=column if not m.given_in or agg in ("first", "last") else None,
         conditions=conditions,
         rows_in=list(m.rows_in),
         time=time,
@@ -4085,7 +4104,7 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
             and data.column(table, column).type.lower().startswith("decimal")
         )
         or (agg == "avg" and kind == "decimal"),
-        expression=m.expression,
+        expression=number,
         count_all_inputs=agg == "avg"
         and m.expression is not None
         and m.denominator_scope == "all_rows",
@@ -4162,12 +4181,92 @@ def _expression_checked(data: Data, table: str, m: Measure, column: str | None, 
     if agg not in _EXPRESSION_AGGREGATIONS:
         raise Undefined("expression.aggregation", agg)
     assert m.expression is not None
-    kind, scale = _expression_type(data, table, m.expression)
+    return _number_typed(data, table, m.expression, agg)
+
+
+def _number_typed(data: Data, table: str, e: contract.Expression, agg: str) -> str:
+    kind, scale = _expression_type(data, table, e)
     if agg == "median" and kind == "decimal":
         scale += 1  # D70: the mean of two of them has one place more
     if scale > 38:
         raise Undefined("expression.too_precise", str(scale))
     return kind
+
+
+def _number_given(
+    data: Data, table: str, m: Measure, agg: str, column: str | None
+) -> contract.Expression:
+    """D75: the number of each row the figure is made of, written out with every column said to be
+    read as it is given in that unit."""
+    number = m.expression
+    if number is None and column:
+        number = contract.Expression(column=ColumnRef(table=table, column=column))
+    named = [(c.table, c.column) for g in m.given_in for c in g.columns]
+    if number is None or agg in ("count", "count_distinct", "list"):
+        raise uncovered("plan.unplanned", "a unit of a figure that reads no number")
+    made_of = set(_made_of(number))
+    if len(set(named)) < len(named) or not set(named) <= made_of:
+        raise uncovered("plan.unplanned", "a unit of a column the figure does not read")
+    if not all(_numeric(data.column(*c).type) for c in named):
+        raise uncovered("plan.unplanned", "a unit of no number")
+    return _as_given(data, number, m.given_in)
+
+
+def _made_of(e: contract.Expression) -> Iterator[tuple[str, str]]:
+    """The columns whose own values a number of the row is made of."""
+    if e.column is not None:
+        yield e.column.table, e.column.column
+    elif e.case is not None:
+        for x in (*(b.then for b in e.case.branches), e.case.otherwise):
+            yield from _made_of(x) if x is not None else ()
+    elif e.applied is not None:
+        yield from _made_of(e.applied.of)
+    elif e.rounded is not None:
+        yield from _made_of(e.rounded.of)
+    else:
+        for x in (e.left, e.right, e.sqrt):
+            yield from _made_of(x) if x is not None else ()
+
+
+def _as_given(
+    data: Data, e: contract.Expression, given: Sequence[contract.GivenIn]
+) -> contract.Expression:
+    """D75, of a number of the row: its columns' values, never what a case chooses by."""
+
+    def of(x: contract.Expression | None) -> contract.Expression | None:
+        return None if x is None else _as_given(data, x, given)
+
+    if e.column is not None:
+        its = (e.column.table, e.column.column)
+        turn = next((g for g in given if its in [(c.table, c.column) for c in g.columns]), None)
+        return e if turn is None else _in_its_unit(data, e, turn)
+    if e.case is not None:
+        branches = [b.model_copy(update={"then": of(b.then)}) for b in e.case.branches]
+        case = e.case.model_copy(update={"branches": branches, "otherwise": of(e.case.otherwise)})
+        return contract.Expression(case=case)
+    if e.applied is not None:
+        return contract.Expression(applied=e.applied.model_copy(update={"of": of(e.applied.of)}))
+    if e.rounded is not None:
+        return contract.Expression(rounded=e.rounded.model_copy(update={"of": of(e.rounded.of)}))
+    if e.sqrt is not None:
+        return contract.Expression(sqrt=of(e.sqrt))
+    if e.op is not None:
+        return contract.Expression(op=e.op, left=of(e.left), right=of(e.right))
+    return e
+
+
+def _in_its_unit(data: Data, e: contract.Expression, turn: contract.GivenIn) -> contract.Expression:
+    """D75, of one column's value: 12345 kept in hundredths is 123.45, exact as it was."""
+    assert e.column is not None
+    its = ColumnRef(table=e.column.table, column=e.column.column)
+    kind, places = _expression_type(data, its.table, contract.Expression(column=its))
+    tens = str(turn.by).count("0")
+    exact = kind != "double" and str(turn.by) == "1" + "0" * tens and places + tens < 38
+    if turn.op == "/" and exact:
+        return contract.Expression(
+            op="*", left=e, right=contract.Expression(number=float(f"1e-{tens}"))
+        )
+    return contract.Expression(op=turn.op, left=e, right=contract.Expression(number=turn.by))
 
 
 def _expression_type(data: Data, table: str, e: contract.Expression) -> tuple[str, int]:
@@ -6299,7 +6398,14 @@ def _first_last(f: Figure, counted: list[Counted]) -> Any:
     if not ordered:
         return None
     best = (min if f.agg == "first" else max)(o for o, _ in ordered)
-    values = list(dict.fromkeys(c.row.get(f.column) for o, c in ordered if o == best))
+    # D75: as it is given, where the figure says so.
+    values = list(
+        dict.fromkeys(
+            c.gap if f.expression is not None else c.row.get(f.column)
+            for o, c in ordered
+            if o == best
+        )
+    )
     return values[0] if len(values) == 1 else Loose(tuple(values))
 
 
@@ -6389,6 +6495,11 @@ def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRea
     tables = {f.table for f in figures}
     out = []
     for d in spec.dimensions:
+        if d.given_in is not None and d.labels is None:
+            made = d.time_grain or d.rows_in or d.fill or d.membership
+            its = [(c.table, c.column) for c in d.given_in.columns]
+            if made or its != [(d.table, d.column)] or not _numeric(data.column(*its[0]).type):
+                raise uncovered("plan.unplanned", "a unit of no breakdown by a number")
         if d.labels is not None:
             out.append(DimRead(d, "labels"))
             continue
@@ -6629,6 +6740,9 @@ def dim_value(ctx: Context, f: Figure, dr: DimRead, c: Counted, presence: dict) 
         v = day(data.value(f.table, c.row, table, column, via))
         return None if v is None else bucket(v, dr.grain)
     raw = data.value(f.table, c.row, d.table, d.column, d.via)
+    if d.given_in is not None:  # D75
+        number = _dimension_given(data, d)
+        raw = row_number(data, f.table, c.row, number, _expression_type(data, f.table, number)[0])
     found = row_identity(data.table(d.table), d.column) if d.table == f.table else None
     if dr.kind not in ("bins", "bucket") and found is not None:
         # D22: by who the rows are, shown as the identifier's value and which one it is.
@@ -6642,6 +6756,13 @@ def dim_value(ctx: Context, f: Figure, dr: DimRead, c: Counted, presence: dict) 
         v = day(raw)
         return None if v is None else bucket(v, dr.grain)
     return raw
+
+
+def _dimension_given(data: Data, d: Dimension) -> contract.Expression:
+    """D75: the values a breakdown is by, as they are given."""
+    assert d.given_in is not None
+    column = contract.Expression(column=ColumnRef(table=d.table, column=d.column, via=d.via))
+    return _as_given(data, column, [d.given_in])
 
 
 def bin_label(value: Any, edges: list[float]) -> str | None:
@@ -7904,6 +8025,8 @@ def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
         d = over.dimensions[index]
         if _names_groups(d):
             return "string"
+        if d.given_in is not None:
+            return _type_given(data, d.table, _dimension_given(data, d))
         return "date" if d.time_grain else data.column(d.table, d.column).type
     m = over.measures[index]
     if m.labels is not None:
@@ -7932,9 +8055,17 @@ def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
     if agg == "list":
         return "string"  # its values joined are a text
     if agg in ("min", "max", "first", "last") and table and target:
+        if m.given_in:
+            return _type_given(data, table, _number_given(data, table, m, agg, target))
         # A row's own value (a first purchase's platform), typed as its column.
         return data.column(table, target).type
     return "double"
+
+
+def _type_given(data: Data, table: str, number: contract.Expression) -> str:
+    """D75: the type of a value as it is given."""
+    kind, scale = _expression_type(data, table, number)
+    return {"integer": "bigint", "double": "double"}.get(kind, f"decimal(38,{scale})")
 
 
 def _names_groups(d: Dimension) -> bool:
@@ -10163,6 +10294,7 @@ def _rows_picked(data: Data, spec: QuerySpec) -> tuple[QuerySpec, tuple[int, ...
         and d.bins is None
         and d.labels is None
         and d.rows_in is None
+        and d.given_in is None
     }
     key = list(table.key_columns) if table.key_verified else []
     if not asked and not (key and set(key) <= set(shown)):

@@ -105,7 +105,7 @@ from core.query.spec_edit import parts_on
 from core.query.worked_out import worked_out
 
 if TYPE_CHECKING:
-    from core.query.untold_values import Given
+    from core.query.untold_values import Given, Kept
 
 # What an answer says of a word it read by its writer's guess and did not ask, and of one
 # whose reading its writer copied from what it was given (second_look).
@@ -253,11 +253,12 @@ def by_own_limits(
     that there is any; nor a day, which the periods' own checks hold. Nor is a limit this word's
     where the word is only what the column is called ("amount"), or where another is what the rows
     are kept by that column for (_of_another)."""
+    from core.query.kept_units import given_forms, numbers_given
     from core.query.plan.held import _percent_of
     from core.query.told_parts import numbers as read
     from core.query.untold_values import spec_conditions
 
-    if not spec.answerable or dropped(question, spec):
+    if not spec.answerable or dropped(question, spec, numbers_given(snapshot, spec)):
         return frozenset()
     kept = [
         k
@@ -266,6 +267,12 @@ def by_own_limits(
     ]
     # Numbers are read without their sign ("below -70").
     stated = {abs(s.value) for s in numbers(question, spec).values() if s.value is not None}
+
+    def stated_of(k: Kept, x: float) -> bool:
+        """Whether the question states the number, or it in the unit its column is given in."""
+        named = [(t.id, c.name) for t, c in k.columns]
+        return bool(stated & {x, *map(float, given_forms(snapshot, named, x))})
+
     found: set[str] = set()
     for word in spec.assumed_terms:
         columns = columns_of(snapshot, word.refers)
@@ -284,9 +291,9 @@ def by_own_limits(
             for k in limits
             for n in made_up(snapshot, told, _bare(word), k)
             for x in read(n)
-            if x and not (x == 1 and k.op in ("<", ">=") and not k.direct)
+            if x and not (x == 1 and k.op in ("<", ">=") and not k.direct) and not stated_of(k, x)
         }
-        if own - stated - shares - {*read(_UNIT.sub(" ", told.question))}:
+        if own - shares - {*read(_UNIT.sub(" ", told.question))}:
             found.add(_key(word.term))
     return frozenset(found)
 

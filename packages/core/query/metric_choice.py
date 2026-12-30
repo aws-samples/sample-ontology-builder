@@ -35,6 +35,7 @@ from core.knowledge.name_collisions import figure_names, names_of, unit_in_label
 from core.knowledge.semantics import _norm
 from core.query.asked_words import asked, listed
 from core.query.choices import decision_key
+from core.query.kept_units import as_written
 from core.query.spec import (
     ROWS_SHOWN,
     Clarification,
@@ -342,7 +343,8 @@ def _rows_shown(spec: QuerySpec, said: str) -> set[int]:
         return [f"{value:g}" if isinstance(value, float) else str(value)]
 
     n = {"n": True}
-    held = read(spec.model_dump(exclude={"top": n, "top_per_group": n, "over": {"top": n}}))
+    leave = {"top": n, "top_per_group": n, "over": {"top": n}}
+    held = read(as_written(spec).model_dump(exclude=leave))  # (what turns a unit is no count)
     held += [number for s in spec.stated for number in re.findall(r"\d+", s.quote)]
     return {
         c
@@ -676,7 +678,7 @@ def _picked_measure(snapshot: KnowledgeSnapshot, spec: QuerySpec, asking: Clarif
     if asking.reads_as != "stored" or spec.over is not None:
         return False
     if not measure.metric or measure.model_dump(
-        exclude_defaults=True, exclude={"metric", "label", "decimals"}
+        exclude_defaults=True, exclude={"metric", "label", "decimals", "given_in"}
     ):
         return False
     # The writer must already be computing the metric the user picked. Its word or

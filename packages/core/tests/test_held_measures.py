@@ -687,7 +687,7 @@ OTHER = {
 def test_every_other_field_beside_a_reference_is_sent_back_never_left_out():
     # A field a measure gains later is one of them, until it is said to be the rows'.
     shown = {"label", "decimals", "when_missing", "stated", "definition"}
-    ours = {"held", "narrowed", "repeats"}
+    ours = {"held", "narrowed", "repeats", "given_in"}
     assert set(OTHER) == set(Measure.model_fields) - shown - ours - set(_ROWS)
     for name, value in OTHER.items():
         found = placed(of_all(told(TOH, "x", **{name: value})), HELD)

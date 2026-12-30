@@ -19,6 +19,7 @@ from core.documents.texts import shown_texts
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.document_repeats import DocumentRepeats, Repeats
 from core.query.document_uncounted import DocumentUncounted, Uncounted
+from core.query.document_units import DocumentUnits, KeptUnit
 
 
 class Said(NamedTuple):
@@ -59,6 +60,9 @@ class Sheet(NamedTuple):
     repeats: tuple[tuple[tuple[int, ...], Repeats], ...] = ()
     # What they say of rows in no figure that code holds, by the place of the one that says it.
     uncounted: tuple[tuple[int, Uncounted], ...] = ()
+    # The columns they say are kept in one unit and given in another, by the place of the one that
+    # says the first and of the one that says the other.
+    units: tuple[tuple[tuple[int, int], KeptUnit], ...] = ()
 
 
 class Wanted(NamedTuple):
@@ -77,10 +81,11 @@ def sheet_of(
     bearings: DocumentBearings | None = None,
     repeats: DocumentRepeats | None = None,
     uncounted: DocumentUncounted | None = None,
+    units: DocumentUnits | None = None,
 ) -> Sheet:
     """The sheet of `analysis`, its `links` (core.documents.links.DocumentLinks), what its
-    rules bear on and what they say of rows written twice and of rows in no figure, each where
-    it was read."""
+    rules bear on and what they say of rows written twice, of rows in no figure and of the unit
+    columns are kept in, each where it was read."""
     doc = document_node(analysis.project_id, analysis.document_id)
     at = {s.id: i for i, s in enumerate(analysis.statements)}
     known = [b for b in (bearings.bearings if bearings else []) if b.statement in at]
@@ -125,6 +130,11 @@ def sheet_of(
             (at[x.statement], x)
             for x in (uncounted.kept if uncounted is not None else [])
             if x.upheld and x.statement in at
+        ),
+        units=tuple(
+            ((at[x.kept.statement], at[x.given.statement]), x)
+            for x in (units.kept if units is not None else [])
+            if x.turned and x.given and {x.kept.statement, x.given.statement} <= at.keys()
         ),
     )
 

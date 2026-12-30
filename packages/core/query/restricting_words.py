@@ -177,14 +177,20 @@ def unkept(
 
 
 def made_up(snapshot: KnowledgeSnapshot, given: Given, words: str, kept: Kept) -> list[str]:
-    """The numbers a condition compares with that nothing given writes, nor `words` or what defines
-    them count a day by (_counted): its writer's own."""
+    """The numbers a condition compares with that nothing given writes, as they are or in the unit
+    their column is given in (kept_units.given_forms), nor `words` or what defines them count a
+    day by (_counted): its writer's own."""
+    from core.query.kept_units import given_forms
+
     read = [column for _, column in kept.columns]
-    return [
-        n
-        for n in kept.numbers
-        if not given.says_number(n, words, read) and not _counted(snapshot, words, kept.op, n)
-    ]
+    named = [(table.id, column.name) for table, column in kept.columns]
+
+    def written(n: str) -> bool:
+        return any(
+            given.says_number(form, words, read) for form in (n, *given_forms(snapshot, named, n))
+        )
+
+    return [n for n in kept.numbers if not written(n) and not _counted(snapshot, words, kept.op, n)]
 
 
 def taken_out(
@@ -240,7 +246,7 @@ def term_applied(
         columns = {(of.get(r.table, r.table), r.column) for r in term.refers if r.table}
         if columns & read or values & {v.casefold() for r in term.refers for v in r.values}:
             return True
-        holds = spec_holds(spec, term.meaning)
+        holds = spec_holds(snapshot, spec, term.meaning)
         if holds or (holds is None and not columns and (conditions or kept)):
             return True
     return False

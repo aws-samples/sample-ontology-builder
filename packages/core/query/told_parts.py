@@ -1920,7 +1920,10 @@ def _held_to(
     definitions = in_hand(snapshot, documents=False, earlier=earlier)
     if not definitions:
         return None
-    written: dict[str, Any] = spec.model_dump(mode="json", exclude=_FREE_TEXT)
+    from core.query.kept_units import as_written
+
+    # (What code turns a unit by is no number of the spec's.)
+    written: dict[str, Any] = as_written(spec).model_dump(mode="json", exclude=_FREE_TEXT)
     # A measure's places in the list of stated numbers are no numbers of its own.
     for measure in [*written["measures"], *((written["over"] or {}).get("measures") or [])]:
         measure.pop("stated", None)
@@ -1944,10 +1947,12 @@ def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
     definitions, written, metrics = held_to
     held = set(numbers(json.dumps([written, metrics], ensure_ascii=False)))
     days = days_kept_by(spec)
+    from core.query.kept_units import numbers_given
     from core.query.log_base import E, computed_bases
     from core.query.measurement_windows import held_windows, numerical_operand
     from core.query.percent_conditions import holds_percentage
 
+    held |= numbers_given(snapshot, spec)
     # The base of a logarithm is the name of its function (log10), no number of the spec's.
     held |= {float(base) for base in computed_bases(spec) if base != E}
     missing = []
@@ -1967,27 +1972,31 @@ def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
     return missing
 
 
-def spec_holds(spec: QuerySpec, words: str) -> bool | None:
+def spec_holds(snapshot: KnowledgeSnapshot, spec: QuerySpec, words: str) -> bool | None:
     """Whether a spec holds a number a definition's `words` state (spec_lacks). None: they
     state none."""
     said = stated(words)
-    return len(spec_lacks(spec, words)) < len(said) if said else None
+    return len(spec_lacks(snapshot, spec, words)) < len(said) if said else None
 
 
-def spec_lacks(spec: QuerySpec, words: str) -> list[float]:
+def spec_lacks(snapshot: KnowledgeSnapshot, spec: QuerySpec, words: str) -> list[float]:
     """The numbers a definition's `words` state that a spec holds nowhere: in no field of it
     but those that are someone's words or a name it shows (label), nor as the length of time
-    a day of its conditions is counted by (_counted_in)."""
+    a day of its conditions is counted by (_counted_in), nor in the unit a column it compares
+    is kept in (kept_units.numbers_given)."""
+    from core.query.kept_units import as_written, numbers_given
 
     def unnamed(value: Any) -> Any:
         if isinstance(value, dict):
             return {k: unnamed(v) for k, v in value.items() if k not in _NAMES}
         return [unnamed(v) for v in value] if isinstance(value, list) else value
 
-    written = unnamed(spec.model_dump(mode="json", exclude=_WORDS, exclude_none=True))
+    fields = as_written(spec).model_dump(mode="json", exclude=_WORDS, exclude_none=True)
+    written = unnamed(fields)
     held = {
         *numbers(json.dumps(written, ensure_ascii=False)),
         *_counted_in(words, days_kept_by(spec)),
+        *numbers_given(snapshot, spec),
     }
     return [n for n in stated(words) if n not in held]
 

@@ -1,0 +1,5 @@
+UNITS THE CODE TURNS: a statement of `document_rules` with `given_by_code` says that the numbers of its `columns` are kept in the unit `kept_in`, and its document gives them to readers in `given_in`. A measure or a breakdown of such a column as it is, or of a metric of it, comes out in `given_in`: the code turns it.
+- Write such a measure as the column or the metric alone. Its `label` and `reason` name `given_in` as the unit of the amount: they never say that it was not converted, nor speak of the code.
+- An `expression` is computed as you write it, so turn the unit in it yourself, as `turned_by` says: cents given in dollars are divided by 100.
+- A number that a condition compares with the column itself (`filters`, `having`, a `case`) is in `kept_in`: for 500 dollars of a column kept in cents, 50000. A number compared with a figure (`compare`, a `figure` of `labels`, a condition on `over`) and the edges of `bins` are in `given_in`: 500.
+- Only where the question asks for the amounts in `kept_in` itself, write the value of `given_by_code` in the question's `excluded_terms`: they are then given as they are kept.

@@ -45,7 +45,9 @@ from core.query.route_rules import routed
 from core.query.spec import Condition, Dimension, Measure, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
+sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, join, snapshot, table
+from test_statement_units import of_no_unit
 
 NOW = datetime(2026, 12, 2, tzinfo=UTC)
 FILM, RENTAL, INVENTORY, STAFF, STORE = (
@@ -363,6 +365,8 @@ def test_document_calculation_publish_and_retry(monkeypatch, tables_first, missi
     requests = []
 
     def converse(**request):
+        if (none := of_no_unit(request)) is not None:
+            return none
         requests.append(request)
 
         result = {"kind": "figure", "figure": "moves.distance / moves.elapsed"}

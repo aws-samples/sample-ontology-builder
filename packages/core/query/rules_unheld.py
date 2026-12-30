@@ -31,6 +31,9 @@ KEPT_ID = "once_"
 # so that what names one the question is of (QuerySpec.excluded_terms) is read as any other, and
 # told apart by the ones that follow (repeated_rows.Upheld's are eight, none of them "_").
 OUT_ID = KEPT_ID + "out_"
+# And of one that says in which unit columns are kept (kept_units.GivenUnit): its writer names it
+# where the question asks for the amounts in that.
+UNIT_ID = KEPT_ID + "unit_"
 
 
 class RuleUnheld(Exception):

@@ -222,6 +222,12 @@ export default {
       "{{table}}: rows that repeat another were not counted, as the rule of the document '{{document}}' says (source-based, not approved).",
     rows_every:
       "{{table}}: the question asks about the repeated rows themselves, so every row was counted. The rule of the document '{{document}}' counts them once.",
+    unit_given:
+      "{{columns}}: kept in {{kept}} and shown in {{given}} ({{by}}), as the rule of the document '{{document}}' says (source-based, not approved).",
+    unit_compared:
+      "{{said}} was read in {{given}} and compared as {{number}} {{kept}}, the unit the data is kept in, as the document '{{document}}' says (source-based, not approved).",
+    unit_kept:
+      "{{figures}}: shown in {{kept}}, the unit it is kept in. The document '{{document}}' gives such amounts in {{given}}.",
     rows_left_out:
       "{{table}}: rows where {{condition}} were not counted, as the rule of the document '{{document}}' says (source-based, not approved).",
     rows_left_in:

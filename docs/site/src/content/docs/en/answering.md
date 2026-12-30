@@ -448,6 +448,22 @@ Code leaves nothing out of:
 
 Where the condition has no certain place in the query, such as in what a ratio is divided by alone, the next path is given the rule's own words and writes its own query. Code does not change an SQL or a SPARQL query that a model wrote. Where one counts those rows and reads no column that tells them, the model is told so once. It then leaves them out, or keeps the query as it is.
 
+### Numbers Kept in Another Unit
+
+A project document may say that data is kept in one unit and given to readers in another, such as payments kept in cents and reports in dollars, or weights kept in grams and given in kilograms. Knoria reads this once, when the document is analysed, for the columns the document speaks of. A total, an average or a breakdown of such a column is then given in the unit the document gives, and the answer names the document and both units (`document.unit_given`).
+
+The numbers of a condition follow. For payments over 500 dollars, a column kept in cents is compared with 50000. Where code turned a number of the query for this, the answer says which (`document.unit_compared`).
+
+A question that asks for the amounts as they are kept, such as a total in cents, is answered in cents. A list of rows shows each value as it is kept, and so does a figure that stands beside one of no known unit. The answer then says in which unit it is (`document.unit_kept`).
+
+Code turns nothing where:
+
+- No document says both units, or two documents say different ones of the same column
+- One unit is not a fixed whole number of the other, such as another currency, or litres given in kilograms
+- The query computes with a number of its own. The model that writes it is told both units and turns them there
+- A document defines the figure. Its calculation was read with the document's own words on units
+- A model wrote the query in SQL or SPARQL. It is given the document's words
+
 ### What Was Read
 
 `read` lists what the answering SQL read: the tables, the join columns, the rules that left rows out, the partition ranges, the question's own conditions, and the numerator and denominator of each ratio. It is read off the SQL shown to the person, so a rule they may not see is counted as hidden and not named. For an answer from SQL a model wrote, `rules` is `null`: not recorded, which is not the same as none applied.

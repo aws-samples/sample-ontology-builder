@@ -273,6 +273,19 @@ KO = {
         "{table}: 되풀이된 행 자체를 묻는 질문이라 모든 행을 셌습니다. "
         "문서 '{document}'의 규칙은 하나만 세는 것입니다."
     ),
+    # Columns a document says are kept in one unit and given in another (query/kept_units.py).
+    "document.unit_given": (
+        "{columns}: 문서 '{document}'의 규칙대로 {kept} 단위로 저장된 값을 {given} 단위로 바꿔 "
+        "보였습니다({by}, 자료 기준, 미승인)."
+    ),
+    "document.unit_compared": (
+        "{said}은(는) {given} 단위로 읽고, 저장된 단위인 {kept}에 맞춰 {number}(으)로 "
+        "견주었습니다(문서 '{document}' 기준, 미승인)."
+    ),
+    "document.unit_kept": (
+        "{figures}: 저장된 단위인 {kept} 그대로입니다. 문서 '{document}'은(는) 이런 값을 {given} "
+        "단위로 보입니다."
+    ),
     # The rows a document says are in no figure (query/uncounted_rows.py).
     "document.rows_left_out": (
         "{table}: 문서 '{document}'의 규칙대로 {condition}인 행은 세지 않았습니다"

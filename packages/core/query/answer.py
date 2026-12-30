@@ -36,6 +36,7 @@ from core.query import (
     empty_items,
     given_numbers,
     joined_text,
+    kept_units,
     one_of_dates,
     other_date,
     own_limits,
@@ -1928,7 +1929,8 @@ def _spec_path(
             # a number of the person's answer to what it asked back (told_parts): read once
             # more, told which. Read so again, it goes on as read: a number the spec says
             # another way (a share, a unit) is not refused for its form.
-            lost = condition_coverage.dropped(question, spec) if checked else []
+            in_units = kept_units.numbers_given(state.snapshot, spec) if checked else ()
+            lost = condition_coverage.dropped(question, spec, in_units) if checked else []
             told_lost = [
                 *(told_parts.spec_unheld(state.snapshot, spec) if checked else []),
                 *quotes_lost,
@@ -2137,6 +2139,7 @@ def _spec_path(
         if not authored.replayed:
             spec = uncounted_rows.held_by_code(state.snapshot, spec)
             spec = repeated_rows.held_by_code(state.snapshot, spec)
+            spec = kept_units.held_by_code(state.snapshot, spec)
         if not authored.replayed and spec.answerable and spec.rules_unheld:
             # What a document says of the figure asked that this spec, by its own word, does
             # not hold: another figure, never answered as the one asked. A later path,
@@ -2632,15 +2635,26 @@ def _spec_path(
                     continue
                 rows_of_them = {*heard.spec.excluded_terms} - {*spec.excluded_terms}
                 before = _settled_of_rows(authored, rows_of_them)
+            # And in which unit its figures are given, of columns kept in another
+            # (query/kept_units.py): before those rows, whose conditions are in the one kept.
             try:
+                # (A spec given again to be answered for the first time was told of them.)
+                held_to, made, said_of_units = _with_units_given(
+                    state.snapshot,
+                    spec,
+                    made,
+                    question,
+                    more,
+                    before=authored.replayed and not authored.resumed,
+                )
                 held_to, made, said_of_rows = _with_rows_held(
-                    state.snapshot, spec, made, before, more
+                    state.snapshot, held_to, made, before, more
                 )
             except RuleUnheld as unheld:
                 return _rule_unheld(result, spec, unheld)
             if held_to is not spec:
                 spec = result.spec = held_to
-            scoped += said_of_rows
+            scoped += [*said_of_units, *said_of_rows]
             if may_tell_dates and (
                 missed := _missed_dates(state.snapshot, undefaulted, spec, question, today, run_sql)
             ):
@@ -3721,6 +3735,33 @@ def _rule_unheld(result: Answer, spec: QuerySpec, unheld: RuleUnheld) -> tuple[A
     said = asked_sentence("rule_unheld", options="", word=unheld.said)
     refused = result.model_copy(update={"status": "not_answerable", "message": said, "spec": spec})
     return refused, _fell("shape", said, shape=RULE_SHAPE, code=RULE_UNHELD)
+
+
+def _with_units_given(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    made: _Compile,
+    question: str,
+    more: Callable[..., _Compile | None],
+    *,
+    before: bool,
+) -> tuple[QuerySpec, _Compile, list[Note]]:
+    """A spec that compiled (`made`) with its figures in the units its documents give them in, its
+    plan, and what is said of those (query/kept_units.py). As it was where it reads no column of
+    one. `before`: it was kept from before. Raises RuleUnheld where no plan gives them so: its
+    writer was told that they are."""
+    if not kept_units.carried(snapshot):
+        return spec, made, []
+    replies = (told.words for told in told_parts.in_hand(snapshot, documents=False))
+    words = [question, *told_parts.asked_words(), *replies]
+    units = kept_units.with_units(snapshot, spec, words, before=before)
+    said = kept_units.notes(snapshot, units)
+    if units.spec is spec:
+        return spec, made, said
+    beside = more(units.spec, added="units")
+    if beside is None:
+        raise RuleUnheld("no plan gives it so", units.quote)
+    return units.spec, beside, said
 
 
 def _with_rows_held(

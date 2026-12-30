@@ -33,6 +33,7 @@ from core.query.plan.bound import (
     BoundCondition,
     BoundExpression,
     BoundGap,
+    BoundGiven,
     BoundHaving,
     BoundInside,
     BoundJoin,
@@ -655,6 +656,8 @@ class GrainKey(Part):
     # The label each row's conditions choose (definition table dim.labels): `column` is then
     # the first column they read, never the key's value.
     labels: BoundLabels | None = None
+    # What turns the column's numbers into the unit they are given in (measure.given_in).
+    given: BoundGiven | None = None
     # Definition table id.per_group: who the row is, shown as two keys, the identifier's value
     # (`who`: "value") and which identifier it is (`who`: "kind"); `unless`: the column
     # whose marker leaves this key (a name of that identifier's) empty on the other's rows.

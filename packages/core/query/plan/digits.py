@@ -32,7 +32,7 @@ from core.query.plan.bound import (
     BoundSquareRoot,
     FigureOperand,
 )
-from core.query.plan.expression import column_kind, numbers_kind
+from core.query.plan.expression import column_kind, number_of, numbers_kind
 from core.query.plan.nodes import (
     Derive,
     DerivedFigure,
@@ -156,8 +156,8 @@ def _own(node: Part) -> Iterator[Part]:
 
 def _aggregated(m: BoundMeasure, inner: Mapping[str, Made]) -> Made:
     """What a measure comes to of its own rows (what it is divided by is another's: Ratio)."""
-    if m.expression is not None:
-        of = number_made(m.expression, inner)
+    if (made := number_of(m)) is not None:
+        of = number_made(made, inner)
     elif m.between is not None:
         of = WHOLE
     elif m.gap is not None or m.target is None:
