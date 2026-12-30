@@ -293,11 +293,14 @@ def left_of(response: Mapping[str, Any], apart: Sequence[Kinds], words: str) -> 
     if not isinstance(given, dict):
         return None
     number, values, called = given.get("column"), given.get("left_out"), given.get("called")
-    if not isinstance(number, int) or not 1 <= number <= len(apart):
+    if type(number) is not int or not 1 <= number <= len(apart):
         return None
     of = apart[number - 1]
     never = {k.value for k in of.never}
-    if not isinstance(values, list) or not values or not all(v in never for v in values):
+    if not isinstance(values, list) or not values:
+        return None
+    # A kind given as it was told of ({"value": ...}) is no word, and nothing else either.
+    if not all(isinstance(v, str) and v in never for v in values):
         return None
     if not isinstance(called, str) or not letters(called) or letters(called) not in letters(words):
         return None

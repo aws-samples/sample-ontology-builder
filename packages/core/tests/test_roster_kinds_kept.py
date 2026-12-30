@@ -477,10 +477,28 @@ def read(given: Any, *apart: Kinds) -> Left | None:
 SHORT = Kinds("role", (Kind("O", 9, 0), Kind("D", 8, 8), Kind("M", 3, 0)))
 
 
-@pytest.mark.parametrize("left_out", ["O", "OM", {"O": True}, None, 0, ["O", None], ["O", 1]])
+@pytest.mark.parametrize(
+    "left_out",
+    ["O", "OM", {"O": True}, None, 0, ["O", None], ["O", 1], [{"value": "O"}], [["O"]]],
+)
 def test_kinds_named_in_another_form_than_a_list_of_them_are_not_read(left_out):
-    """A word whose letters are kinds is no list of them: nothing is taken off by it."""
+    """A word whose letters are kinds is no list of them: nothing is taken off by it. One given
+    as the kinds were told of (their value beside what it means) ended the whole answer."""
     assert read(OTHERS | {"left_out": left_out}, SHORT) is None
+
+
+@pytest.mark.parametrize("column", [True, 1.0, "1", None, 0, 2, [1]])
+def test_a_column_is_named_by_its_number_alone(column):
+    assert read(OTHERS | {"column": column, "left_out": ["O"]}, SHORT) is None
+    assert read(OTHERS | {"column": 1, "left_out": ["O"]}, SHORT) is not None
+
+
+def test_a_kind_given_as_it_was_told_of_leaves_the_answer_as_it_is():
+    whole, _ = asked(Reader(spec(), kinds=None))
+    for given in ([{"value": "MG"}], [["MG"]]):
+        found, ran = asked(Reader(spec(), kinds=OTHERS | {"left_out": given}))
+        assert (found.status, found.rows) == ("answered", whole.rows)
+        assert not found.fallthrough and len(ran) == len(asked(Reader(spec(), kinds=None))[1])
 
 
 @pytest.mark.parametrize("blocks", [[None], [3], ["toolUse"], [None, "O"]])
