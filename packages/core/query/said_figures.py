@@ -458,8 +458,8 @@ def _is_there(
         # A month apart from its year is in the row's text.
         whole = re.compile(rf"(?<!\d)0*{number.value:.0f}(?!\d)")
         if len(rows) == 1:
-            [row] = rows
-            if any(whole.search(str(table.rows[row][i])) for i in table.names):
+            texts = (str(c) for i, c in enumerate(table.rows[min(rows)]) if i not in table.values)
+            if any(map(whole.search, texts)):
                 return True
     return False
 

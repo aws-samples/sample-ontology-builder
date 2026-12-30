@@ -575,6 +575,10 @@ def test_a_date_taken_apart_is_in_the_row_s_own_text():
     rows = [[str(k), row[2]] for k, row in enumerate(MONTHS.rows, 4)]
     assert not doubted(head, rows, [table])
     assert doubted(head, [[str(int(k) + 3), v] for k, v in rows], [table]) >= {0, 1, 2, 3}
+    # A row cut short has no text.
+    turned = [row[::-1] for row in table.rows]
+    ragged = replace(table, columns=table.columns[::-1], rows=[*turned[:-1], turned[-1][:1]])
+    assert not doubted(head, [*rows[:-1], ["-", rows[-1][1]]], [ragged])
     # A number of the text, not one of its digits.
     lots = [[f"lot-{k}2", row[2]] for k, row in zip((1, 3, 4, 5, 7, 8), MONTHS.rows, strict=True)]
     table = Table(["Lot", "Value"], lots, question="Value by Lot")
