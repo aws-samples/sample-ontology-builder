@@ -629,7 +629,11 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # else from the first table on it they lead to by one relationship. It says nothing of them where
 # there is none, where they lead to it only by way of the row of the column's table they have
 # themselves (a client's visits, whose last parcel is another matter), or where the column is of
-# their own table. A way from a table no figure counts comes after the one relationship the rows
+# their own table. Whatever other way these rows have, a way that goes by a code the question itself
+# breaks its rows down by, or keeps them by, says of these what that code says of them, where one
+# relationship leads them to it: the depot that took an order, by its code and by its name, is of a
+# shipment the depot that took its order, wherever the shipment goes. What is left of the way from
+# there is theirs. A way from a table no figure counts comes after the one relationship the rows
 # have to that table (definition table path.from_elsewhere): the branch of a customer is, of an
 # order, its customer's branch. It is refused as ambiguous where they have several, and as no
 # row's where they have none. So does each way of a definition placed (held), which is of its own
@@ -3571,14 +3575,20 @@ def _of_one(data: Data, table_id: str, goal: str) -> list[tuple[tuple[str, ...],
 
 
 def said_via(
-    data: Data, among: Collection[str], table_id: str, via: Iterable[str], told: bool = False
+    data: Data,
+    among: Collection[str],
+    table_id: str,
+    via: Iterable[str],
+    told: bool = False,
+    codes: Collection[Ref] = (),
 ) -> tuple[str, ...]:
     """D57: the way named to a column, as far as it is said of the rows of `table_id`: one that
     starts from another of the tables counted (`among`) says nothing of them where it is how that
     table's rows would be read with none named. Any other is theirs from their own table on it, or
     from the first they lead to by one relationship that does not pass the column's table. A
     definition's (`told`) comes after their way there, or what is left of it from the first table
-    they lead to is theirs."""
+    they lead to is theirs. One that goes by one of `codes`, a column the question reads itself
+    where they lead to its row by one relationship, is theirs from the last of those on."""
     named = tuple(via)
     joins = {j.id: j for j in data.snapshot.joins}
     start = joins[named[0]].child_table if named and named[0] in joins else table_id
@@ -3591,6 +3601,19 @@ def said_via(
             k for k, at in enumerate(on) if at and (at == table_id or data.shortest(table_id, at))
         ]
         return named[led[0] :] if led else ()
+    by_code = [
+        k
+        for k, at in enumerate(on)
+        if at
+        and len(joins[named[k]].pairs) == 1
+        and any(
+            (table, column) == (at, joins[named[k]].pairs[0][0]) and way in ((), named[:k])
+            for table, column, way in codes
+        )
+        and _of_one(data, table_id, at)
+    ]
+    if by_code:
+        return named[by_code[-1] :]
     if goal is None or named in [ids for ids, _ in _of_one(data, start, goal)]:
         return ()
     for k, at in enumerate(on):
@@ -3602,6 +3625,20 @@ def said_via(
         if at and any(goal not in passed for _, passed in _of_one(data, table_id, at)):
             return named[k:]
     return ()
+
+
+def _codes_read(dims: Iterable[Dimension], filters: Iterable[Written]) -> list[Ref]:
+    """D57: the columns a question breaks its rows down by, or keeps every one of them by."""
+
+    def kept(items: Iterable[Written]) -> Iterable[Condition]:
+        for c in items:
+            if isinstance(c, Condition):
+                yield c
+            elif c.all_of:
+                yield from kept(c.all_of)
+
+    plain = [d for d in dims if not (d.time_grain or d.rows_in or d.labels)]
+    return [(x.table, x.column, tuple(x.via)) for x in (*plain, *kept(filters))]
 
 
 def _share_of(c: Condition, ref: TermRef) -> bool:
@@ -3652,7 +3689,7 @@ def said_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
         else:
             said = {n: heard(getattr(x, n), told) for n in type(x).model_fields}
         if x_via := list(getattr(x, "via", [])):
-            said["via"] = list(said_via(data, data.among, table_id, x_via, told))
+            said["via"] = list(said_via(data, data.among, table_id, x_via, told, codes))
         named = getattr(x, "table", None) and getattr(x, "column", None)
         if named and "via" in said and not said["via"]:
             found = data.same_thing(table_id, x.table, x.column)
@@ -3662,6 +3699,7 @@ def said_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
 
     if not data.among - {table_id}:
         return spec
+    codes = _codes_read(spec.dimensions, spec.filters)
     # Whose rows elsewhere a breakdown is by is asked of every table.
     dims = [d if d.rows_in is not None else heard(d) for d in spec.dimensions]
     elsewhere = _shares_elsewhere(data, spec, table_id, heard)
@@ -4611,6 +4649,13 @@ class Context:
     read_on: Mapping[str, frozenset[Any]] = field(default_factory=dict)
     # D71: those whose rows' days its conditions say.
     said: frozenset[str] = frozenset()
+    # D57: the table whose rows the question here is said of already.
+    rows_of: str | None = None
+
+    def asked_of(self, table_id: str) -> QuerySpec:
+        """D57: the question as it is said of a table's rows, said of them once."""
+        of_them = self.rows_of == table_id
+        return self.spec if of_them else said_of(self.data, self.spec, table_id)
 
 
 def _any_parent_excluded(data: Data, table_id: str) -> bool:
@@ -5475,7 +5520,7 @@ class Presence:
             return False
         if not (t.temporal_partition_keys or any(_dated(c) for c in t.columns)):
             return False
-        asked = said_of(data, ctx.spec, counted)
+        asked = ctx.asked_of(counted)
         said = [
             *asked.filters,
             *(b.when for d in asked.dimensions if d.labels for b in d.labels.branches),
@@ -5763,7 +5808,7 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     """§2.3 order: partition (D4) -> rules (1) -> question and figure conditions ->
     rows_in -> gaps over what is left (D13). The period (the reporting range, 2) is applied
     later, bucket by bucket, so lookbacks can read before it."""
-    data, spec = ctx.data, said_of(ctx.data, ctx.spec, f.table)
+    data, spec = ctx.data, ctx.asked_of(f.table)
     data.asking = ctx
     period_on = f.time if ctx.period is not None else None
     bucketed = _bucketed(ctx, f.table, f.grouped_on)
@@ -6236,7 +6281,8 @@ def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRea
             if d.rows_in is not None:
                 raise Undefined("dimension.via_unsupported", "rows_in is a separate population")
             for figure in figures:
-                via = said_via(data, data.among, figure.table, d.via)
+                codes = _codes_read(spec.dimensions, spec.filters)
+                via = said_via(data, data.among, figure.table, d.via, codes=codes)
                 data.path(figure.table, d.table, via)
         if d.bins is not None:
             # D21: a number's range among the edges.
@@ -6321,11 +6367,13 @@ def registered(
     if any(dr.kind != "plain" for dr in dims):
         raise uncovered("fill.beside")
     pairs = {j.id: dict(j.pairs) for j in data.joins}
+    filters = list(filters)
+    codes = _codes_read((dr.dim for dr in dims), filters)
 
     def ways(start: str, table: str, via: Iterable[str]) -> list[tuple[str, ...]]:
         """The chains a reference may be read by from a counted row: the one it names, else
         each of those that are one relationship (D50)."""
-        via = said_via(data, counted, start, via)
+        via = said_via(data, counted, start, via, codes=codes)
         read = data.path(start, table, via)
         if via or not read:
             return [] if read is None else [tuple(via)]
@@ -7676,7 +7724,8 @@ def _states_of_its_day(
     asked |= {(d.table, tuple(d.via)) for d in spec.dimensions if d.table and not d.time_grain}
     for other, via in sorted(asked - {(t.id, ())}):
         try:
-            said = said_via(data, counted_tables(data, spec), t.id, via)
+            codes = _codes_read(spec.dimensions, spec.filters)
+            said = said_via(data, counted_tables(data, spec), t.id, via, codes=codes)
             chain = data.path(t.id, other, said) or []
         except Undefined:
             continue
@@ -7709,7 +7758,8 @@ def _refuse_other_days(
         read += [(d.table, tuple(d.via)) for d in spec.dimensions if d.column and d.rows_in is None]
         for other, via in sorted(set(read) - {(counted, ())}):
             try:
-                said = said_via(data, counted_tables(data, spec), counted, via)
+                codes = _codes_read(spec.dimensions, spec.filters)
+                said = said_via(data, counted_tables(data, spec), counted, via, codes=codes)
                 chain = data.path(counted, other, said) or []
             except Undefined:
                 continue  # two ways there: refused or uncovered where it is read
@@ -8599,7 +8649,7 @@ def _things_counted(ctx: Context, dims: list[DimRead], f: Figure, kept: Any) -> 
     """D60: whether the figure counts the things some of its rows are kept one of each of, each
     once, by all that is asked of them, and what two of its counts may share (Figure.once).
     `kept`: the breakdowns it is told by (None: every one, D35)."""
-    data, spec = ctx.data, said_of(ctx.data, ctx.spec, f.table)
+    data, spec = ctx.data, ctx.asked_of(f.table)
     if not any(x.by is None for x in _one_rows([spec.filters, spec.dimensions, *_written_of(f)])):
         return
     groups: list[Ref] = []
@@ -8833,7 +8883,16 @@ def aggregated_answer(ctx: Context) -> Answer:
         if slot not in cache:
             own = said_of(data, spec, f.table)  # D57
             tables = frozenset(g.table for g in everything)
-            here = Context(data, own, asked, tables, of_days=of_days, read_on=read_on, said=said)
+            here = Context(
+                data,
+                own,
+                asked,
+                tables,
+                of_days=of_days,
+                read_on=read_on,
+                said=said,
+                rows_of=f.table,
+            )
             whens = [b.when for d in own.dimensions if d.labels for b in d.labels.branches]
             for c in (*own.filters, *f.conditions, *whens):
                 for r in _leaves_of_things(c):  # refused whatever rows there are to ask it of

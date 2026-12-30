@@ -22,6 +22,7 @@ from core.knowledge.labels import labelled, table_label
 from core.knowledge.model import (
     ColumnKnowledge,
     ConceptBinding,
+    JoinKnowledge,
     KnowledgeSnapshot,
     TableKnowledge,
 )
@@ -868,6 +869,7 @@ class _Found:
 
 def _said_of(
     snapshot: KnowledgeSnapshot,
+    level: QuerySpec | InnerQuery,
     part: str,
     counted: Collection[str],
     table: str,
@@ -882,7 +884,9 @@ def _said_of(
     (_onward). One from no counted table stays: read after their way to it, or refused
     (path.from_elsewhere). So does a definition's (`told`), of its own table's things whichever
     rows are counted, where these lead to them. Of one a person chose from another counted
-    table's rows, what is left from the first table these lead to is theirs."""
+    table's rows, what is left from the first table these lead to is theirs. One that goes by a
+    code the level reads beside it, which these rows reach too, is that code's: the name of what
+    it names (_by_its_code)."""
     named = [j for i in via for j in snapshot.joins if j.id == i]
     start = named[0].child_table if named and named[0].id == via[0] else None
     if start is None or start == part or start not in counted:
@@ -890,10 +894,37 @@ def _said_of(
     if told:
         led = (k for k, j in enumerate(named) if relationships(snapshot, part, j.child_table))
         return via[next(led, len(via)) :]
+    if (at := _by_its_code(snapshot, level, part, named)) is not None:
+        return via[at:]
     ways = relationships(snapshot, start, table)
     if len(ways) == 1 and tuple(named) in ways[0]:
         return ()
     return _onward(snapshot, part, table, via)
+
+
+def _by_its_code(
+    snapshot: KnowledgeSnapshot,
+    level: QuerySpec | InnerQuery,
+    part: str,
+    named: Sequence[JoinKnowledge],
+) -> int | None:
+    """The last step of a path that goes by a column the level itself breaks its rows down by or
+    keeps them by, read so far as the path goes to it: where the rows of `part` reach that column
+    in one way, what the path leads to from there is of what they hold in it. None where it goes
+    by none."""
+    by = [d for d in level.dimensions if not (d.time_grain or d.rows_in or d.labels)]
+    read = [(d.table, d.column, tuple(d.via)) for d in by]
+    read += [(c.table, c.column, tuple(c.via)) for c in required(level.filters)]
+    for k in reversed(range(len(named))):
+        join, before = named[k], tuple(j.id for j in named[:k])
+        code = next((child for child, _ in join.pairs), None) if len(join.pairs) == 1 else None
+        held = any((join.child_table, code, way) in read for way in ((), before))
+        theirs = (
+            join.child_table == part or len(relationships(snapshot, part, join.child_table)) == 1
+        )
+        if held and theirs:
+            return k
+    return None
 
 
 def _onward(
@@ -943,7 +974,7 @@ def read_beside(
     tables = tables_counted(snapshot, level)
     found = []
     for part in tables:
-        if _said_of(snapshot, part, tables, ref.table, ref.via, told):
+        if _said_of(snapshot, level, part, tables, ref.table, ref.via, told):
             continue
         if (
             isinstance(level, QuerySpec)
@@ -1245,7 +1276,7 @@ def _part_spec(
     theirs = on is not None and dated_by(snapshot, on) == table
 
     def found_in(of: str, column: str, via: Sequence[str], told: bool = False) -> _Found | None:
-        said = _said_of(snapshot, table, among, of, via, told)
+        said = _said_of(snapshot, spec, table, among, of, via, told)
         return _read_as(snapshot, table, of, column, said)
 
     def reached(found: _Found | None, what: str) -> _Found:
