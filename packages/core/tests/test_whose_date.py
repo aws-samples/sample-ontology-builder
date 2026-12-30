@@ -124,6 +124,17 @@ def test_one_number_made_of_both_that_still_says_neither_is_left_to_a_later_path
     alone = asked(Writes(rate(), rate()))
     assert (alone.status, alone.rows) == ("not_answerable", [])
     assert "not settled which date 'Refunds' is counted by" in alone.message
+    assert alone.spec == QuerySpec.model_validate(rate())
+
+
+def test_it_is_held_to_what_it_was_told_whatever_else_it_is_read_again_for():
+    """Told of the date, then of the period it left out: the number still says neither."""
+    stated = [{"quote": "June 2026", "kind": "period"}]
+    without = rate(period=None, stated=stated)
+    engine = Writes(rate(stated=stated), without, rate(stated=stated))
+    found = asked(engine, later=[Path("direct", lambda *_: GOT)])
+    assert len(engine.told) == 2 and "June 2026" in engine.told[1]
+    assert (found.engine, [f.code for f in found.fallthrough]) == ("direct", ["period.whose_date"])
 
 
 def test_one_number_of_two_dates_is_computed_where_its_writer_says_so():
