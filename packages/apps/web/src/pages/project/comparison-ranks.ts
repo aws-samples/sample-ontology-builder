@@ -111,6 +111,25 @@ function ranksFor(columns: string[], measure: string) {
   });
 }
 
+/** The measures of a table that each stand beside their own rank ("Score", "Score rank"). */
+export const rankedMeasures = (columns: string[]) =>
+  columns.filter((measure) => ranksFor(columns, measure).length === 1);
+
+/** The figure a rank belongs to, by its name ("Score rank", "Score"), where the rows put in
+ * order by that rank run one way along it: from the highest, or from the lowest. */
+export function rankedMeasure(columns: string[], rows: (string | null)[][], rank: number) {
+  const [measure, ...others] = columns.flatMap((label, i) => {
+    const ranks = ranksFor(columns, label);
+    return ranks.length === 1 && ranks[0] === columns[rank] ? [i] : [];
+  });
+  if (measure === undefined || others.length) return null;
+  const values = rows.map((row) => (row[measure] === null ? NaN : Number(row[measure])));
+  const runs = (way: 1 | -1) =>
+    values.every((value, i) => i === 0 || (value - values[i - 1]) * way >= 0);
+  const [down, up] = [runs(-1), runs(1)];
+  return down === up ? null : { at: measure, lowest: up };
+}
+
 /** The whole comparison must trace to one table, even if a different source
  * agrees with just one row, one measure, or one of the two rankings. */
 export function supportedRanks(

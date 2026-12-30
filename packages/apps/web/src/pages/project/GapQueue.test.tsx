@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
+import { signOutOf } from '../../app/auth';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Question } from '../../lib/questions';
 import { AnswerFeedback } from './AnswerFeedback';
@@ -121,4 +122,57 @@ test('feedback that could not be sent says so, its reason kept to send again', a
   await user.click(screen.getByRole('button', { name: '알리기' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('보내지 못했습니다');
   expect(screen.getByLabelText('무엇이 아쉬웠나요? (선택)')).toHaveValue('취소가 섞였어요');
+});
+
+test('what is being written of an answer stays for this tab, and goes with the sign-in', async () => {
+  const user = userEvent.setup();
+  const ask = () => wrap(<AnswerFeedback question={{ id: 'q9', project_id: 'p1' } as Question} />);
+  const field = () => screen.queryByLabelText('무엇이 아쉬웠나요? (선택)');
+  const first = ask();
+  await user.click(screen.getByRole('button', { name: '도움이 안 됐어요' }));
+  await user.type(field()!, '합계가 다릅니다');
+  first.unmount();
+  const again = ask();
+  expect(field()).toHaveValue('합계가 다릅니다');
+  again.unmount();
+  await signOutOf(
+    { revokeTokens: async () => {}, removeUser: async () => {} },
+    {
+      auth: 'cognito',
+      region: 'r',
+      userPoolId: 'p',
+      clientId: 'c',
+      cognitoDomain: 'https://s.example',
+    },
+    () => {},
+  );
+  expect(JSON.stringify(sessionStorage)).not.toContain('합계');
+  ask();
+  expect(field()).toBeNull();
+});
+
+test('what was missing is written in the row the card gives it, and Escape puts it away unsent', async () => {
+  const user = userEvent.setup();
+  const send = vi.fn();
+  vi.stubGlobal('fetch', send);
+  const row = document.body.appendChild(document.createElement('div'));
+  wrap(<AnswerFeedback question={{ id: 'q1', project_id: 'p1' } as Question} row={row} />);
+  const button = screen.getByRole('button', { name: '도움이 안 됐어요' });
+  await user.click(button);
+  const field = within(row).getByLabelText('무엇이 아쉬웠나요? (선택)');
+  expect(field).toHaveFocus();
+  expect(button.closest('.answer-feedback')).not.toContainElement(field);
+  await user.type(field, '취소가 섞였어요');
+  // The first Escape of a word still being composed belongs to the keyboard.
+  fireEvent.keyDown(field, { key: 'Escape', isComposing: true });
+  expect(field).toBeInTheDocument();
+  await user.keyboard('{Escape}');
+  expect(button).toHaveFocus();
+  expect(button).toHaveAttribute('aria-expanded', 'false');
+  await waitFor(() => expect(row).toBeEmptyDOMElement());
+  // What was written waits, and nothing was sent.
+  await user.click(button);
+  expect(within(row).getByLabelText('무엇이 아쉬웠나요? (선택)')).toHaveValue('취소가 섞였어요');
+  expect(send).not.toHaveBeenCalled();
+  row.remove();
 });

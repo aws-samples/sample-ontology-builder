@@ -1,4 +1,5 @@
 import type { Note } from '../../lib/notes';
+import type { Answer } from '../../lib/questions';
 
 /**
  * Where a note stands among an answer's notes: what to check before relying on the figure,
@@ -64,3 +65,7 @@ export const NOTE_GROUPS: readonly (readonly [NoteGroup, readonly RegExp[]])[] =
 
 export const noteGroup = ({ code }: Pick<Note, 'code'>): NoteGroup =>
   NOTE_GROUPS.find(([, codes]) => codes.some((one) => one.test(code)))?.[0] ?? 'how';
+
+/** What an answer says is to be checked before its figures are relied on. */
+export const checksOf = (answer: Pick<Answer, 'notes'> | null | undefined): Note[] =>
+  (answer?.notes ?? []).filter((note) => noteGroup(note) === 'check');

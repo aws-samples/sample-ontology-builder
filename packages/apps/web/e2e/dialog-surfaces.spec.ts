@@ -388,7 +388,9 @@ test('resizing under a modal keeps an opaque frozen backdrop and resumes on clos
 test('the document panel actually blurs the page behind its fixed glass', async ({
   page,
   request,
+  browserName,
 }) => {
+  test.skip(browserName === 'firefox', 'Without a screen it draws no blur behind anything.');
   const name = 'Document backdrop blur';
   const { id } = await (await request.post('/api/projects', { data: { name } })).json();
   try {

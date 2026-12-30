@@ -33,14 +33,14 @@ export function RankComparison({
           </button>
         </div>
       </div>
-      {table ? children : <RankFlow {...comparison} />}
+      {table ? children : <RankFlow comparison={comparison} />}
     </div>
   );
 }
 
 // Endpoints are ordered observations at equal intervals, not a numerical
 // axis. The actual ranks (including gaps and ties) are printed on both sides.
-function RankFlow({ left, right, entries }: Comparison) {
+function RankFlow({ comparison: { left, right, entries } }: { comparison: Comparison }) {
   const { t } = useTranslation('agent');
   const [pinned, pin] = useState<string>();
   const [hovered, hover] = useState<string>();

@@ -4,8 +4,10 @@ import { useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { spring } from '../../components/motion';
 import { useScrollEdges } from '../../components/useScrollEdges';
-import { cellText, figure, type ColumnFormat } from '../../lib/answer-columns';
+import { cellText, figure, isNoValue, type ColumnFormat } from '../../lib/answer-columns';
+import { lacking } from '../../lib/decimal-point';
 import type { Answer } from '../../lib/questions';
+import { exactColumns } from './drawn-tables';
 import { WholeDates } from './WholeDates';
 import './result-table.css';
 
@@ -15,12 +17,18 @@ const MOVING = 60;
 export type Sort = { at: number; up: boolean };
 export type ShownRow = { cells: (string | null)[]; at: number };
 
+const isBlank = (value: string | null) => value === null || isNoValue(value);
+
+/** Whether a column stands to the right, its digits under one another (result-table.css). */
+const stands = (format: ColumnFormat) =>
+  Boolean(format.amount) || (format.kind === 'measure' && format.numeric);
+
 /**
  * An answer's rows as a table, the one table an answer is shown in (its card and its
- * desk). What a row is about reads first; figures are in even columns of digits, each
- * with a thin line under it, its share of its column's largest, where a column has
- * figures none below zero, so the eye finds the large and the small without reading
- * every digit.
+ * desk). What a row is about reads first; figures are in even columns of digits, their
+ * points under one another, each with a thin line under it, its share of its column's
+ * largest, where a column has figures none below zero, so the eye finds the large and the
+ * small without reading every digit.
  *
  * `full`: every digit (the desk), else short with every digit on hover (the card).
  * `bars`: false where a chart beside it already draws the figures.
@@ -28,6 +36,7 @@ export type ShownRow = { cells: (string | null)[]; at: number };
  */
 export function ResultTable({
   className,
+  id,
   labelledBy,
   answer,
   formats,
@@ -43,6 +52,8 @@ export function ResultTable({
 }: {
   /** The host's own frame (how tall it may be). */
   className: string;
+  /** The frame's, for what changes the columns in it. */
+  id?: string;
   labelledBy?: string;
   answer: Answer;
   formats: ColumnFormat[];
@@ -74,6 +85,14 @@ export function ResultTable({
       }),
     [answer.rows, formats, bars],
   );
+  // Each cell as it is written, and what it lacks for the points of its column to line up.
+  const exact = exactColumns(formats, full, respectPrecision);
+  const written = shown.map(({ cells }) => cells.map((v, i) => cellText(v, formats[i], exact[i])));
+  const lacks = formats.map((format, i) =>
+    stands(format)
+      ? lacking(shown.map(({ cells }, r) => (isBlank(cells[i]) ? null : written[r][i])))
+      : null,
+  );
   const moving = Boolean(onSort) && shown.length <= MOVING;
   const Row = moving ? motion.tr : 'tr';
   const frame = useRef<HTMLDivElement>(null);
@@ -83,6 +102,7 @@ export function ResultTable({
     // Reachable by Tab and scrolled by the arrow keys, its bar hidden or not.
     <div
       ref={frame}
+      id={id}
       className={`result-scroll ${className}`}
       tabIndex={0}
       role="region"
@@ -98,6 +118,7 @@ export function ResultTable({
                 key={column}
                 data-numeric={formats[i].numeric || undefined}
                 data-kind={formats[i].kind}
+                data-amount={formats[i].amount}
                 aria-sort={sort?.at === i ? (sort.up ? 'ascending' : 'descending') : undefined}
               >
                 {onSort ? (
@@ -144,9 +165,8 @@ export function ResultTable({
                 const format = formats[i];
                 const top = largest[i];
                 const share = top === null ? null : (figure(value, format) ?? 0) / top;
-                const exact = full && (!respectPrecision || format.decimals == null);
-                const text = cellText(value, format, exact);
-                const every = exact ? text : cellText(value, format, true);
+                const text = written[r][i];
+                const every = exact[i] ? text : cellText(value, format, true);
                 // Only what a row is about goes on to a second line (result-table.css).
                 const said = i === 0 ? <WholeDates text={text} /> : text;
                 return (
@@ -154,6 +174,8 @@ export function ResultTable({
                     key={i}
                     data-numeric={format.numeric || undefined}
                     data-kind={format.kind}
+                    data-amount={format.amount}
+                    data-lacks={lacks[i]?.[r] || undefined}
                     title={every !== text ? every : undefined}
                   >
                     {i === 0 && onSelectRow ? (

@@ -71,6 +71,24 @@ export function orderRequestResults(results: Question[], questions: Question[]):
     .map(({ question }) => question);
 }
 
+/**
+ * An exchange with its results in the order its question asks for them, from the first that
+ * comes. A split's parts are as it lists them; calculations asked for one after another, as
+ * the turn made them, which the exchange's own question does not say until it has ended.
+ */
+export function inQuestionOrder(exchange: Exchange, questions: Question[]): Exchange {
+  const { question, turn, results } = exchange;
+  if (results.length < 2) return exchange;
+  const asked = turn?.question_ids.length ? { ...question, parts: turn.question_ids } : question;
+  return {
+    ...exchange,
+    results: orderRequestResults(
+      results,
+      questions.map((item) => (item.id === question.id ? asked : item)),
+    ),
+  };
+}
+
 /** Move complete, readable data cards only; choices, failures and protected rows stay in place. */
 export function requestResults(
   questions: Question[],

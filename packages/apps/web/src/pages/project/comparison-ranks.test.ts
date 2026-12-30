@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { comparisonRanks, supportedRanks } from './comparison-ranks';
+import { comparisonRanks, rankedMeasure, supportedRanks } from './comparison-ranks';
 
 const headers = ['선착장', '입항 (순위)', '출항 (순위)'];
 const row = ['Dock-Q', '1,234.710 (18위)', '−46.520 (21위)'];
@@ -191,4 +191,31 @@ test('only the source can supply the overall scope on both axes', () => {
     tag: '전체 순위',
   });
   expect(supportedRanks({ ...parsed, tag: '전체 순위' }, [{ columns, rows }])).toBe(false);
+});
+
+test('a rank is of the figure its name begins with, where the rows run one way along it', () => {
+  const columns = ['ID', 'Score', 'Score rank'];
+  const rows = (...scores: (string | null)[]) => scores.map((score, i) => [`${i}`, score, `${i}`]);
+  expect(rankedMeasure(columns, rows('10', '9.5', '9.5', '2'), 2)).toEqual({
+    at: 1,
+    lowest: false,
+  });
+  expect(rankedMeasure(columns, rows('-3', '2', '10'), 2)).toEqual({ at: 1, lowest: true });
+  // Not in order, all the same, one alone, or one that is not there.
+  for (const scores of [['10', '2', '9.5'], ['7', '7'], ['7'], ['9', null, '2']])
+    expect(rankedMeasure(columns, rows(...scores), 2)).toBeNull();
+  // One of two it is told by, of no figure by its name, or of two.
+  const both = ['ID', 'Score', 'Score rank', 'Score overall rank'];
+  expect(rankedMeasure(both, rows('10', '2'), 2)).toBeNull();
+  expect(rankedMeasure(['ID', 'Score', 'Place'], rows('10', '2'), 2)).toBeNull();
+  expect(
+    rankedMeasure(
+      ['Score', 'Score', 'Score rank'],
+      [
+        ['3', '3', '1'],
+        ['2', '2', '2'],
+      ],
+      2,
+    ),
+  ).toBeNull();
 });

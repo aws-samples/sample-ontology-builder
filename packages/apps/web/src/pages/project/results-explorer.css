@@ -1,0 +1,242 @@
+/* The desk on an answer made of several results (ResultsExplorer.tsx): which of them, over
+   what is read of it. Only what is read scrolls. */
+.results-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 0 22px 12px;
+}
+.results-chips {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.results-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 4px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+.results-chips button > span:first-child {
+  flex: none;
+  color: var(--brand);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+.results-chips button > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.results-chips button:hover {
+  color: var(--ink);
+}
+.results-chips button[aria-pressed='true'] {
+  border-color: var(--brand);
+  background: rgb(var(--brand-rgb) / 9%);
+  color: var(--ink);
+  font-weight: 550;
+}
+.results-select {
+  display: none;
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+}
+.results-select[data-only] {
+  display: block;
+}
+.results-checks {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--warning-ink);
+  font-size: var(--text-xs);
+}
+.results-checks:hover {
+  background: var(--hover);
+}
+.results-checks[aria-pressed='true'] {
+  border-color: currentcolor;
+}
+.results-gone {
+  flex: none;
+  margin: 0;
+  padding: 8px 22px 16px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.7;
+}
+
+/* One over the other, each keeping its own scroll while another is read. */
+.results-pages {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.results-page,
+.results-notes {
+  position: absolute;
+  inset: 0;
+}
+.results-page {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+/* Led to by the way to it, which is gone then; nothing in it is pressed yet. */
+.results-page:focus {
+  outline: 0;
+}
+.results-page[hidden] {
+  visibility: hidden;
+}
+.results-question {
+  margin-bottom: 14px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.7;
+}
+.results-question summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  list-style: none;
+}
+.results-question summary::-webkit-details-marker {
+  display: none;
+}
+.results-question[open] summary svg {
+  transform: rotate(90deg);
+}
+.results-question p {
+  margin: 4px 0 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+.results-page .answer-explorer-tools {
+  flex-wrap: wrap;
+}
+.results-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-inline-start: auto;
+}
+.results-actions .answer-discuss,
+.results-actions .answer-fix {
+  min-height: 32px;
+}
+.results-actions .answer-discuss {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.results-actions .answer-discuss:hover {
+  color: var(--ink);
+}
+.results-feedback:not(:empty) {
+  flex: none;
+  padding: 0 16px 12px;
+}
+
+.results-notes section + section {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.results-notes header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 14px;
+  margin-bottom: 10px;
+}
+.results-notes h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+.results-notes h3 > span {
+  flex: none;
+  color: var(--brand);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.results-notes header button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  color: var(--link);
+  font-size: var(--text-xs);
+}
+
+/* Narrow or low, the names stand in a menu: what is read keeps the room. */
+@container answer-explorer (max-width: 460px) {
+  .results-bar {
+    padding-inline: 16px;
+  }
+  .results-gone {
+    padding-inline: 16px;
+  }
+  .results-chips {
+    display: none;
+  }
+  .results-select {
+    display: block;
+  }
+}
+@media (max-height: 640px) {
+  .results-chips {
+    display: none;
+  }
+  .results-select {
+    display: block;
+  }
+}
+@media (max-height: 600px) {
+  .results-bar {
+    padding-bottom: 6px;
+  }
+  .results-page {
+    display: block;
+  }
+}

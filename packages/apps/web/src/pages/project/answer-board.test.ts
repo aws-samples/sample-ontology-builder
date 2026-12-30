@@ -23,6 +23,28 @@ test('grouped values use one scale across all pages and preserve the original ro
   expect(data.values[0]).toMatchObject({ label: '001', row: 0, number: 10 });
 });
 
+test('a name added beside a code stands in its label only where most rows have one', () => {
+  const named = (names: (string | null)[]) =>
+    boardValues({
+      ...answer,
+      columns: ['고객', '고객 이름', '주문', '수치'],
+      column_types: ['varchar', 'varchar', 'varchar', 'integer'],
+      column_schema: {
+        version: 1,
+        columns: [
+          { role: 'dimension' },
+          { role: 'dimension_label', of: 0 },
+          { role: 'dimension' },
+          { role: 'measure' },
+        ],
+      } as never,
+      rows: names.map((name, i) => [`C-${i}`, name, `D-${i}`, '10']),
+    });
+  const [full, empty] = [named(['가', '나', null]), named([null, '나'])];
+  expect([full.groupLabel, full.values[0].label]).toEqual(['고객 · 고객 이름', 'C-0 · 가']);
+  expect([empty.groupLabel, empty.values[0].label]).toEqual(['고객 · 주문', 'C-0 · D-0']);
+});
+
 test('the full value below a revenue bubble preserves the returned decimals', () => {
   const data = boardValues({
     ...answer,

@@ -1,0 +1,55 @@
+/* A reply's table that stands above it already (RepeatedTables.tsx): one line in its place. */
+.repeated-table {
+  margin-block: 8px;
+}
+
+.repeated-table > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid rgb(var(--edge-rgb) / 14%);
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  list-style: none;
+  cursor: pointer;
+  transition:
+    color 160ms ease,
+    background 160ms ease;
+}
+
+.repeated-table > summary::-webkit-details-marker {
+  display: none;
+}
+
+.repeated-table > summary > svg {
+  flex: none;
+}
+
+.repeated-table > summary > svg:last-child {
+  transition: transform 160ms ease;
+}
+
+.repeated-table[open] > summary > svg:last-child {
+  transform: rotate(180deg);
+}
+
+.repeated-table > summary:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.repeated-table > summary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .repeated-table > summary > svg:last-child {
+    transition: none;
+  }
+}

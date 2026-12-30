@@ -39,6 +39,38 @@ export function conditionWords(column: string, op: string, values: readonly unkn
 }
 
 type Kept = { table: string; column: string; op: string; values: readonly unknown[] };
+type Period = { start: string; end: string };
+
+const way = (x: Kept) => x.op.trim().toLowerCase();
+/** The last moment of a day is that day. */
+const ending = (value: unknown) => day(String(value).replace(/[ T]23:59:59(\.\d+)?$/, ''));
+/** The day `days` after one; '' for what is no day. */
+function dayAfter(date: string, days = 1): string {
+  const last = new Date(`${date}T00:00:00Z`);
+  last.setUTCDate(last.getUTCDate() + days);
+  return Number.isNaN(last.getTime()) ? '' : last.toISOString().slice(0, 10);
+}
+
+/** The days conditions keep to, where they hold one column from a day to a day and no other. */
+export function periodOf(conditions: readonly Kept[]): Period | null {
+  const from = conditions.flatMap((x) =>
+    ['>=', 'between'].includes(way(x)) ? [{ x, start: day(x.values[0]) }] : [],
+  );
+  const spans = from.flatMap(({ x, start }) =>
+    conditions
+      .filter((y) => y.table === x.table && y.column === x.column)
+      .flatMap((y) => {
+        if (way(x) === 'between') return y === x ? [{ start, end: ending(x.values[1]) }] : [];
+        if (way(y) === '<=') return [{ start, end: ending(y.values[0]) }];
+        return way(y) === '<' ? [{ start, end: dayAfter(day(y.values[0]), -1) }] : [];
+      }),
+  );
+  const days = spans.filter((span) => Object.values(span).every((one) => dayAfter(one) !== ''));
+  const [first, ...others] = days;
+  return first && others.every(({ start, end }) => start === first.start && end === first.end)
+    ? first
+    : null;
+}
 
 /**
  * The conditions a period leaves to say: those that only repeat where it starts and ends,
@@ -46,22 +78,18 @@ type Kept = { table: string; column: string; op: string; values: readonly unknow
  */
 export function besidePeriod<T extends Kept>(
   conditions: readonly T[],
-  period: { start: string; end: string } | null | undefined,
+  period: Period | null | undefined,
 ): T[] {
   if (!period) return [...conditions];
   const { start, end } = period;
-  const last = new Date(`${end}T00:00:00Z`);
-  last.setUTCDate(last.getUTCDate() + 1);
-  const after = Number.isNaN(last.getTime()) ? '' : last.toISOString().slice(0, 10);
-  const how = (x: Kept) => x.op.trim().toLowerCase();
-  const ending = (value: unknown) => day(String(value).replace(/[ T]23:59:59(\.\d+)?$/, ''));
-  const starts = (x: Kept) => how(x) === '>=' && day(x.values[0]) === start;
+  const after = dayAfter(end);
+  const starts = (x: Kept) => way(x) === '>=' && day(x.values[0]) === start;
   const ends = (x: Kept) =>
-    (how(x) === '<=' && ending(x.values[0]) === end) ||
-    (how(x) === '<' && day(x.values[0]) === after);
+    (way(x) === '<=' && ending(x.values[0]) === end) ||
+    (way(x) === '<' && day(x.values[0]) === after);
   const whole = (x: Kept) =>
-    (how(x) === 'between' && day(x.values[0]) === start && ending(x.values[1]) === end) ||
-    (['=', 'eq'].includes(how(x)) && start === end && day(x.values[0]) === start);
+    (way(x) === 'between' && day(x.values[0]) === start && ending(x.values[1]) === end) ||
+    (['=', 'eq'].includes(way(x)) && start === end && day(x.values[0]) === start);
   const paired = (x: Kept, other: (y: Kept) => boolean) =>
     conditions.some((y) => y.table === x.table && y.column === x.column && other(y));
   return conditions.filter(

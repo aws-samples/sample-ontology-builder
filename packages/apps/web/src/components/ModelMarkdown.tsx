@@ -1,8 +1,14 @@
-import { lazy, memo, Suspense, type ComponentType, type ReactNode } from 'react';
+import { lazy, memo, Suspense, useState, type ComponentType, type ReactNode } from 'react';
 import type { CopyNode } from '../lib/copied-answer';
 import type { TextMark } from './markdown-marks';
 
-const loadMarkdown = () => import('./markdown-render');
+type Renderer = (typeof import('./markdown-render'))['default'];
+let loaded: Renderer | undefined;
+const loadMarkdown = async () => {
+  const module = await import('./markdown-render');
+  loaded = module.default;
+  return module;
+};
 const MarkdownRender = lazy(loadMarkdown);
 
 /** Start loading the parser while the question is being processed. */
@@ -18,7 +24,8 @@ export async function markdownReader(): Promise<(text: string) => CopyNode[]> {
 /**
  * A model's markdown (markdown-render.tsx draws it, and decides what of it may be
  * followed or fetched). Its parser comes on its own, the first time one is shown; until
- * then the words are there as they were written, as plain text.
+ * then the words are there as they were written, as plain text. Where it is here already
+ * they come drawn at once: a lazy one would show them as written first all the same.
  */
 export const ModelMarkdown = memo(function ModelMarkdown({
   text,
@@ -39,9 +46,10 @@ export const ModelMarkdown = memo(function ModelMarkdown({
   onMark?: (id: string) => void;
   layout?: ComponentType<{ children: ReactNode }>;
 }) {
+  const [Render] = useState<Renderer | typeof MarkdownRender>(() => loaded ?? MarkdownRender);
   return (
     <Suspense fallback={fallback ?? <p className="model-md-waiting">{text}</p>}>
-      <MarkdownRender
+      <Render
         text={text}
         animate={animate}
         stagger={stagger}

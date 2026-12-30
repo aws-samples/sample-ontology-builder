@@ -112,6 +112,83 @@ test('an answer no spec describes is words unless its engine says a column holds
   expect(cellText('1234567', told[1])).toBe('1234567');
 });
 
+const stores = {
+  ...snapshot,
+  tables: [
+    {
+      id: 'shop.stores',
+      name: 'stores',
+      columns: [
+        { name: 'store_id', type: 'bigint', role: 'identifier' },
+        // An ID beside empty ones, kept in a type with fractions.
+        { name: 'region_id', type: 'double', role: 'identifier' },
+        { name: 'opened', type: 'bigint', role: 'time' },
+        { name: 'seats', type: 'bigint', role: 'measure' },
+        { name: 'rating', type: 'decimal(3,2)', role: 'measure' },
+      ],
+    },
+  ],
+} as unknown as KnowledgeSnapshot;
+
+test.each([
+  ['the knowledge', stores, [false, false, false, true, true, true]],
+  ['the type and the SQL alone', undefined, [false, true, false, false, true, true]],
+])(
+  'a number no measure says is an amount where it has fractions, is counted or is stored as one: by %s',
+  (_name, knowledge, amounts) => {
+    const direct = answer({
+      engine: 'direct',
+      sql: `SELECT s.store_id, s.region_id, s.opened, MAX(s.seats) AS seats, s.rating, COUNT(*) AS n
+        FROM shop.stores s JOIN shop.orders o ON o.store_id = s.store_id GROUP BY 1, 2, 3, 5`,
+      columns: ['store_id', 'region_id', 'opened', 'seats', 'rating', 'n'],
+      column_types: ['bigint', 'double', 'bigint', 'bigint', 'decimal(3,2)', 'bigint'],
+      rows: [['10042', '3.0', '2019', '1200', '4.10', '1234567']],
+    });
+    const formats = answerColumns(direct, knowledge);
+    expect(formats.map((f) => Boolean(f.amount))).toEqual(amounts);
+    // Where it stands, and no letter of it: nothing says it is a measure.
+    expect(formats.every((f) => f.kind === 'label' && f.numeric)).toBe(true);
+    expect(direct.rows[0].map((v, i) => cellText(v, formats[i], true))).toEqual(direct.rows[0]);
+    expect(direct.rows[0].map((v, i) => figure(v, formats[i]))).toEqual(Array(6).fill(null));
+  },
+);
+
+test('an ID under the name its count had inside is still an ID, and the count an amount', () => {
+  const direct = answer({
+    engine: 'direct',
+    sql: `SELECT q.code, q.n FROM (
+      SELECT COUNT(*) AS code, s.store_id AS n FROM shop.stores s GROUP BY s.store_id
+    ) AS q (n, code)`,
+    columns: ['code', 'n'],
+    column_types: ['bigint', 'bigint'],
+    rows: [['10042', '2']],
+  });
+  for (const knowledge of [stores, undefined])
+    expect(answerColumns(direct, knowledge).map((f) => Boolean(f.amount))).toEqual([false, true]);
+});
+
+test('what a spec lists, or groups its measures by, is an amount by the same rule', () => {
+  const [columns, types] = [
+    ['store_id', 'region_id', 'seats', 'rating'],
+    ['bigint', 'double', 'bigint', 'decimal(3,2)'],
+  ];
+  const asked = (measures: string[]) => {
+    const spec = specOf(
+      columns.map((c) => [c, null]),
+      measures,
+    );
+    return answer({
+      spec: { ...spec, dimensions: spec.dimensions.map((d) => ({ ...d, table: 'shop.stores' })) },
+      columns: [...columns, ...measures],
+      column_types: [...types, ...measures.map(() => 'bigint')],
+    });
+  };
+  const amounts = (one: Answer) => answerColumns(one, stores).map((f) => Boolean(f.amount));
+  expect(amounts(asked([]))).toEqual([false, false, true, true]);
+  // A measure is a figure already, and stands as one.
+  expect(amounts(asked(['orders']))).toEqual([false, false, true, true, false]);
+});
+
 test("the engine's type wins over the spec: a measure the engine says is text is not a number", () => {
   const odd = answer({
     spec: specOf([['store_code', null]], ['label']),

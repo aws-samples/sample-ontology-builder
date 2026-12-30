@@ -255,6 +255,68 @@ test('a settled calculation is placed before its final explanation', async () =>
   ).toBeTruthy();
 });
 
+const shopTable = '| Shop | Orders |\n|---|---|\n| North | 1,250 |\n| South | 980 |';
+const byShop: Question = {
+  ...result,
+  id: 'by-shop',
+  answer: {
+    ...result.answer!,
+    spec: {
+      dimensions: [{ table: 'demo.shops', column: 'name', label: 'Shop', time_grain: null }],
+      measures: [{ metric: null, label: 'Orders', divide_by: null }],
+      period: null,
+      reason: '',
+    },
+    columns: ['Shop', 'Orders'],
+    column_types: ['varchar', 'bigint'],
+    rows: [
+      ['North', '1250'],
+      ['South', '980'],
+    ],
+  },
+};
+const saying = (message: string) => ({
+  ...parent,
+  finished_at: turn.finished_at,
+  answer: { ...parent.answer!, message },
+});
+
+test('a table the finished reply writes again is folded under its result, and still copied', async () => {
+  await i18n.changeLanguage('en');
+  const said = saying(`North sells the most.\n\n${shopTable}`);
+  const settled = { ...turn, question_ids: ['by-shop'] };
+  const { container, rerender } = render(
+    view(said, { ...settled, status: 'running', finished_at: null }, [byShop]),
+  );
+  const fold = () => container.querySelector<HTMLDetailsElement>('details.repeated-table');
+  await screen.findByText('North sells the most.');
+  expect(fold()).toBeNull();
+  rerender(view(said, settled, [byShop]));
+  await waitFor(() => expect(fold()).not.toBeNull());
+  expect(fold()).not.toHaveAttribute('open');
+  expect(within(fold()!).getByText('Same table as the result above')).toBeVisible();
+  expect(container.querySelectorAll('.agent-results table')).toHaveLength(1);
+  const user = userEvent.setup();
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+  vi.spyOn(navigator.clipboard, 'write').mockRejectedValue(new Error('no'));
+  await user.click(await screen.findByRole('button', { name: 'Copy answer' }));
+  await waitFor(() => expect(writeText).toHaveBeenCalled());
+  expect(writeText.mock.calls[0][0]).toContain('North sells the most.');
+  expect(writeText.mock.calls[0][0]).toMatch(/North\s+1,250\s+South\s+980/);
+  vi.restoreAllMocks();
+});
+
+test.each<[string, string, Question]>([
+  ['one digit differs', shopTable.replace('980', '981'), byShop],
+  ['the result is withheld', shopTable, { ...byShop, withheld: 'data', answer: null } as Question],
+])('a table of the reply stays as it was written where %s', async (_name, table, given) => {
+  const { container } = render(
+    view(saying(`North.\n\n${table}`), { ...turn, question_ids: ['by-shop'] }, [given]),
+  );
+  await waitFor(() => expect(container.querySelector('.agent-answer-tail table')).not.toBeNull());
+  expect(container.querySelector('details.repeated-table')).toBeNull();
+});
+
 test('completed history is shown in result-then-response order without turn metadata', async () => {
   const { container } = render(
     <AgentExchange
@@ -493,13 +555,14 @@ test('preview revocation, reclaim, expiry and final replacement override a repla
   expect(container.querySelectorAll('.answer-figure strong')).toHaveLength(1);
 });
 
-test('certified results appear before the final reply and retain arrival order', async () => {
+test('certified results appear before the final reply, in the order they were asked, and stay as they came', async () => {
   const running = { ...parent, status: 'running' as const, answer: null };
   const active = { ...turn, status: 'running' as const, finished_at: null };
   const first = part('east', '7', 1);
   const second = part('west', '5', 0);
   const { container, rerender } = render(view(running, active, [], ready(first)));
   const workspace = screen.getByRole('region', { name: '답변 진행' });
+  const east = container.querySelector('[data-result-id="east"]');
   expect(screen.getByText('Shops east')).toBeVisible();
   expect(container.querySelectorAll('[data-certified-result]')).toHaveLength(1);
   rerender(view(running, active, [], ready(first, second)));
@@ -512,10 +575,11 @@ test('certified results appear before the final reply and retain arrival order',
   );
   const cards = [...container.querySelectorAll('.agent-results .answer-slot')];
   expect(cards.map((slot) => slot.textContent?.match(/Shops [a-z]+|Demo shops/)?.[0])).toEqual([
-    'Shops east',
     'Shops west',
+    'Shops east',
     'Demo shops',
   ]);
+  expect(container.querySelector('[data-result-id="east"]')).toBe(east);
   const response = await screen.findByText(
     (_, node) => node?.tagName === 'P' && node.textContent === 'There are twelve demo shops.',
   );

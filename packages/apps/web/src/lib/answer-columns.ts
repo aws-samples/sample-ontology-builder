@@ -1,8 +1,9 @@
 import i18n from '../i18n';
 import { measureReadings, returnedRole } from './answer-values';
 import { answerNumber, toNumber, type Reading } from './format';
-import type { KnowledgeSnapshot } from './knowledge';
+import type { ColumnKnowledge, ColumnRole, KnowledgeSnapshot } from './knowledge';
 import type { Answer } from './questions';
+import { sqlOutputs, type SqlOutput } from './sql-outputs';
 
 /** A column of an answer: a date along time, a value that names a group, or a figure. */
 export type ColumnKind = 'time' | 'label' | 'measure';
@@ -11,7 +12,7 @@ export type ColumnKind = 'time' | 'label' | 'measure';
  * How one column of an answer reads, decided from what the column is and never from its
  * values: '202606' in a text column stays '202606', '001' stays '001'.
  * `numeric`: its values are numbers and compared as numbers; only numeric measures
- * align right and are written with separators or in short units.
+ * are written with separators or in short units.
  */
 export type ColumnFormat = {
   kind: ColumnKind;
@@ -23,6 +24,9 @@ export type ColumnFormat = {
   compact?: false;
   /** A time column's grain (day, month, year). */
   grain: string | null;
+  /** A number no measure of a spec says, yet an amount and no ID (isAmount): it stands to the
+   * right as a measure does, written as it came. */
+  amount?: true;
 };
 
 /** A column nothing describes: its values are words, written as they came. */
@@ -37,9 +41,84 @@ export function engineNumber(type: string | undefined): boolean {
   return Boolean(type && ENGINE_NUMBER.test(type.trim()));
 }
 
-/** The knowledge's type of a table's column (the catalogue's, as analysed), if it has one. */
-function knownType(snapshot: KnowledgeSnapshot | undefined, table: string, column: string) {
-  return snapshot?.tables.find((t) => t.id === table)?.columns.find((c) => c.name === column)?.type;
+// A type whose numbers have a fraction.
+const FRACTION =
+  /^(real|double|float)\b|^(decimal|numeric)\(\d+,\s*[1-9]|[#:](decimal|double|float)$/i;
+
+/** The knowledge of a table's column (the catalogue's, as analysed), if it has one. */
+function known(snapshot: KnowledgeSnapshot | undefined, table: string, column: string) {
+  return snapshot?.tables.find((t) => t.id === table)?.columns.find((c) => c.name === column);
+}
+
+// What names or orders its rows, whatever type holds it: an ID beside empty ones may be a double.
+const NAMES: ReadonlySet<ColumnRole | undefined> = new Set<ColumnRole>([
+  'identifier',
+  'code',
+  'time',
+]);
+
+const written = new WeakMap<Answer, ReturnType<typeof sqlOutputs>>();
+
+/** What the SQL that answered says a returned column is (sql-outputs.ts), if it is read. */
+function outputOf(answer: Answer, index: number): SqlOutput {
+  if (!written.has(answer)) written.set(answer, sqlOutputs(answer.sql ?? ''));
+  const outputs = written.get(answer);
+  return outputs?.length === answer.columns.length ? outputs[index] : null;
+}
+
+/** The knowledge of a column named in SQL, where one table alone has that name. */
+function columnIn(snapshot: KnowledgeSnapshot | undefined, table: string, column: string) {
+  const named = snapshot?.tables.filter((t) => t.name.toLowerCase() === table) ?? [];
+  return named.length === 1
+    ? named[0].columns.find((c) => c.name.toLowerCase() === column)
+    : undefined;
+}
+
+const planned = (answer: Answer) => (answer.engine ?? 'queryspec') === 'queryspec';
+const dimensionAt = (answer: Answer, index: number) =>
+  answer.spec?.dimensions.find((d) => d.label === answer.columns[index]);
+
+/** The knowledge of the stored column a returned one shows as it is, where that is certain. */
+export function storedColumn(
+  answer: Answer,
+  index: number,
+  snapshot: KnowledgeSnapshot | undefined,
+): ColumnKnowledge | undefined {
+  if (planned(answer)) {
+    const listed = dimensionAt(answer, index);
+    return listed && known(snapshot, listed.table, listed.column);
+  }
+  const output = outputOf(answer, index);
+  return output && output !== 'amount'
+    ? columnIn(snapshot, output.table, output.column)
+    : undefined;
+}
+
+/**
+ * Whether a column of numbers that no measure of a spec says holds amounts, and not what the
+ * knowledge knows as an ID, a code or a time. A type with fractions says so. A whole number
+ * may as well be an ID or a year, so it is one only where the SQL that answered counted it or
+ * worked it out, or the knowledge calls the stored column a measure.
+ */
+function isAmount(answer: Answer, index: number, type: string, snapshot?: KnowledgeSnapshot) {
+  if (planned(answer)) {
+    if (!dimensionAt(answer, index)) return false;
+  } else if (outputOf(answer, index) === 'amount') return true;
+  const role = storedColumn(answer, index, snapshot)?.role;
+  return role === 'measure' || (FRACTION.test(type) && !NAMES.has(role));
+}
+
+/** Whether nothing says of a column of whole numbers if it counts something or names it: no
+ * plan and no role does, and the SQL that answered is not read that far. */
+export function unsaidNumber(answer: Answer, index: number, format: ColumnFormat): boolean {
+  return (
+    format.numeric &&
+    format.kind === 'label' &&
+    !format.amount &&
+    !planned(answer) &&
+    (returnedRole(answer, index) ?? 'unknown') === 'unknown' &&
+    outputOf(answer, index) === null
+  );
 }
 
 /** Match precision by the returned label. Reordered outputs and hidden sort
@@ -117,8 +196,11 @@ export function answerColumns(
     if (dimension?.time_grain) {
       return { kind: 'time', numeric: false, reading: 'number', grain: dimension.time_grain };
     }
-    const type = told || (dimension && knownType(snapshot, dimension.table, dimension.column));
-    return { ...TEXT, numeric: engineNumber(type) };
+    const type = told || (dimension && known(snapshot, dimension.table, dimension.column)?.type);
+    const numeric = engineNumber(type);
+    return numeric && isAmount(answer, index, type!, snapshot)
+      ? { ...TEXT, numeric, amount: true }
+      : { ...TEXT, numeric };
   });
 }
 
@@ -148,6 +230,11 @@ export const noValueText = (language?: string) =>
 /** What the server shows a group of no value as (core/query/shown_values.NO_VALUE): the
  * Korean words, as the server writes them. */
 export const isNoValue = (value: string) => value === noValueText('ko');
+
+/** Whether a column gives most of its rows a value: half of them empty, the names of what
+ * stands beside it say too little to be read with it. */
+export const mostlyFilled = ({ rows }: Answer, index: number) =>
+  rows.filter((row) => row[index] && !isNoValue(row[index])).length * 2 > rows.length;
 
 export function cellText(value: string | null, format: ColumnFormat, full = false): string {
   if (value === null) return '-';

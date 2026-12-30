@@ -1,4 +1,5 @@
 import type { AnswerExplorerTab } from './AnswerExplorer';
+import type { ResultsView } from './useThreadScreen';
 import { memo, type ReactNode } from 'react';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { ClarificationBatchItem, ClarifyReply, Question } from '../../lib/questions';
@@ -17,6 +18,9 @@ export type SlotActions = {
   untrace: () => void;
   /** Opens the answer explorer on a question, on the given tab (its overview by default). */
   openDesk: (id: string, tab?: AnswerExplorerTab, row?: number) => void;
+  /** Opens it on the results of the answer to `owner`: one at a time, or what of each is to be
+   * checked (from the one given). */
+  openResults?: (owner: string, how?: { view?: ResultsView; id?: string }) => void;
   reply: (id: string, answer: ClarifyReply) => void;
   replyBatch?: (items: ClarificationBatchItem[]) => void;
   remember: (id: string, index: number) => void;

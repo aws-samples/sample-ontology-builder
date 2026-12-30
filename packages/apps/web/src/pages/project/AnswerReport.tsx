@@ -1,88 +1,61 @@
-import {
-  BookOpen,
-  ChartNoAxesCombined,
-  ChevronDown,
-  FileText,
-  LayoutDashboard,
-} from 'lucide-react';
-import { Fragment, createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { BookOpen, ChevronDown, FileText, LayoutDashboard } from 'lucide-react';
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
-import { StoredReport } from './StoredReport';
-import { reportCoverage, type ExtraFields } from './report-coverage';
 import type { Question } from '../../lib/questions';
 import { comparisonRanks, supportedRanks } from './comparison-ranks';
+import type { DrawnTable } from './drawn-tables';
 import { RankComparison } from './RankComparison';
-import { ReportTable, ScrollTable } from './ReportTable';
-import {
-  distribution,
-  headline,
-  isGlossary,
-  plainTable,
-  reportBlocks,
-  reportNodes,
-} from './report-blocks';
+import { DrawnTables, RepeatedTable, repeatsOf, WithoutRepeats } from './RepeatedTables';
+import { ReportTable } from './ReportTable';
+import { distribution, headline, isGlossary, plainTable, reportBlocks } from './report-blocks';
 import './answer-report.css';
 
-export const ReportSource = createContext<{ snapshot?: KnowledgeSnapshot } | null>(null);
-export const ReportResults = createContext<Question[] | null>(null);
+/** The results a reply explains, where a report of them stands above it (AgentExchange).
+ * `rich`: each is whole and told without a reservation, so the reply's own lists and ranks
+ * may be drawn where they agree with one. */
+export type Explained = { results: Question[]; rich: boolean; snapshot?: KnowledgeSnapshot };
+export const ExplainedResults = createContext<Explained | null>(null);
 
-function TableBlock({ node }: { node: ReactNode }) {
-  const sources = useContext(ReportResults);
+/** Two scores with their ranks, where every row of the table is one result's own. */
+function ranksOf(node: ReactNode, results: Question[]) {
   const table = plainTable(node);
-  if (!table) return node;
-  const { headers, rows } = table;
   const ranks =
-    rows.length >= 2 &&
-    rows.length <= 12 &&
-    rows.every((r) => r[0].length <= 18) &&
-    comparisonRanks(headers, rows);
+    table &&
+    table.rows.length >= 2 &&
+    table.rows.length <= 12 &&
+    table.rows.every((r) => r[0].length <= 18) &&
+    comparisonRanks(table.headers, table.rows);
   const checked =
     ranks &&
-    sources &&
     supportedRanks(
       ranks,
-      sources.flatMap((r) => (r.answer ? [r.answer] : [])),
+      results.flatMap((r) => (r.answer ? [r.answer] : [])),
     );
-  if (
-    checked &&
+  return checked &&
     checked.entries.every(
       (e) => e.a < 10000 && e.b < 10000 && e.valueA.length <= 12 && e.valueB.length <= 12,
     )
-  ) {
-    return <RankComparison comparison={checked}>{node}</RankComparison>;
-  }
-  return <ReportTable {...table}>{node}</ReportTable>;
+    ? checked
+    : null;
 }
 
-function ExtraTable({ data }: { data: ExtraFields }) {
-  return (
-    <details className="report-extra">
-      <summary>{data.headers.join(' · ')}</summary>
-      <ScrollTable>
-        <table>
-          <thead>
-            <tr>
-              {[data.key, ...data.headers].map((name) => (
-                <th key={name} scope="col">
-                  {name}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {data.rows.map((row) => (
-              <tr key={row[0]}>
-                {row.map((cell, i) => (
-                  <td key={i}>{cell}</td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </ScrollTable>
-    </details>
-  );
+function ReportNode({
+  node,
+  results,
+  drawn,
+}: {
+  node: ReactNode;
+  results: Question[];
+  drawn: DrawnTable[];
+}) {
+  const table = plainTable(node);
+  if (!table) return node;
+  const ranks = ranksOf(node, results);
+  if (ranks) return <RankComparison comparison={ranks}>{node}</RankComparison>;
+  const same = repeatsOf(node, drawn);
+  if (same.length) return <RepeatedTable same={same}>{node}</RepeatedTable>;
+  return <ReportTable {...table}>{node}</ReportTable>;
 }
 
 type Series = NonNullable<ReturnType<typeof distribution>>['data'];
@@ -167,45 +140,36 @@ function Breakdown({ data, total }: { data: Series; total: { label: string; valu
   );
 }
 
-/** Only a completed, foldable exchange supplies results. Keep every original block
- * available, without re-parsing the message, querying data or changing copy. */
+/**
+ * The words of an answer made of several results, under the report those stand in
+ * (StoredReport). A table they write again waits folded. Where a short list or two ranks in
+ * them are a result's own, they are drawn as bars, a ring or lines, and the words as they
+ * were written stay a press away. Nothing is asked or counted again.
+ */
 export function AnswerReport({ children }: { children: ReactNode }) {
-  const results = useContext(ReportResults);
+  const explained = useContext(ExplainedResults);
+  const drawn = useContext(DrawnTables);
   const { t } = useTranslation('agent');
   const [original, setOriginal] = useState(false);
-  const report = useMemo(() => results && reportBlocks(children), [children, results]);
-  const source = useContext(ReportSource);
-  if (!results) return children;
-  const fallback = (
-    <>
-      <StoredReport results={results} snapshot={source?.snapshot} />
-      {children}
-    </>
-  );
-  if (!report)
-    return source && !reportCoverage(reportNodes(children), results, source.snapshot)
-      ? fallback
-      : children;
-  const { intro, blocks } = report;
-  const figures = headline(results);
-  const glossary = isGlossary(blocks[0], results) ? blocks[0] : undefined;
-  const first = blocks[glossary ? 1 : 0];
-  const bars = distribution(first, results, source?.snapshot);
-  const overview = new Set(figures.map((figure) => figure.id));
-  if (bars) overview.add(bars.id);
-  const extras =
-    source &&
-    reportCoverage(
-      blocks.flatMap((block) => block.body),
-      results,
-      source.snapshot,
-      overview,
-    );
-  if (source && !extras) return fallback;
+  const report = useMemo(() => {
+    if (!explained?.rich) return null;
+    const { results, snapshot } = explained;
+    const read = reportBlocks(children);
+    if (!read) return null;
+    const { intro, blocks } = read;
+    const glossary = isGlossary(blocks[0], results) ? blocks[0] : undefined;
+    const first = blocks[glossary ? 1 : 0];
+    const bars = first ? distribution(first, results, snapshot) : null;
+    const seen =
+      bars || glossary || blocks.some(({ body }) => body.some((node) => ranksOf(node, results)));
+    return seen ? { intro, blocks, glossary, first, bars, figures: headline(results) } : null;
+  }, [children, explained]);
+  if (!explained) return children;
+  const { bars, blocks, figures, first, glossary, intro } = report ?? {};
   const total = bars?.data.reduce((n, item) => n + Number(item.count), 0);
   const breakdown =
     bars && total && bars.data.length <= 4 && bars.data.every((item) => Number(item.count) > 0)
-      ? figures.find(
+      ? figures?.find(
           (f) =>
             f.label === bars.measure &&
             bars.basis !== null &&
@@ -215,55 +179,51 @@ export function AnswerReport({ children }: { children: ReactNode }) {
             f.value.length <= 6,
         )
       : undefined;
-  const stats = figures.filter((f) => f !== breakdown);
   return (
-    <div className="answer-report">
+    <div
+      className="answer-report report-explanation"
+      role="region"
+      aria-label={t('report.explanation')}
+    >
       <div className="report-toolbar">
         <span>
-          <ChartNoAxesCombined aria-hidden size={18} />
-          {t('report.title')}
+          <FileText aria-hidden size={18} />
+          {t('report.explanation')}
         </span>
-        <div className="report-views report-switch" role="group" aria-label={t('report.title')}>
-          <button type="button" aria-pressed={!original} onClick={() => setOriginal(false)}>
-            <LayoutDashboard size={14} aria-hidden />
-            {t('report.visual')}
-          </button>
-          <button type="button" aria-pressed={original} onClick={() => setOriginal(true)}>
-            <FileText size={14} aria-hidden />
-            {t('report.original')}
-          </button>
-        </div>
+        {report && (
+          <div
+            className="report-views report-switch"
+            role="group"
+            aria-label={t('report.explanation')}
+          >
+            <button type="button" aria-pressed={!original} onClick={() => setOriginal(false)}>
+              <LayoutDashboard size={14} aria-hidden />
+              {t('report.visual')}
+            </button>
+            <button type="button" aria-pressed={original} onClick={() => setOriginal(true)}>
+              <FileText size={14} aria-hidden />
+              {t('report.original')}
+            </button>
+          </div>
+        )}
       </div>
-      {original ? (
-        <div className="report-source">{children}</div>
+      {!report || original ? (
+        <div className="report-source">
+          <WithoutRepeats drawn={drawn}>{children}</WithoutRepeats>
+        </div>
       ) : (
         <>
           <div className="report-intro">{intro}</div>
-          {(figures.length > 0 || bars) && (
-            <div className="report-overview" data-ring={breakdown ? true : undefined}>
-              {figures.length > 0 && (
-                <div className="report-figures">
-                  {figures[0].scope && <div className="report-count-scope">{figures[0].scope}</div>}
-                  <dl className="report-counts">
-                    {stats.map(({ label, value }, i) => (
-                      <div key={i}>
-                        <dt>{label}</dt>
-                        <dd>{value}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </div>
-              )}
-              {bars && (
-                <div className="report-distribution">
-                  <div className="report-subhead">{first.title}</div>
-                  {breakdown ? (
-                    <Breakdown data={bars.data} total={breakdown} />
-                  ) : (
-                    <Bars data={bars.data} />
-                  )}
-                </div>
-              )}
+          {bars && (
+            <div className="report-overview">
+              <div className="report-distribution">
+                <div className="report-subhead">{first?.title}</div>
+                {breakdown ? (
+                  <Breakdown data={bars.data} total={breakdown} />
+                ) : (
+                  <Bars data={bars.data} />
+                )}
+              </div>
             </div>
           )}
           {glossary && (
@@ -276,16 +236,13 @@ export function AnswerReport({ children }: { children: ReactNode }) {
               {glossary.body}
             </details>
           )}
-          {blocks.map((block, i) => {
+          {blocks?.map((block, i) => {
             if (block === glossary || (block === first && bars)) return null;
             return (
               <section className="report-section" key={i}>
                 <h3>{block.title}</h3>
                 {block.body.map((node, j) => (
-                  <Fragment key={j}>
-                    <TableBlock node={node} />
-                    {extras?.has(node) && <ExtraTable data={extras.get(node)!} />}
-                  </Fragment>
+                  <ReportNode key={j} node={node} results={explained.results} drawn={drawn} />
                 ))}
               </section>
             );

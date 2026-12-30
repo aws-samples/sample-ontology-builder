@@ -10,6 +10,11 @@ export function returnedRole(answer: Answer, index: number) {
     : undefined;
 }
 
+/** The column a returned one was added beside, to give its name or say what kind it is. */
+export function besideColumn(answer: Answer, index: number): number | null {
+  return returnedRole(answer, index) ? (answer.column_schema!.columns[index].of ?? null) : null;
+}
+
 /** The measure an answer's column shows: by its label, else by its place after the dimensions. */
 function measureAt(answer: Answer, index: number): Measure | undefined {
   const measures = answer.spec?.measures ?? [];

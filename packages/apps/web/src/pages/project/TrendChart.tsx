@@ -21,6 +21,9 @@ const PAD = { top: 18, right: 88, bottom: 30, left: 52 };
 // One series is named by the chart's title, so it needs no room for names at its end.
 const padFor = (count: number) => (count > 1 ? PAD : { ...PAD, right: 24 });
 
+/** The time two charts of one report point at together. */
+export type TrendCursor = [number | null, Dispatch<SetStateAction<number | null>>];
+
 /**
  * An answer along time, drawn as light. Each series is its exact line (the mark read),
  * with strands and a curtain drawn only from its own values; a missing time is a gap.
@@ -42,7 +45,7 @@ export function TrendChart({
   reading: Reading;
   decimals?: number;
   linked?: {
-    cursor: [number | null, Dispatch<SetStateAction<number | null>>];
+    cursor: TrendCursor;
     values: string[];
   };
 }) {

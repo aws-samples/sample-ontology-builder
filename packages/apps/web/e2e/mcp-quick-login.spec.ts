@@ -2,6 +2,8 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { showcase } from './showcase';
 
+// Only Chromium lets a test read what was copied.
+test.skip(({ browserName }) => browserName !== 'chromium');
 for (const width of [1440, 390]) {
   test(`Quick copies a signed OAuth access-only response at ${width}px`, async ({
     page,

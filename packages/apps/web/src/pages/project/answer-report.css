@@ -101,13 +101,6 @@
   gap: 14px;
   align-items: end;
 }
-.report-counts > div {
-  position: relative;
-  isolation: isolate;
-}
-:root[data-theme='light'] .report-counts > div::before {
-  opacity: 0.55;
-}
 .report-figures dd,
 .report-wheel dd {
   color: var(--link);
@@ -130,10 +123,6 @@
 .report-distribution {
   flex: 1;
   min-width: 0;
-}
-.report-figures + .report-distribution {
-  border-left: 1px solid rgb(var(--edge-rgb) / 17%);
-  padding-left: 22px;
 }
 .report-subhead {
   margin-bottom: 6px;
@@ -220,11 +209,6 @@
     gap: 14px;
     padding: 16px;
   }
-  .report-figures + .report-distribution {
-    padding: 13px 0 0;
-    border: 0;
-    border-top: 1px solid var(--line);
-  }
   .report-figures dd {
     font-size: var(--text-2xl);
   }
@@ -241,14 +225,6 @@
   .report-switch button {
     min-height: 34px;
   }
-}
-.report-overview[data-ring] .report-figures {
-  flex: 0.94;
-}
-.report-overview[data-ring] .report-distribution {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
 }
 .report-breakdown {
   display: flex;
@@ -375,55 +351,6 @@
     width: 100%;
   }
 }
-.report-overview[data-ring] .report-figures dd {
-  font-size: calc(var(--text-3xl) * 1.15);
-}
 .report-counts:has(> :nth-child(3)) dd {
   font-size: var(--text-2xl);
-}
-@container answer-report (min-width:681px) {
-  .report-overview[data-ring] .report-figures {
-    gap: 20px;
-  }
-  .report-overview[data-ring] .report-counts:has(> :nth-child(3)) {
-    grid-auto-flow: row;
-    grid-template-columns: 1fr;
-    gap: 6px;
-  }
-  .report-overview[data-ring] .report-counts:has(> :nth-child(3)) div {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .report-overview[data-ring] .report-counts:has(> :nth-child(3)) dd {
-    font-size: var(--text-xl);
-    margin: 0;
-  }
-}
-@container answer-report (max-width:680px) {
-  .report-overview[data-ring] .report-figures dd {
-    font-size: var(--text-2xl);
-  }
-}
-.report-count-scope {
-  margin-bottom: 8px;
-  color: var(--muted);
-  font-size: var(--text-sm);
-  line-height: 1.5;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-}
-.report-extra {
-  margin-block: 8px;
-  color: var(--muted);
-  font-size: var(--text-sm);
-}
-.report-extra > summary {
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-.answer-report .report-extra .report-table-original {
-  display: block;
-  margin-block-start: 8px;
 }

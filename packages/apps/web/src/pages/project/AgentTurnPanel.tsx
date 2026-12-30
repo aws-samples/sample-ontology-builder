@@ -8,7 +8,11 @@ import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
 import { stepMs, type LiveTurn } from '../../lib/agentProgress';
 import { questionActivity } from './path-activity';
 import { ThinkingIndicator } from '../../components/ThinkingIndicator';
-import { CurrentCalculation, completedCalculationPlans } from './CurrentCalculation';
+import {
+  CurrentCalculation,
+  completedCalculationPlans,
+  type PlanHeading,
+} from './CurrentCalculation';
 import { CurrentStage, type StageItem } from './CurrentStage';
 import {
   activityKeys,
@@ -244,23 +248,35 @@ function CheckedCalculations({ children }: { children: ReactNode }) {
   );
 }
 
-/** This changing context stays below the persistent introduction. */
+/** What the figures are read with, below the persistent introduction: of the results there
+ * are and, while the turn works, of those still being calculated. */
 export function AgentCalculationContext({
   turn,
   active,
   results,
+  headings,
+  still = false,
   snapshot,
 }: {
   turn: AgentTurn;
   active: boolean;
   results: Question[];
+  headings?: ReadonlyMap<string, PlanHeading>;
+  /** Rows are read under it: it changes at once, so that they can be kept where they are. */
+  still?: boolean;
   snapshot?: KnowledgeSnapshot;
 }) {
   const { t } = useTranslation('agent');
-  const plans =
-    active && turn.current_plans?.length
-      ? turn.current_plans
-      : completedCalculationPlans(results, snapshot);
+  const completed = completedCalculationPlans(results, snapshot);
+  const running = (active && turn.current_plans) || [];
+  const done = new Set(running.length && !headings ? [] : completed.map((p) => p.question_id));
+  const working = running.filter((plan) => !done.has(plan.question_id));
+  const at = [...(headings?.keys() ?? [])];
+  const plans = [...completed.filter((plan) => done.has(plan.question_id)), ...working].toSorted(
+    (a, b) => at.indexOf(a.question_id) - at.indexOf(b.question_id),
+  );
+  // Read again after its answer, it comes folded; watched with one result, it stays as it is.
+  const [restored] = useState(!active);
   const [seen, setSeen] = useState(Boolean(plans.length));
   if (plans.length && !seen) setSeen(true);
   if (
@@ -271,10 +287,14 @@ export function AgentCalculationContext({
   )
     return null;
   return (
-    <GlidingHeight className="agent-workspace-context">
+    <GlidingHeight className="agent-workspace-context" still={still}>
       <CurrentCalculation
         plans={plans}
         completed={!active}
+        folds={still || restored}
+        running={new Set(working.map((plan) => plan.question_id))}
+        headings={headings}
+        of={headings?.size}
         empty={t(active ? 'calculation.updating' : 'calculation.unavailable')}
       />
     </GlidingHeight>
@@ -284,9 +304,18 @@ export function AgentCalculationContext({
 /**
  * A block whose height glides to its content's, from nothing when it first appears: what
  * stands under it (the stage under way) slides down or up with it, never jumps a frame.
+ * `still`: it takes its content's height at once.
  */
-function GlidingHeight({ className, children }: { className: string; children: ReactNode }) {
-  const still = useReducedMotion();
+function GlidingHeight({
+  className,
+  still: settled,
+  children,
+}: {
+  className: string;
+  still: boolean;
+  children: ReactNode;
+}) {
+  const reduced = useReducedMotion();
   const content = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
@@ -301,9 +330,10 @@ function GlidingHeight({ className, children }: { className: string; children: R
   return (
     <motion.div
       className={className}
+      data-still={settled || undefined}
       initial={{ height: 0, opacity: 0 }}
       animate={{ height, opacity: 1 }}
-      transition={still ? { duration: 0 } : { duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+      transition={reduced ? { duration: 0 } : { duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
       style={{ overflow: 'hidden' }}
     >
       <div ref={content} style={{ display: 'flow-root' }}>

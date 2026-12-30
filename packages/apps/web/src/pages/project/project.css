@@ -1380,6 +1380,8 @@
 .question-thread {
   --thread-fade: 40px;
   --thread-gap: 36px;
+  /* What it shows clearly, over a composer at rest: 160px with the room around that. */
+  --thread-clear: calc(100dvh - var(--workspace-top, 0px) - 160px - var(--thread-fade));
   /* The scroller is the containing block of what is positioned inside it: a screen
      reader's hidden text (.visually-hidden, absolute) otherwise hangs from the column
      outside, at its place far down a long thread, and makes the whole page scroll. */
@@ -1414,6 +1416,57 @@
   );
 }
 
+/* A phone on its side has a hundred pixels or two for the conversation. With half the fade, and
+   less left over what is brought into view, a table's head and a row of it stand clear. */
+@media (max-height: 480px) {
+  .question-thread {
+    --thread-fade: 20px;
+    scroll-padding-block: 8px max(8px, var(--thread-fade));
+  }
+
+  /* What is written and what sends it share one row under it. */
+  .question-main:has(> .question-thread) {
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .question-thread ~ .question-compose-area {
+    padding-top: 6px;
+  }
+  .question-thread ~ .question-compose-area .question-composer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    border-radius: 16px;
+  }
+  .question-thread ~ .question-compose-area .question-composer > * {
+    grid-column: 1 / -1;
+  }
+  .question-thread ~ .question-compose-area .composer-input {
+    --composer-tallest: 48px;
+    grid-column: 1;
+    padding: 6px 4px 6px 14px;
+  }
+  /* Its hint is one line there, however long, and so is the empty box. */
+  .question-thread ~ .question-compose-area textarea::placeholder,
+  .question-thread ~ .question-compose-area .composer-input:has(:placeholder-shown)::after {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .question-thread ~ .question-compose-area .composer-footer {
+    grid-column: 2;
+    gap: 6px;
+    padding: 6px 8px 6px 0;
+  }
+  .question-thread ~ .question-compose-area .composer-hint {
+    display: none;
+  }
+  /* The model is chosen near the right end there: its list opens leftward. */
+  .question-thread ~ .question-compose-area .model-popover {
+    right: 0;
+    left: auto;
+  }
+}
+
 /* The button back to the end is laid at the head of the thread and sticks from there, as far
    down as it shows. The gap it brings is taken from the padding over it, so nothing moves
    under a click when it comes or goes. */
@@ -1426,6 +1479,12 @@
 .question-thread:has(> .to-end)::after {
   content: '';
   height: calc(var(--thread-fade) + 16px - var(--thread-gap));
+}
+
+/* Room under a short answer whose first results stand at the top; no row of its own. */
+.thread-room {
+  height: 0;
+  margin-top: calc(-1 * var(--thread-gap));
 }
 
 .question-thread > .to-end {
@@ -1646,8 +1705,7 @@
 }
 
 /* The figure's light: a halo behind the number, opening once as it arrives. */
-.answer-figure::before,
-.report-figures > div::before {
+.answer-figure::before {
   content: '';
   position: absolute;
   z-index: -1;
@@ -1777,6 +1835,14 @@
 
 .answer-table-wrap {
   max-height: 420px;
+}
+
+/* A table of more rows than that holds scrolls inside its frame. In a short window (a phone on
+   its side) the frame is no taller than the thread shows clearly: else its head and its last
+   row are never seen together, and a finger that starts inside finds no page around it to
+   move. Never less than a head and a row. */
+.answer-table-wrap:where(:has(tbody > :nth-child(9))) {
+  max-height: clamp(84px, var(--thread-clear, 420px), 420px);
 }
 
 .answer-empty,

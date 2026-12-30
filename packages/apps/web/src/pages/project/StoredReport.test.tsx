@@ -1,9 +1,11 @@
 import userEvent from '@testing-library/user-event';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { useContext } from 'react';
 import { describe, expect, it, test } from 'vitest';
 import { answerColumns, cellText, csvCell } from '../../lib/answer-columns';
 import type { Answer, Measure, Question } from '../../lib/questions';
 import { pairedTrends } from '../../lib/answer-trend';
+import { CalculationResult, ReportResult } from './CalculationResult';
 import { ResultTable } from './ResultTable';
 import { StoredReport } from './StoredReport';
 
@@ -328,3 +330,173 @@ test.each(['Compare by month', 'Units and Revenue'])(
     expect(screen.getByRole('heading', { name: question + ' · Revenue' })).toBeVisible();
   },
 );
+
+describe('the results of one answer', () => {
+  const part = (id: string, columns: string[], rows: string[][], change: Partial<Answer> = {}) =>
+    ({
+      id,
+      conversation_id: 'report',
+      question: `A long question for ${id}`,
+      asked_at: '2026-01-01T00:00:00Z',
+      finished_at: null,
+      status: 'answered',
+      error: '',
+      term_answer: null,
+      knowledge_added: null,
+      answer: {
+        ...result([]),
+        engine: 'direct',
+        spec: null,
+        column_schema: null,
+        column_types: columns.map((_, i) => (i ? 'bigint' : 'varchar')),
+        columns,
+        rows,
+        ...change,
+      },
+    }) as Question;
+  const shops = part(
+    'shops',
+    ['City', 'Shops'],
+    [
+      ['Oslo', '3'],
+      ['Bergen', '4'],
+    ],
+  );
+  const staff = part(
+    'staff',
+    ['City', 'Staff'],
+    [
+      ['Oslo', '31'],
+      ['Bergen', '42'],
+    ],
+  );
+  const wide = part(
+    'wide',
+    ['City', 'Shops', 'Staff', 'Orders'],
+    [
+      ['Oslo', '3', '31', '900'],
+      ['Bergen', '4', '42', '800'],
+    ],
+  );
+  const titles = new Map([
+    ['shops', { text: 'Shops by city', asked: shops.question }],
+    ['staff', { text: staff.question }],
+    ['wide', { text: 'All by city', asked: wide.question }],
+  ]);
+  const order = ['wide', 'shops', 'staff'];
+  const sections = (container: HTMLElement) =>
+    [...container.querySelectorAll<HTMLElement>('[data-result-id]')].map(
+      ({ dataset: { resultId, start, wide: across } }) =>
+        [resultId, start !== undefined && 'start', across !== undefined && 'wide'].filter(Boolean),
+    );
+
+  test('each stands under its number among all of them, and its title gives the question', async () => {
+    const user = userEvent.setup();
+    render(<StoredReport results={[shops, staff]} order={order} titles={titles} status="…" busy />);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      '02Shops by city',
+      `03${staff.question}`,
+    ]);
+    // A title that is the question itself has nothing to open.
+    const asked = screen.getByRole('button', { name: '‘Shops by city’의 질문 원문' });
+    expect(screen.getAllByRole('button', { name: /질문 원문/ })).toEqual([asked]);
+    const question = document.getElementById(asked.getAttribute('aria-controls')!)!;
+    expect(question).not.toBeVisible();
+    await user.click(asked);
+    expect(question).toBeVisible();
+    expect(question).toHaveTextContent(shops.question);
+    expect(screen.getByRole('status')).toHaveAttribute('data-busy');
+  });
+
+  test('one already read keeps its table and its side when others come in before it', () => {
+    const { container, rerender } = render(
+      <StoredReport results={[shops]} several={false} order={order} titles={titles} />,
+    );
+    const table = container.querySelector('table');
+    expect(screen.queryByRole('heading')).toBeNull();
+    rerender(<StoredReport results={[shops, staff]} order={order} titles={titles} />);
+    expect(container.querySelector('table')).toBe(table);
+    expect(sections(container)).toEqual([['shops'], ['staff']]);
+    // Beside the newcomer it would have moved across the page: it begins a row instead.
+    const first = part(
+      'first',
+      ['City', 'Vans'],
+      [
+        ['Oslo', '1'],
+        ['Bergen', '2'],
+      ],
+    );
+    rerender(
+      <StoredReport results={[first, shops, staff]} order={['first', ...order]} titles={titles} />,
+    );
+    expect(sections(container)).toEqual([['first'], ['shops', 'start'], ['staff']]);
+    expect(container.querySelector('[data-result-id="shops"] table')).toBe(table);
+    rerender(
+      <StoredReport
+        results={[first, wide, shops, staff]}
+        order={['first', ...order]}
+        titles={titles}
+      />,
+    );
+    expect(sections(container)[1]).toEqual(['wide', 'wide']);
+    expect(container.querySelector('[data-result-id="shops"] table')).toBe(table);
+  });
+
+  test('what changes how a number is read is said at its own result, and leads to its checks', async () => {
+    const user = userEvent.setup();
+    const cut = { code: 'answer.truncated', params: {}, text: 'only the first rows' };
+    const seen: string[] = [];
+    render(
+      <StoredReport
+        results={[
+          { ...shops, answer: { ...shops.answer!, notes: [cut] } },
+          { ...staff, answer: { ...staff.answer!, notes: [{ ...cut, code: 'period.whole' }] } },
+        ]}
+        titles={titles}
+        onChecks={({ id }) => seen.push(id)}
+      />,
+    );
+    // What only says how it was read waits on the line under them all.
+    const [checks, ...others] = screen.getAllByRole('button', { name: /확인할 점/ });
+    expect(others).toEqual([]);
+    expect(checks.closest('[data-result-id]')).toHaveAttribute('data-result-id', 'shops');
+    await user.click(checks);
+    expect(seen).toEqual(['shops']);
+  });
+
+  test('a card being written in goes on as it is when it becomes the first of a report', async () => {
+    const user = userEvent.setup();
+    const draw = (question: Question) => (
+      <>
+        <CalculationResult answer={question.answer!} snapshot={undefined} />
+        <Card question={question} />
+      </>
+    );
+    // What a card has of its own is not drawn for a result that a report heads.
+    function Card({ question }: { question: Question }) {
+      return useContext(ReportResult) ? null : <input aria-label={question.id} />;
+    }
+    const { rerender } = render(<StoredReport results={[shops]} several={false} draw={draw} />);
+    const box = screen.getByRole('textbox', { name: 'shops' });
+    await user.type(box, 'was missing');
+    rerender(<StoredReport results={[shops, staff]} titles={titles} draw={draw} />);
+    expect(screen.getByRole('textbox', { name: 'shops' })).toBe(box);
+    expect(box).toHaveValue('was missing');
+    expect(box).toHaveFocus();
+    expect(screen.queryByRole('textbox', { name: 'staff' })).toBeNull();
+  });
+
+  test('what asks back or may not be shown stands in its place without a number', () => {
+    const held = { ...staff, withheld: 'access.tables', answer: null } as Question;
+    const { container } = render(
+      <StoredReport
+        results={[shops, held]}
+        titles={titles}
+        instead={(question) => question.withheld && <p>not yours</p>}
+      />,
+    );
+    expect(container).toHaveTextContent('not yours');
+    expect(container).not.toHaveTextContent(staff.question);
+    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(1);
+  });
+});

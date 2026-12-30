@@ -34,8 +34,6 @@ import { locale } from '../../i18n';
 import { answerKnowledgeLanguage, answerLanguage } from '../../lib/answer-language';
 import type { AgentTurn } from '../../lib/agentChat';
 import type { LiveTurn } from '../../lib/agentProgress';
-import { answerTrend } from '../../lib/answer-trend';
-import { answerColumns, cellText, figure, type ColumnFormat } from '../../lib/answer-columns';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { AnswerNotes } from './AnswerNotes';
 import { AnswerReason } from './AnswerReason';
@@ -48,13 +46,10 @@ import { isPendingClarification } from './clarification-batch';
 import { RevealWords } from './RevealWords';
 import { revealedAfterMs } from '../../lib/reveal-words';
 import { QuestionProgress } from './QuestionProgress';
-import { ResultTable } from './ResultTable';
-import { TrendChart } from './TrendChart';
-import './trend.css';
+import { CalculationResult, ReportHeading, ReportResult } from './CalculationResult';
 import './answer-chat.css';
 import './answer-process.css';
 import '../../components/popup-scroll.css';
-import { useGrownOnce } from '../../lib/grown-once';
 import { withheldReason } from '../../lib/questions';
 import { DocumentAnswerCard } from './DocumentAnswerCard';
 import {
@@ -64,7 +59,6 @@ import {
 } from './document-references';
 import { answerProblem, unavailableData } from './answer-problem';
 import { hostReply, type RepeatedNotice } from './host-reply';
-import { resultForm } from './result-form';
 import { RefineTimeQuestion } from './RefineTimeQuestion';
 import { currentAnswerDoubt, outcomeOfAnswer } from '../../lib/answer-quality';
 import { questionLabels } from './question-labels';
@@ -85,29 +79,6 @@ function AskAgain({ onAsk }: { onAsk: () => void }) {
   );
 }
 
-/** Rows few enough that the table is the answer even under a chart. */
-const SMALL_TABLE_ROWS = 12;
-
-/** A few measures share a row, but that alone establishes neither a scale nor a part–whole relation. */
-function Figures({ answer, formats }: { answer: Answer; formats: ColumnFormat[] }) {
-  const values = answer.rows[0].map((value, i) => figure(value, formats[i]));
-  const short = answer.rows[0].map((value, i) => cellText(value, formats[i]));
-  const full = answer.rows[0].map((value, i) => cellText(value, formats[i], true));
-  return (
-    <div className="answer-figures-box">
-      <div className="answer-figures" data-count={values.length}>
-        {answer.columns.map((column, i) => (
-          <div key={column} className="answer-figure" style={{ ['--i' as string]: i }}>
-            <span className="answer-figure-label">{column}</span>
-            <strong>{short[i]}</strong>
-            {values[i] !== null && full[i] !== short[i] && <small>{full[i]}</small>}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 function ReviewDetails({ active, children }: { active: boolean; children: ReactNode }) {
   const { t } = useTranslation('project');
   if (!active) return children;
@@ -120,85 +91,6 @@ function ReviewDetails({ active, children }: { active: boolean; children: ReactN
       </summary>
       <div className="answer-review-details-body">{children}</div>
     </details>
-  );
-}
-
-/** One result, in the form its answer has (result-form). */
-export function CalculationResult({
-  answer,
-  snapshot,
-  onSelectRow,
-}: {
-  answer: Answer;
-  snapshot?: KnowledgeSnapshot;
-  onSelectRow?: (row: number) => void;
-}) {
-  const { t } = useTranslation('project');
-  // What each column is, from the spec, the knowledge and the engine: never from its values.
-  const formats = answerColumns(answer, snapshot);
-  const measureAt = formats.findIndex((f) => f.kind === 'measure');
-  const chart = answerTrend(answer, formats, measureAt);
-  // A chart says a long series; the table is the answer when it is short, or when it holds
-  // measures the chart does not draw. Either way it can be folded or opened.
-  const [table, setTable] = useState(
-    () =>
-      answer.rows.length <= SMALL_TABLE_ROWS ||
-      formats.filter((f) => f.kind === 'measure').length > 1,
-  );
-  // Drawn grown once in this tab: the thread read again does not grow its bars again.
-  const grown = useGrownOnce(`card-data:${answer.question}:${answer.sql ?? ''}`);
-  const form = resultForm(answer, formats);
-  if (form === 'unconfirmed')
-    return (
-      <p className="answer-empty" data-quality="unconfirmed">
-        {t('answer.unconfirmedEmpty')}
-      </p>
-    );
-  if (form === 'beside') return null;
-  if (form === 'empty') return <p className="answer-empty">{t('answer.empty')}</p>;
-  // Add the exact value only when the large figure abbreviates or rounds it.
-  if (form === 'figure') {
-    const [value] = answer.rows[0];
-    const short = cellText(value, formats[0]);
-    const full = cellText(value, formats[0], true);
-    return (
-      <div className="answer-figure">
-        <span className="answer-figure-label">{answer.columns[0]}</span>
-        <strong>{short}</strong>
-        {figure(value, formats[0]) !== null && full !== short && <small>{full}</small>}
-      </div>
-    );
-  }
-  if (form === 'figures') return <Figures answer={answer} formats={formats} />;
-
-  return (
-    <>
-      {chart && (
-        <TrendChart
-          xs={chart.xs}
-          series={chart.series}
-          label={answer.columns[measureAt]}
-          reading={formats[measureAt].reading}
-          decimals={formats[measureAt].decimals}
-        />
-      )}
-      {chart && (
-        <button type="button" className="answer-toggle" onClick={() => setTable((v) => !v)}>
-          {table ? t('answer.collapseTable') : t('answer.showTable', { count: answer.rows.length })}
-        </button>
-      )}
-      {(!chart || table) && (
-        <ResultTable
-          className="answer-table-wrap"
-          answer={answer}
-          formats={formats}
-          full={false}
-          bars={!chart}
-          grown={grown}
-          onSelectRow={onSelectRow}
-        />
-      )}
-    </>
   );
 }
 
@@ -241,7 +133,7 @@ function AnsweredBy({ answer }: { answer: Answer }) {
   );
 }
 
-function DiscussButton({ onDiscuss }: { onDiscuss: (seed?: string) => void }) {
+export function DiscussButton({ onDiscuss }: { onDiscuss: (seed?: string) => void }) {
   const { t } = useTranslation('project');
   return (
     <button type="button" className="answer-discuss" onClick={() => onDiscuss()}>
@@ -357,6 +249,8 @@ function AnswerCardContent({
   const documentDialogId = useId();
   const termsId = useId();
   const [termsOpen, setTermsOpen] = useState(false);
+  // Where the reader writes what an answer was missing (AnswerFeedback): under its buttons.
+  const [feedbackRow, setFeedbackRow] = useState<HTMLElement | null>(null);
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
   const [lastDraft, setLastDraft] = useState(draft);
   if (draft && draft !== lastDraft) setLastDraft(draft);
@@ -368,6 +262,9 @@ function AnswerCardContent({
   );
   const answer = question.answer;
   const unconfirmed = Boolean(answer && outcomeOfAnswer(answer) === 'unconfirmed');
+  // One of a report's results: its heading and the way into its details are the report's.
+  const inReport = useContext(ReportResult) !== null && question.status === 'answered';
+  const headed = useContext(ReportHeading);
   // Each note said in the reader's language.
   const asking = question.status === 'needs_clarification' || question.status === 'clarified';
   // A question asked again after a reply shows once: the reply above already holds it.
@@ -413,6 +310,64 @@ function AnswerCardContent({
   const proseFirst = Boolean(
     agent && !question.withheld && (question.status === 'running' || question.status === 'chat'),
   );
+  // Words read as no one has approved yet: to be kept, or read differently.
+  const termToggle = assumed.length > 0 && (
+    <button
+      type="button"
+      className="answer-term-toggle"
+      aria-expanded={termsOpen}
+      aria-controls={termsId}
+      aria-label={t('answer.termReview', { count: assumed.length })}
+      title={t('answer.termReview', { count: assumed.length })}
+      onClick={() => setTermsOpen((open) => !open)}
+    >
+      <BookPlus size={13} aria-hidden="true" />
+      <span aria-hidden="true">{t('answer.termReviewShort', { count: assumed.length })}</span>
+      <ChevronDown size={12} aria-hidden="true" />
+    </button>
+  );
+  const termReview = assumed.length > 0 && (
+    <div id={termsId} className="answer-term-review" hidden={!termsOpen}>
+      <p className="answer-term-review-help">{t('answer.termReviewHelp')}</p>
+      <ul className="answer-assumed">
+        {assumed.map((item, index) => {
+          const done = question.remembered?.includes(index);
+          return (
+            <li key={item.term}>
+              <span>
+                <Trans
+                  t={t}
+                  i18nKey="answer.assumedRead"
+                  values={{ term: item.term, meaning: item.meaning }}
+                  components={[<strong key="term" />]}
+                />
+              </span>
+              {done ? (
+                <small>{t('answer.saved')}</small>
+              ) : (
+                <span className="answer-assumed-actions">
+                  {canReply && (
+                    <button type="button" onClick={() => onRemember?.(index)}>
+                      {t('answer.remember')}
+                    </button>
+                  )}
+                  {onDiscuss && (
+                    <button
+                      type="button"
+                      className="answer-assumed-other"
+                      onClick={() => onDiscuss(t('answer.discussSeed', { term: item.term }))}
+                    >
+                      {t('answer.seeDifferently')}
+                    </button>
+                  )}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
   return (
     <article className="qa" aria-label={question.question}>
       {!repeated && !embedded && <p className="qa-question">{question.question}</p>}
@@ -447,9 +402,11 @@ function AnswerCardContent({
         </details>
       )}
       <div
-        className={card ? 'qa-answer qa-card' : 'qa-answer'}
+        className={card && !inReport ? 'qa-answer qa-card' : 'qa-answer'}
+        data-in-report={inReport || undefined}
         data-compact={
           (question.status === 'answered' &&
+            !inReport &&
             answer &&
             answer.rows.length > 0 &&
             answer.rows.length <= 3 &&
@@ -485,6 +442,7 @@ function AnswerCardContent({
         {!question.withheld && progress}
         {!question.withheld &&
           unconfirmed &&
+          !headed &&
           ['answered', 'not_answerable'].includes(question.status) && (
             <h3 className="answer-review-title" title={questionLabels(question.question, snapshot)}>
               {questionLabels(question.question, snapshot)}
@@ -564,105 +522,56 @@ function AnswerCardContent({
             >
               <CalculationResult answer={answer} snapshot={snapshot} onSelectRow={onOpenDesk} />
             </div>
-            <ReviewDetails active={unconfirmed}>
-              <AnswerReason
-                text={
-                  (!unconfirmed && onOpenDesk && proseBelow?.trim()) ||
-                  proseRepeats(proseBelow, answer.reason_shown ?? '')
-                    ? ''
-                    : (answer.reason_shown ?? '')
-                }
-              />
-              {/* What to heed and how it was read come after the answer, not before it. */}
-              <AnsweredBy answer={answer} />
-              {/* One row: the way into the answer first, then what to read beside it. */}
-              <footer className="answer-footer">
-                <div className="answer-context" role="group" aria-label={t('answer.information')}>
-                  <DetailsButton question={question} onOpen={onOpenDesk} />
-                  <DocumentsSay key={question.id} evidence={answer.evidence ?? []} />
-                  <AnswerNotes notes={answer.notes ?? []} compact />
-                  {assumed.length > 0 && (
-                    <button
-                      type="button"
-                      className="answer-term-toggle"
-                      aria-expanded={termsOpen}
-                      aria-controls={termsId}
-                      aria-label={t('answer.termReview', { count: assumed.length })}
-                      title={t('answer.termReview', { count: assumed.length })}
-                      onClick={() => setTermsOpen((open) => !open)}
-                    >
-                      <BookPlus size={13} aria-hidden="true" />
-                      <span aria-hidden="true">
-                        {t('answer.termReviewShort', { count: assumed.length })}
-                      </span>
-                      <ChevronDown size={12} aria-hidden="true" />
-                    </button>
-                  )}
-                  {/* The explorer says the version beside the answer it opens; here it is
+            {inReport ? (
+              assumed.length > 0 && (
+                <div className="report-result-terms">
+                  {termToggle}
+                  {termReview}
+                </div>
+              )
+            ) : (
+              <ReviewDetails active={unconfirmed}>
+                <AnswerReason
+                  text={
+                    (!unconfirmed && onOpenDesk && proseBelow?.trim()) ||
+                    proseRepeats(proseBelow, answer.reason_shown ?? '')
+                      ? ''
+                      : (answer.reason_shown ?? '')
+                  }
+                />
+                {/* What to heed and how it was read come after the answer, not before it. */}
+                <AnsweredBy answer={answer} />
+                {/* One row: the way into the answer first, then what to read beside it. */}
+                <footer className="answer-footer">
+                  <div className="answer-context" role="group" aria-label={t('answer.information')}>
+                    <DetailsButton question={question} onOpen={onOpenDesk} />
+                    <DocumentsSay key={question.id} evidence={answer.evidence ?? []} />
+                    <AnswerNotes notes={answer.notes ?? []} compact />
+                    {termToggle}
+                    {/* The explorer says the version beside the answer it opens; here it is
                       said only to a screen reader, unless there is no explorer to open. */}
-                  <span
-                    className={
-                      onOpenDesk && hasAnswerDetails(question)
-                        ? 'visually-hidden'
-                        : 'answer-context-version'
-                    }
-                  >
-                    {t('evidence.version', { version: answer.knowledge_version })}
-                  </span>
-                </div>
-                {(onDiscuss || fixable || question.project_id) && (
-                  <div className="answer-actions" role="group" aria-label={t('answer.actions')}>
-                    <AnswerFeedback question={question} />
-                    {fixable && <AnswerFix question={question} snapshot={snapshot!} />}
-                    {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
+                    <span
+                      className={
+                        onOpenDesk && hasAnswerDetails(question)
+                          ? 'visually-hidden'
+                          : 'answer-context-version'
+                      }
+                    >
+                      {t('evidence.version', { version: answer.knowledge_version })}
+                    </span>
                   </div>
-                )}
-              </footer>
-              {assumed.length > 0 && (
-                <div id={termsId} className="answer-term-review" hidden={!termsOpen}>
-                  <p className="answer-term-review-help">{t('answer.termReviewHelp')}</p>
-                  <ul className="answer-assumed">
-                    {assumed.map((item, index) => {
-                      const done = question.remembered?.includes(index);
-                      return (
-                        <li key={item.term}>
-                          <span>
-                            <Trans
-                              t={t}
-                              i18nKey="answer.assumedRead"
-                              values={{ term: item.term, meaning: item.meaning }}
-                              components={[<strong key="term" />]}
-                            />
-                          </span>
-                          {done ? (
-                            <small>{t('answer.saved')}</small>
-                          ) : (
-                            <span className="answer-assumed-actions">
-                              {canReply && (
-                                <button type="button" onClick={() => onRemember?.(index)}>
-                                  {t('answer.remember')}
-                                </button>
-                              )}
-                              {onDiscuss && (
-                                <button
-                                  type="button"
-                                  className="answer-assumed-other"
-                                  onClick={() =>
-                                    onDiscuss(t('answer.discussSeed', { term: item.term }))
-                                  }
-                                >
-                                  {t('answer.seeDifferently')}
-                                </button>
-                              )}
-                            </span>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              )}
-            </ReviewDetails>
+                  {(onDiscuss || fixable || question.project_id) && (
+                    <div className="answer-actions" role="group" aria-label={t('answer.actions')}>
+                      <AnswerFeedback question={question} row={feedbackRow} />
+                      {fixable && <AnswerFix question={question} snapshot={snapshot!} />}
+                      {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
+                    </div>
+                  )}
+                  <div className="answer-feedback-row" ref={setFeedbackRow} />
+                </footer>
+                {termReview}
+              </ReviewDetails>
+            )}
           </>
         ) : question.status === 'cancelled' ? (
           // Stopped by its asker: said so, and it may be asked again.

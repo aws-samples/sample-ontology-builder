@@ -100,6 +100,13 @@ test('empty and absent projection markers preserve ordinary execution monotonici
   expect(newestQuestion(running, empty)).toBe(empty);
 });
 
+test('a settled question runs again only where it was written since', () => {
+  const settled = { ...done, revision: 4 };
+  expect(newestQuestion({ ...running, revision: 5 }, settled).status).toBe('running');
+  for (const revision of [4, 3, undefined])
+    expect(newestQuestion({ ...running, revision }, settled)).toBe(settled);
+});
+
 test('an old preview cannot restore a newer running snapshot that removed it', () => {
   const cleared = { ...running, revision: 5, calculation_preview: null };
   const preview = {

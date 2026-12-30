@@ -1,4 +1,5 @@
-import { answerColumns, cellText, figure } from '../../lib/answer-columns';
+import { answerColumns, cellText, figure, mostlyFilled } from '../../lib/answer-columns';
+import { besideColumn } from '../../lib/answer-values';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Answer } from '../../lib/questions';
 import { recountNote } from './CalculationAvailability';
@@ -47,7 +48,12 @@ export function boardValues(answer: Answer, snapshot?: KnowledgeSnapshot, picked
       ? [index]
       : [],
   );
-  const labels = formats.flatMap((_, index) => (measured.includes(index) ? [] : [index]));
+  // Names that are mostly missing name nothing: the next column tells the rows apart.
+  const unnamed = (index: number) =>
+    besideColumn(answer, index) !== null && !mostlyFilled(answer, index);
+  const labels = formats.flatMap((_, index) =>
+    measured.includes(index) || unnamed(index) ? [] : [index],
+  );
   const metric = measured.includes(pickedColumn ?? -1) ? pickedColumn! : measured[0];
   const single = answer.rows.length === 1 && measured.length > 1 && labels.length === 0;
   const formatted = (row: number, column: number, full = false) => {

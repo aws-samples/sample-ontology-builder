@@ -6,16 +6,9 @@ import {
   knowledgeDeck,
 } from './conversation-navigation';
 import { expect, test, type Page } from '@playwright/test';
-import { routeRuntime } from './runtime';
+import { conversation, type Channel } from './agent-turn';
 import { agentChatOn, showcase } from './showcase';
 import type { CurrentCalculation, PublishedAnswerSection } from '../src/lib/agentChat';
-import type { ProgressEvent } from '../src/lib/agentProgress';
-
-type Channel = {
-  agentEvent: (event: unknown) => void;
-  agentDisconnect: () => void;
-  agentConnections: number;
-};
 
 /** How the turn went, as the answer's 자세히 보기 shows it: opened from the settled line. */
 async function openProgress(page: Page) {
@@ -34,219 +27,6 @@ async function openProgress(page: Page) {
     'true',
   );
   return section;
-}
-
-async function conversation(page: Page, question = '어제 표준 AU / 사업 AU 알려줘') {
-  const created = await page.request.post('/api/projects', {
-    data: { name: 'Agent conversation' },
-  });
-  const { id } = await created.json();
-  await showcase(page, id);
-  await agentChatOn(page, id);
-  const root = {
-    id: 'turn-original',
-    conversation_id: 'agent-conversation',
-    question,
-    status: 'running',
-    response_language: 'ko',
-    asked_at: new Date().toISOString(),
-    finished_at: null,
-    answer: null,
-    error: '',
-    term_answer: null,
-    knowledge_added: null,
-    parts: [] as string[],
-  };
-  const turn = {
-    id: root.id,
-    conversation_id: root.conversation_id,
-    status: 'running',
-    cancel_requested: false,
-    created_at: root.asked_at,
-    finished_at: null,
-    model_id: 'claude',
-    calls: [] as { id: string; name: string; status: string; elapsed_ms: number }[],
-    question_ids: [] as string[],
-    model_calls: 0,
-    input_tokens: 0,
-    output_tokens: 0,
-    model_usd: 0,
-    withheld: '',
-    revision: 0,
-    draft: '',
-    progress_detail: null as ProgressEvent | null,
-    published_sections: [] as PublishedAnswerSection[],
-    current_plans: [] as CurrentCalculation[],
-    calculation_previews: [] as {
-      part_id: string;
-      call_id: string;
-      preview_id: string;
-      ready_at: string;
-    }[],
-    narration: [] as { sequence: number; source: 'agent' | 'host'; kind: string; text: string }[],
-    progress: [{ sequence: 1, phase: 'understand', call_id: '', stage: '', step: '' }],
-  };
-  const answer = {
-    question: '어제 사업활성유저수(AU)는 얼마야?',
-    status: 'answered',
-    columns: ['사업 AU'],
-    column_types: ['bigint'],
-    rows: [['12']],
-    sql: 'SELECT COUNT(*) AS active_users FROM shop.sessions',
-    spec: null,
-    notes: [],
-    message: '',
-    clarification: null,
-    knowledge_version: 12,
-    elapsed_ms: {},
-    scanned_bytes: 0,
-  };
-  const child = {
-    ...root,
-    id: 'query-business',
-    question: answer.question,
-    agent_turn_id: root.id,
-    status: 'answered',
-    answer,
-    parts: [],
-  };
-  let questions: unknown[] = [root];
-  let currentTurn: unknown = turn;
-  let posts = 0;
-  await page.route(`**/api/projects/${id}/chat/turns`, (route) => {
-    posts++;
-    return route.fulfill({ status: 202, json: { turn, question: root } });
-  });
-  await page.route(
-    `**/api/projects/${id}/chat/conversations/agent-conversation/questions`,
-    (route) => route.fulfill({ json: { questions } }),
-  );
-  await page.route(`**/api/projects/${id}/chat/conversations/agent-conversation/turns`, (route) =>
-    route.fulfill({ json: { turns: [currentTurn] } }),
-  );
-  await page.route(`**/api/projects/${id}/chat/questions/*`, (route) =>
-    route.fulfill({
-      json:
-        questions.find((item) =>
-          route
-            .request()
-            .url()
-            .endsWith((item as { id: string }).id),
-        ) ?? (route.request().url().endsWith(child.id) ? child : questions[0]),
-    }),
-  );
-  const runtime = await routeRuntime(page, (route) => route.abort());
-  // A real browser ReadableStream: keep the connection open between events so the test
-  // can observe text/progress before completion, and interrupt/reconnect the same turn.
-  await page.addInitScript(() => {
-    const original = window.fetch.bind(window);
-    const channel = window as unknown as Channel;
-    channel.agentConnections = 0;
-    window.fetch = (input, init) => {
-      const url = input instanceof Request ? input.url : String(input);
-      // Waking the runtime is no connection: routeRuntime answers and counts it.
-      if (!url.includes('/answerer/') || JSON.parse(String(init?.body)).action === 'wake')
-        return original(input, init);
-      channel.agentConnections++;
-      const stream = new ReadableStream({
-        start(controller) {
-          channel.agentEvent = (event) => {
-            controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
-            if ((event as { type?: string }).type === 'done') controller.close();
-          };
-          channel.agentDisconnect = () => controller.error(new TypeError('connection interrupted'));
-        },
-      });
-      return Promise.resolve(
-        new Response(stream, { headers: { 'content-type': 'text/event-stream' } }),
-      );
-    };
-  });
-  let lastProgress: ProgressEvent | undefined;
-  const emit = async (event: unknown) => {
-    if ((event as { type?: string }).type === 'progress') lastProgress = event as ProgressEvent;
-    await page.evaluate((event) => (window as unknown as Channel).agentEvent(event), event);
-  };
-  const progress = async (patch: Partial<typeof turn>, withResult = false) => {
-    Object.assign(turn, patch, { revision: turn.revision + 1 });
-    currentTurn = { ...turn };
-    if (withResult) questions = [root, child];
-    await emit({ type: 'agent_turn', turn });
-  };
-  const finish = async (
-    results: unknown[] = [child],
-    message = '확인한 **사업 AU는 12명**입니다.',
-    listedResults: unknown[] = results,
-  ) => {
-    const final = {
-      ...root,
-      status: 'chat',
-      parts: results.map((result) => (result as { id: string }).id),
-      answer: {
-        ...answer,
-        status: 'chat',
-        message,
-        rows: [],
-        columns: [],
-        sql: '',
-      },
-    };
-    questions = [final, ...listedResults];
-    const finished = new Date().toISOString();
-    await progress({
-      status: 'completed',
-      draft: '',
-      current_plans: [],
-      progress_detail: lastProgress
-        ? {
-            ...lastProgress,
-            finished: true,
-            finished_at: finished,
-            history: lastProgress.history.map((step) => ({
-              ...step,
-              finished_at: step.finished_at ?? finished,
-            })),
-          }
-        : null,
-    });
-    await emit({ type: 'answer', question_id: root.id, question: final, answer: final.answer });
-    await emit({ type: 'done', question_id: root.id });
-    return final;
-  };
-  const clean = () =>
-    page.request.delete(`/api/projects/${id}`, { data: { confirm: 'Agent conversation' } });
-  const box = page.getByLabel('질문', { exact: true });
-  // A test's own finally runs only once this returns: a failed opening removes the project
-  // here, or it stays behind for the specs that expect no projects at all.
-  try {
-    await page.goto(`/projects/${id}`);
-    await expect(box).toBeEnabled();
-    await box.fill(root.question);
-    await box.press('Enter');
-    await expect
-      .poll(() => page.evaluate(() => (window as unknown as Channel).agentConnections))
-      .toBe(1);
-    await emit({ type: 'agent_turn', turn });
-  } catch (error) {
-    await clean();
-    throw error;
-  }
-  return {
-    id,
-    root,
-    turn,
-    child,
-    box,
-    emit,
-    progress,
-    finish,
-    posts: () => posts,
-    wakes: runtime.wakes,
-    setQuestions: (next: unknown[]) => {
-      questions = next;
-    },
-    clean,
-  };
 }
 
 test('one user message owns its progress, streamed words and data results', async ({
@@ -894,10 +674,13 @@ test('certified results appear above persistent progress and before the final re
     await ready(c.child, 1);
     await ready(standard, 0);
     await ready(c.child, 1);
-    await expect(page.locator('.agent-results [data-certified-result]')).toHaveCount(2);
-    await expect(page.locator('.agent-results .answer-figure strong')).toHaveText(['12', '30']);
-    await page.locator('.agent-results').evaluate((root) => {
-      const figures = [...root.querySelectorAll('.answer-figure strong')];
+    // Both in one report, in the order they were asked for, whichever came first.
+    const report = page.getByRole('region', { name: '분석 결과' });
+    const figures = report.locator('.report-counts dd');
+    await expect(report.locator('[data-certified-result]')).toHaveCount(2);
+    await expect(figures).toHaveText(['12', '30']);
+    await report.evaluate((root) => {
+      const figures = [...root.querySelectorAll('.report-counts dd')];
       const audit = { removed: 0 };
       (window as unknown as { resultContinuity: typeof audit }).resultContinuity = audit;
       new MutationObserver((records) => {
@@ -907,20 +690,18 @@ test('certified results appear above persistent progress and before the final re
               audit.removed++;
       }).observe(root.closest('.question-thread')!, { childList: true, subtree: true });
     });
-    const retainedFigures = await page
-      .locator('.agent-results .answer-figure strong')
-      .elementHandles();
+    const retainedFigures = await figures.elementHandles();
     await say(3, 'reviewing_results');
     await say(4, 'composing');
     await c.progress({ draft: '확인한 **사업 AU는 12명**입니다.' });
     await expect(page.locator('.agent-response')).toHaveCount(0);
     await expect(agentWorking(page)).toBeVisible();
-    await expect(page.locator('.agent-results [data-certified-result]')).toHaveCount(2);
+    await expect(report.locator('[data-certified-result]')).toHaveCount(2);
     await page.screenshot({ path: '/tmp/knoria-thinking-logo.png', animations: 'disabled' });
     await c.finish([standard, c.child]);
     await expect(agentWorking(page)).toHaveCount(0);
-    // Cards already read keep their arrival order and their original DOM.
-    await expect(page.locator('.agent-results .answer-figure strong')).toHaveText(['12', '30']);
+    // Results already read keep their order and their original DOM.
+    await expect(figures).toHaveText(['12', '30']);
     for (const figure of retainedFigures)
       expect(await figure.evaluate((node) => node.isConnected)).toBe(true);
     expect(
@@ -929,10 +710,7 @@ test('certified results appear above persistent progress and before the final re
           (window as unknown as { resultContinuity: { removed: number } }).resultContinuity.removed,
       ),
     ).toBe(0);
-    // The finished turn reports the same figures above its reply, and folds the cards under it.
-    const report = page.locator('.stored-report');
-    await expect(report.locator('.report-counts dd')).toHaveText(['30', '12']);
-    await expect(page.locator('.agent-results')).toBeHidden();
+    // The reply comes under them.
     const prose = await page.locator('.agent-answer-tail .agent-prose').boundingBox();
     const results = await report.boundingBox();
     const log = page.locator('button.current-stage-settled').first();
@@ -1257,7 +1035,7 @@ test('observed work and replaceable criteria precede a certified visible result 
     // what the turn shows so far (time order), so the criteria shown above it move it down.
     await expect(agentCurrentStep(page)).toContainText('데이터 조회');
     const size = (box: { x: number; width: number; height: number } | null) =>
-      box && { x: box.x, width: box.width, height: box.height };
+      box && [box.x, box.width, box.height].map((length) => Number(length.toFixed(2)));
     await expect.poll(async () => size(await workspace.boundingBox())).toEqual(size(before));
     const shown = (await criteria.boundingBox())!;
     expect((await workspace.boundingBox())!.y).toBeGreaterThanOrEqual(shown.y + shown.height);
@@ -2140,6 +1918,242 @@ test('progress opens the calculation in the answer explorer, on how it was made,
   }
 });
 
+for (const [width, height] of [
+  [320, 640],
+  [390, 844],
+  [844, 390],
+  [1250, 900],
+])
+  test(`what an answer was missing is written inside the card and over no button at ${width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height });
+    const c = await conversation(page);
+    try {
+      const sent: unknown[] = [];
+      await page.route('**/questions/*/feedback', (route) => {
+        sent.push(route.request().postDataJSON());
+        return route.fulfill({ json: { helpful: false } });
+      });
+      await c.progress({ question_ids: [c.child.id] });
+      await c.finish([{ ...c.child, project_id: c.id }]);
+      const card = page.locator(`.answer-slot[data-question-id="${c.child.id}"]`);
+      const toggle = card.getByRole('button', { name: '도움이 안 됐어요' });
+      await toggle.click();
+      const field = card.getByLabel('무엇이 아쉬웠나요? (선택)');
+      await expect(field).toBeFocused();
+      const send = card.getByRole('button', { name: '알리기' });
+      await expect(send).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: info.outputPath('feedback.png'), animations: 'disabled' });
+      const inside = (await card.boundingBox())!;
+      const form = (await card.locator('form').boundingBox())!;
+      expect(form.x).toBeGreaterThanOrEqual(Math.max(0, inside.x));
+      expect(form.x + form.width).toBeLessThanOrEqual(Math.min(width, inside.x + inside.width));
+      // Each button is still what a finger on it meets.
+      const covered = await card.getByRole('button').evaluateAll((buttons) =>
+        buttons
+          .filter((button) => {
+            button.scrollIntoView({ block: 'nearest' });
+            const box = button.getBoundingClientRect();
+            const met = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+            return !met || !button.contains(met);
+          })
+          .map((button) => button.textContent || button.getAttribute('aria-label')),
+      );
+      expect(covered).toEqual([]);
+      await field.fill('취소한 주문이 섞였어요');
+      await field.press('Enter');
+      await expect(card.getByRole('status')).toContainText('고맙습니다');
+      expect(sent).toEqual([{ helpful: false, reason: '취소한 주문이 섞였어요' }]);
+    } finally {
+      await c.clean();
+    }
+  });
+
+/** Numbers a query wrote and no plan described, with the reply that says them again. */
+const written = (rows: [string, string, string, string][]) => ({
+  question: '매장별 평점과 주문 수',
+  engine: 'direct',
+  sql: `SELECT s.name AS "매장", s.store_id AS "매장 번호", s.rating AS "평점", COUNT(*) AS "주문 수"
+    FROM shop.stores s JOIN shop.orders o ON o.store_id = s.store_id GROUP BY 1, 2, 3`,
+  columns: ['매장', '매장 번호', '평점', '주문 수'],
+  column_types: ['varchar', 'bigint', 'double', 'bigint'],
+  rows,
+});
+
+test('numbers a query worked out stand to the right, their points in line, and an ID stays as it is', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1250, height: 900 });
+  const c = await conversation(page, '매장별 평점과 주문 수를 보여줘');
+  try {
+    const rows: [string, string, string, string][] = [
+      ['강남', '10042', '4.25', '1250'],
+      ['서초', '7', '4.5', '98'],
+      ['송파', '10044', '4', '1001'],
+    ];
+    const answer = { ...c.child.answer, ...written(rows) };
+    const table =
+      '|매장|평점|매장 번호|주문 수|\n|---|---|---|---|\n' +
+      rows.map(([name, id, rating, n]) => `|${name}|${rating}|${id}|${n}|`).join('\n');
+    await c.progress({ question_ids: [c.child.id] });
+    await c.finish([{ ...c.child, answer }], `강남의 주문이 가장 많습니다.\n\n${table}`);
+    const card = page.locator(`.answer-slot[data-question-id="${c.child.id}"]`);
+    await expect(card.getByRole('row')).toHaveText([
+      /매장\s*매장 번호\s*평점\s*주문 수/,
+      /강남\s*10042\s*4\.25\s*1250/,
+      /서초\s*7\s*4\.5\s*98/,
+      /송파\s*10044\s*4\s*1001/,
+    ]);
+    const columns = await card.locator('table').evaluate((drawn) => {
+      const point = (cell: Element) => {
+        const text = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT).nextNode() as Text;
+        const range = document.createRange();
+        range.setStart(text, 0);
+        range.setEnd(text, /^\d+/.exec(text.data)?.[0].length ?? text.length);
+        return range.getBoundingClientRect().right;
+      };
+      const lines = [...drawn.querySelectorAll('tbody tr')];
+      return [0, 1, 2, 3].map((i) => {
+        const cells = lines.map((line) => line.children[i]);
+        const at = cells.map(point);
+        const { textAlign, color } = getComputedStyle(cells[0]);
+        return { textAlign, color, apart: Math.max(...at) - Math.min(...at) };
+      });
+    });
+    expect(columns.map(({ textAlign }) => textAlign)).toEqual(['left', 'left', 'right', 'right']);
+    // As dark as what the row is about; the digits before the point end at one place.
+    expect(columns[2].color).toBe(columns[0].color);
+    expect(columns[3].color).toBe(columns[0].color);
+    expect(columns[2].apart).toBeLessThan(1);
+    expect(columns[3].apart).toBeLessThan(1);
+    // The reply's table is the one above it, in another order: one line, that opens in its place.
+    const reply = page.locator('.agent-answer-tail');
+    await expect(reply).toContainText('강남의 주문이 가장 많습니다.');
+    const again = reply.locator('details.repeated-table');
+    await expect(again).toHaveCount(1);
+    await expect(again.getByRole('table')).toBeHidden();
+    await page.screenshot({ path: info.outputPath('numbers.png'), animations: 'disabled' });
+    await again.getByText('위 결과의 표와 같은 내용').click();
+    await expect(again.getByRole('row')).toHaveCount(4);
+    await expect(again.getByRole('table')).toContainText('10044');
+  } finally {
+    await c.clean();
+  }
+});
+
+/** An answer of `count` rows under its question, and the frame of its table. */
+async function longTable(page: Page, count: number) {
+  const c = await conversation(page, '매장별 평점과 주문 수를 모두 보여줘');
+  const rows = Array.from({ length: count }, (_, i): [string, string, string, string] => [
+    `매장 ${i + 1}`,
+    String(10_000 + i),
+    '4.5',
+    String(900 - i),
+  ]);
+  const listed = { ...c.child, answer: { ...c.child.answer, ...written(rows) } };
+  const frame = page.locator('.answer-table-wrap');
+  try {
+    await c.progress({ question_ids: [listed.id] });
+    await c.finish([listed], '매장을 모두 담았습니다.');
+    await expect(frame).toBeVisible();
+  } catch (error) {
+    await c.clean();
+    throw error;
+  }
+  const head = frame.getByRole('columnheader', { name: '매장', exact: true });
+  const last = frame.getByText(`매장 ${count}`, { exact: true });
+  // The rows under its head and over where the thread fades out.
+  const clear = () =>
+    frame.evaluate((el) => {
+      const thread = el.closest('.question-thread')!;
+      const fade = parseFloat(getComputedStyle(thread).getPropertyValue('--thread-fade'));
+      const from = el.querySelector('th')!.getBoundingClientRect().bottom - 1;
+      const to = thread.getBoundingClientRect().bottom - fade + 1;
+      return [...el.querySelectorAll('tbody tr')]
+        .map((row) => row.getBoundingClientRect())
+        .filter((row) => row.top >= from && row.bottom <= to).length;
+    });
+  return { clean: c.clean, frame, head, last, clear };
+}
+
+for (const count of [8, 120])
+  test(`a table of ${count} rows can be read to its end in a window of any height`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    const { clean, frame, head, last, clear } = await longTable(page, count);
+    try {
+      // A phone on its side, two with a bar over their thread, an upright one and a desk.
+      for (const [width, height, tall, rowsClear] of [
+        [844, 390, 210, 3],
+        [667, 375, 143, 2],
+        [568, 320, 88, 1],
+        [390, 844, 420, 9],
+        [1250, 900, 420, 9],
+      ]) {
+        await page.setViewportSize({ width, height });
+        const inside = () => frame.evaluate((el) => [el.clientHeight + 2, el.scrollHeight + 2]);
+        if (count === 8) {
+          // Few enough rows: the frame holds them all, and only the page moves.
+          await expect.poll(async () => (await inside())[0]).toBeGreaterThan(300);
+          expect(new Set(await inside()).size).toBe(1);
+          await last.scrollIntoViewIfNeeded();
+        } else {
+          await expect.poll(async () => (await inside())[0]).toBe(tall);
+          await frame.evaluate((el) => {
+            el.scrollTo(0, 0);
+            el.scrollIntoView({ block: 'start' });
+          });
+          expect(await clear()).toBeGreaterThanOrEqual(rowsClear);
+          await page.screenshot({
+            path: info.outputPath(`${width}-start.png`),
+            animations: 'disabled',
+          });
+          await frame.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+          await expect(head).toBeInViewport({ ratio: 1 });
+        }
+        await expect(last).toBeInViewport({ ratio: 1 });
+        await page.screenshot({ path: info.outputPath(`${width}.png`), animations: 'disabled' });
+      }
+    } finally {
+      await clean();
+    }
+  });
+
+test('in the lowest window a wheel over a long table reaches its last row, then moves the page', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 568, height: 320 });
+  const { clean, frame, head, last } = await longTable(page, 120);
+  try {
+    const thread = page.locator('.question-thread');
+    const paged = () => thread.evaluate((el) => el.scrollTop);
+    await frame.evaluate(async (el) => {
+      el.scrollIntoView({ block: 'start' });
+      el.scrollTo(0, el.scrollHeight - el.clientHeight - 30);
+      // Drawn there first: Firefox's wheel goes past what is not drawn yet.
+      for (let drawn = 0; drawn < 2; drawn++) await new Promise(requestAnimationFrame);
+    });
+    const at = await paged();
+    const box = (await frame.boundingBox())!;
+    await page.mouse.move(box.x + 24, box.y + 60);
+    for (let step = 0; step < 2; step++) await page.mouse.wheel(0, 20);
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(head).toBeInViewport({ ratio: 1 });
+    expect(await paged()).toBe(at);
+    // Nobody is held inside.
+    await expect
+      .poll(async () => {
+        await page.mouse.wheel(0, 20);
+        return paged();
+      })
+      .toBeGreaterThan(at);
+  } finally {
+    await clean();
+  }
+});
+
 test('a small grouped answer reads plainly: one footer row, no repeated reason, a flat explorer', async ({
   page,
 }, info) => {
@@ -2676,11 +2690,15 @@ for (const width of [1440, 390, 320]) {
             .locator('[data-calculation-field="measures"]')
             .boundingBox())!;
           const group = (await basis.locator('[data-calculation-field="groups"]').boundingBox())!;
-          if (width > 600) {
-            expect(group.y).toBe(measure.y);
-            expect(group.x - (measure.x + measure.width)).toBeLessThanOrEqual(34);
-          } else {
-            expect(group.y).toBeGreaterThan(measure.y);
+          // A line for each, its name beside what it is, at every width.
+          expect(group.y).toBeGreaterThanOrEqual(measure.y + measure.height);
+          expect(group.x).toBe(measure.x);
+          for (const field of await basis.locator('[data-calculation-field]').all()) {
+            const [name, value] = await Promise.all(
+              ['dt', 'dd'].map(async (part) => (await field.locator(part).boundingBox())!),
+            );
+            expect(value.x).toBeGreaterThanOrEqual(name.x + name.width);
+            expect(Math.abs(value.y - name.y)).toBeLessThan(4);
           }
         } else {
           await expect(basis).toContainText('계산 기준을 확인하고 있습니다.');
@@ -2886,7 +2904,7 @@ for (const width of [1440, 390]) {
 }
 
 for (const width of [390, 1440]) {
-  test(`a finished comparison has one reply and expandable sources at ${width}px`, async ({
+  test(`a finished comparison has one reply, its results and their sources a press away at ${width}px`, async ({
     page,
   }, info) => {
     await page.setViewportSize({ width, height: 940 });
@@ -2943,29 +2961,39 @@ for (const width of [390, 1440]) {
         [grades, counts],
         '북부 매장은 평점이 높고 남부 매장은 주문이 많습니다.\n\n| 매장 | 평점 | 주문 수 |\n|---|---:|---:|\n| 북부 | 3.789 | 23 |\n| 남부 | 3.126 | 27 |',
       );
-      const toggle = page.getByRole('button', { name: /계산 결과 2개와 근거/ });
-      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      // Only one of the two is told by a document: that is read from the same line.
+      const open = page.getByRole('button', { name: '계산 결과 2개', exact: true });
+      await expect(open).toBeVisible();
       const thread = page.locator('.question-thread');
       // Both calculated tables, then the reply with the one table it wrote of the two.
       await expect(thread.locator('.stored-report').getByRole('table')).toHaveCount(2);
       await expect(thread.getByRole('table')).toHaveCount(3);
       await expect(thread.locator('.agent-answer-tail')).toContainText('3.789');
-      await expect(thread.getByText('두 매장 자료를 확인하겠습니다.')).not.toBeVisible();
+      // What it said first stays where it was said: taken away, all under it would move up.
+      const said = thread.getByText('두 매장 자료를 확인하겠습니다.');
+      await expect(said).toBeVisible();
+      expect((await said.boundingBox())!.y).toBeLessThan(
+        (await thread.locator('.stored-report').boundingBox())!.y,
+      );
       await expect(page.locator('.question-composer .conversation-progress')).toHaveCount(0);
       await expect(thread.locator('.current-stage-settled')).toHaveCount(1);
       await expect(thread.getByRole('button', { name: '답변 복사' })).toHaveCount(1);
       expect(await thread.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       await page.screenshot({ path: info.outputPath('compact.png'), animations: 'disabled' });
-      await toggle.press('Enter');
-      await expect(thread.getByRole('table')).toHaveCount(5);
       const docs = thread.getByRole('button', { name: /문서 근거/ });
       await docs.click();
-      const dialog = page.getByRole('dialog');
+      const dialog = page.locator('dialog[open]');
       await expect(dialog).toContainText('평점은 구매자가 남긴 점수의 평균입니다.');
       await page.keyboard.press('Escape');
       await expect(docs).toBeFocused();
-      await toggle.click();
+      // The results open beside the conversation (over it on a phone), which stays as it is.
+      await open.press('Enter');
+      const desk = page.locator('.answer-explorer');
+      await expect(desk.getByRole('heading', { name: '계산 결과 2개' })).toBeVisible();
       await expect(thread.getByRole('table')).toHaveCount(3);
+      await page.keyboard.press('Escape');
+      await expect(desk).toHaveCount(0);
+      await expect(open).toBeFocused();
     } finally {
       await c.clean();
     }
@@ -3042,18 +3070,17 @@ for (const width of [390, 1440]) {
             '|센터|평일 (순위)|주말 (순위)|\n|---|---|---|\n|북부|9.405 (1위)|3.120 (12위)|\n|남부|7.330 (8위)|6.024 (3위)|',
           ].join('\n\n'),
         );
-        const report = page.locator('.answer-report');
+        const report = page.getByRole('region', { name: '설명' });
         await expect(report.locator('.report-bars')).toContainText('17건');
-        if (width === 390) {
-          const first = report.locator('.report-table-compact details').first();
-          await first.locator('summary').press('Space');
-          await expect(first.locator('dl')).toBeVisible();
-          await expect(first.locator('dl')).toContainText('8');
-          await expect(first).toContainText('3.25');
-        } else {
-          await expect(report.locator('.report-table-original')).toBeVisible();
-          await expect(report.locator('.report-table-original')).toContainText('3.25');
-        }
+        // The table it has word for word above it waits folded where the reply wrote it.
+        const again = report.locator('details.repeated-table');
+        await expect(again.locator('summary')).toHaveText('위 결과 03의 표와 같은 내용');
+        await expect(again.getByRole('table')).toHaveCount(0);
+        await again.locator('summary').press('Space');
+        await expect(again.getByRole('table')).toContainText('3.25');
+        const original = page.locator('[data-result-id="shifts"]').getByRole('table');
+        await expect(original).toContainText('3.25');
+        await expect(original).toContainText('2.75');
         const pair = report.getByRole('button', { name: /북부.*9\.405.*1위.*3\.120.*12위/ });
         await pair.first().press('Enter');
         await expect(pair.last()).toHaveAttribute('aria-pressed', 'true');
@@ -3065,11 +3092,10 @@ for (const width of [390, 1440]) {
         await report.getByRole('button', { name: '표', exact: true }).click();
         await expect(report.locator('.rank-comparison table')).toContainText('3.120 (12위)');
         await report.getByRole('button', { name: '원문' }).click();
-        await expect(report.getByRole('table')).toHaveCount(2);
-        await expect(page.locator('.calculation-results-toggle')).toHaveAttribute(
-          'aria-expanded',
-          'false',
-        );
+        await expect(report.getByRole('table')).toHaveCount(1);
+        await expect(report.getByRole('table')).toContainText('3.120 (12위)');
+        await expect(report.locator('li')).toHaveText(['북부: 17건', '남부: 21건']);
+        await expect(page.getByRole('button', { name: '계산 결과 3개와 근거' })).toBeVisible();
       } finally {
         await c.clean();
       }
@@ -3124,7 +3150,6 @@ for (const width of [390, 1440]) {
           '|센터|평일 (순위)|주말 (순위)|\n|---|---|---|\n|북부|9.405 (1위)|3.120 (12위)|\n|남부|7.330 (8위)|6.024 (3위)|',
         ].join('\n\n'),
       );
-      // Which table stands for the result is open: no picture is drawn from either.
       const report = page.locator('.stored-report');
       await expect(report.getByRole('row')).toHaveText([
         /센터.*평일.*평일 순위.*주말.*주말 순위/,
@@ -3134,8 +3159,13 @@ for (const width of [390, 1440]) {
         /북부.*17/,
         /남부.*21/,
       ]);
-      await expect(page.locator('.report-bars, .rank-comparison')).toHaveCount(0);
+      // A picture stands only for the table that is a result's own; the other is as it was written.
       const reply = page.locator('.agent-answer-tail');
+      await expect(reply.locator('.rank-comparison')).toHaveCount(1);
+      await expect(reply).toContainText('평일 순위');
+      await reply.getByRole('button', { name: '원문' }).click();
+      await expect(reply.locator('.report-bars, .rank-comparison')).toHaveCount(0);
+      await expect(reply.getByRole('table')).toHaveCount(2);
       for (const said of ['북부: 17건', '9.405 (1위)', '3.120 (12위)'])
         await expect(reply).toContainText(said);
       const thread = page.locator('.question-thread');

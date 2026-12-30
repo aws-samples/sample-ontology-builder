@@ -1,9 +1,14 @@
 import { render, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, test } from 'vitest';
-import { ModelMarkdown } from '../../components/ModelMarkdown';
+import { beforeAll, expect, test } from 'vitest';
+import { markdownReader, ModelMarkdown } from '../../components/ModelMarkdown';
 import type { Answer, Question } from '../../lib/questions';
-import { AnswerReport, ReportResults } from './AnswerReport';
+import { AnswerReport, ExplainedResults } from './AnswerReport';
+import { DrawnTables } from './RepeatedTables';
+import { reportTables } from './StoredReport';
+
+// It comes on its own (ModelMarkdown): here before any test waits for what it draws.
+beforeAll(async () => void (await markdownReader()));
 
 function result(
   id: string,
@@ -103,26 +108,29 @@ const text = `운송 실적을 비교했습니다.
 
 전체 차량을 기준으로 순위를 매겼습니다.`;
 
-function report(body = text, results = [totals, byArea, ranked]) {
+/** The words of an answer under the report of its results; `rich`, they may be drawn. */
+function report(body = text, results = [totals, byArea, ranked], rich = true) {
   return (
-    <ReportResults.Provider value={results}>
+    <ExplainedResults.Provider value={{ results, rich }}>
       <ModelMarkdown layout={AnswerReport} text={body} />
-    </ReportResults.Provider>
+    </ExplainedResults.Provider>
   );
 }
 
-async function show(body = text, results?: Question[]) {
-  const view = render(report(body, results));
+async function show(body = text, results?: Question[], rich?: boolean) {
+  const view = render(report(body, results, rich));
   await waitFor(() => expect(view.container.querySelector('.model-md-waiting')).toBeNull());
   return view;
 }
 
-test('the report keeps exact figures, list order and the original scores and ranks', async () => {
+test('a list and two ranks are drawn as the results have them, and the words stay a press away', async () => {
   const user = userEvent.setup();
-  const { container } = await show();
-  const overview = container.querySelector('.report-overview');
-  expect(overview).toHaveTextContent(/포장 수.*38/);
-  expect(overview).toHaveTextContent(/상차 수.*24/);
+  const { container, getByRole } = await show();
+  expect(getByRole('region', { name: '설명' })).toContainElement(
+    container.querySelector('.report-toolbar'),
+  );
+  // The figures stand in the report over it: they are not said again as figures here.
+  expect(container.querySelector('.report-figures')).toBeNull();
   expect(container.querySelector('.report-bars')).toHaveTextContent(/동부.*21.*서부.*17/);
   const glossary = container.querySelector('details.report-glossary')!;
   expect(glossary).toHaveAttribute('open');
@@ -161,13 +169,17 @@ test('two matching sources are ambiguous and a change in results removes stale e
   expect(container.querySelector('.report-bars')).toBeInTheDocument();
   rerender(report(text, [totals, byArea, { ...byArea, id: 'other' }, ranked]));
   expect(container.querySelector('.report-bars')).toBeNull();
-  expect(container.querySelector('.report-figures')).toHaveTextContent('38');
+  expect(container).toHaveTextContent('서부: 17건');
   rerender(report(text, [byArea, ranked]));
   expect(container.querySelector('details.report-glossary')).toBeNull();
-  expect(container.querySelector('.report-figures')).toBeNull();
   expect(container).toHaveTextContent('차에 실은 상자');
-  rerender(report(text, [totals, { ...totals, id: 'other' }, byArea, ranked]));
-  expect(container.querySelector('.report-figures')).toBeNull();
+});
+
+test('under a result told with a reservation nothing is drawn from the words, nor a table written again', async () => {
+  const { container } = await show(text, undefined, false);
+  expect(container.querySelector('.report-bars, .rank-flow, .report-views')).toBeNull();
+  expect(container.querySelector('.report-source')).toHaveTextContent('서부: 17건');
+  expect(container.querySelector('table')).toHaveTextContent('3.120 (12위)');
 });
 
 test('one ambiguous rank keeps the entire original table', async () => {
@@ -202,7 +214,7 @@ test('the report and the original both use the safe markdown renderer', async ()
   safe();
 });
 
-test('ordinary prose or a single section has no extra report controls', async () => {
+test('ordinary prose or a single section has no extra controls', async () => {
   const { container, rerender } = await show('일반적인 **답변**입니다.');
   expect(container.querySelector('strong')).toHaveTextContent('답변');
   expect(container.querySelector('.report-views')).toBeNull();
@@ -229,10 +241,10 @@ test('selecting a row keeps its two original ranks together until Escape or a ta
   expect(container.querySelector('.rank-flow')).toBeNull();
 });
 
-test('the same markdown outside a completed report keeps its ordinary table and list', async () => {
+test('the same markdown under no report keeps its ordinary table and list', async () => {
   const { container, rerender } = await show();
   rerender(<ModelMarkdown layout={AnswerReport} text={text} />);
-  expect(container.querySelector('.report-views')).toBeNull();
+  expect(container.querySelector('.report-toolbar, .report-views')).toBeNull();
   expect(container.querySelector('table')).toHaveTextContent('3.120 (12위)');
   expect(container).toHaveTextContent('서부: 17건');
 });
@@ -282,7 +294,7 @@ test('selecting one segment leaves every count visible and changing the total re
   expect(container.querySelector('.report-bars')).toHaveTextContent('동부21건');
 });
 
-test('the same amount with another denominator, origin, scope or no calculation basis keeps the bars and total separate', async () => {
+test('the same amount with another denominator, origin, scope or no calculation basis is not made the total of the bars', async () => {
   const label = '배송 건수';
   const single = result('all', [label, measures[0]], [['38', '10']], {
     spec: {
@@ -308,7 +320,6 @@ test('the same amount with another denominator, origin, scope or no calculation 
     );
     expect(container.querySelector('.report-wheel')).toBeNull();
     expect(container.querySelector('.report-bars')).toHaveTextContent('동부21건');
-    expect(container.querySelector('.report-figures')).toHaveTextContent('배송 건수38');
   }
 });
 
@@ -320,4 +331,33 @@ test('a percent result cannot substantiate a list of unscaled counts', async () 
   ]);
   expect(container.querySelector('.report-bars')).toBeNull();
   expect(container).toHaveTextContent('동부: 21건');
+});
+
+test('a table the report has drawn already waits folded where the reply wrote it, by its number', async () => {
+  const table = (rows: string[][]) =>
+    [ranked.answer!.columns, Array(5).fill('---'), ...rows]
+      .map((row) => `| ${row.join(' | ')} |`)
+      .join('\n');
+  const above = reportTables([byArea, ranked]);
+  const saying = async (rows: string[][]) => {
+    const { container } = render(
+      <DrawnTables.Provider value={above}>
+        {report(`두 결과입니다.\n\n${table(rows)}\n\n이상입니다.`, [byArea, ranked])}
+      </DrawnTables.Provider>,
+    );
+    await waitFor(() => expect(container.querySelector('.model-md-waiting')).toBeNull());
+    return container;
+  };
+  const rows = ranked.answer!.rows as string[][];
+  const same = await saying(rows);
+  const fold = same.querySelector('details.repeated-table')!;
+  expect(fold.querySelector('summary')).toHaveTextContent('위 결과 02의 표와 같은 내용');
+  expect(fold).not.toHaveAttribute('open');
+  expect(fold.querySelectorAll('tbody tr')).toHaveLength(2);
+  expect(fold.previousElementSibling).toHaveTextContent('두 결과입니다.');
+  expect(fold.nextElementSibling).toHaveTextContent('이상입니다.');
+  // Written to other digits it is another table: it is shown.
+  const rounded = await saying(rows.map((row) => row.map((c) => (c === '9.405' ? '9.4' : c))));
+  expect(rounded.querySelector('details.repeated-table')).toBeNull();
+  expect(rounded.querySelector('table')).toHaveTextContent('9.4');
 });

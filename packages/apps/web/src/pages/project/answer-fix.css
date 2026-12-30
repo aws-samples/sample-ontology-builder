@@ -410,7 +410,6 @@
 
 /* "도움이 안 됐어요" (AnswerFeedback) */
 .answer-feedback {
-  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -437,23 +436,28 @@
   color: var(--warning-ink);
 }
 
-.answer-feedback-pop {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 8px);
-  z-index: 5;
-  display: flex;
-  gap: 6px;
-  width: 300px;
-  padding: 8px;
-  border: 1px solid var(--glass-border);
-  border-radius: 12px;
-  background: rgb(var(--surface-rgb) / 96%);
-  box-shadow: 0 14px 34px rgb(var(--shadow-rgb) / 35%);
+/* What was missing is written in a row of the card's own, under the buttons it goes with. */
+.answer-feedback-row {
+  flex: 1 0 100%;
+  min-width: 0;
 }
 
-.answer-feedback-pop input {
+.answer-feedback-row:empty {
+  display: none;
+}
+
+.answer-feedback-form {
+  display: flex;
+  gap: 6px;
+  max-width: 420px;
+  /* Room for the field's focus ring under the buttons. */
+  margin-block-start: 4px;
+  margin-inline-start: auto;
+}
+
+.answer-feedback-form input {
   flex: 1;
+  min-width: 0;
   padding: 5px 9px;
   border: 1px solid rgb(var(--shine-rgb) / 14%);
   border-radius: 9px;
@@ -462,7 +466,8 @@
   font-size: 12.5px;
 }
 
-.answer-feedback-pop button {
+.answer-feedback-form button {
+  flex: none;
   padding: 4px 10px;
   border: 1px solid rgb(var(--teal-rgb) / 55%);
   border-radius: 9px;

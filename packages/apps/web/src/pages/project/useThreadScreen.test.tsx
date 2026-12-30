@@ -1,7 +1,7 @@
-import { cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
 import { sending, type Question } from '../../lib/questions';
-import { useArrivalNews } from './useThreadScreen';
+import { useAnswerDesk, useArrivalNews } from './useThreadScreen';
 
 afterEach(cleanup);
 
@@ -40,4 +40,29 @@ test('switching conversations resets old announcements while new completions sti
   rerender({ thread: [{ ...second, status: 'answered' }], conversation: 'second' });
   expect(result.current).toContain(second.question);
   expect(result.current).not.toContain(first.question);
+});
+
+test('the desk opened again says where only if it was asked for a place of its own', () => {
+  const results = ['a', 'b'].map((id) => ({ ...sending(id, 'c'), id }));
+  const { result } = renderHook(() =>
+    useAnswerDesk({
+      answered: results,
+      follow: null,
+      unfollow: () => {},
+      resultsOf: () => results,
+    }),
+  );
+  // As a card asks for it: neither a tab nor a row is said.
+  act(() => result.current.openResults('turn', { id: 'b', tab: undefined, row: undefined }));
+  expect(result.current).toMatchObject({
+    current: 'b',
+    desk: { open: true, tab: 'explore', row: null, view: 'result', opening: 1 },
+  });
+  act(() => result.current.openResults('turn', { id: 'a', tab: 'process', row: 2 }));
+  expect(result.current.desk).toMatchObject({ tab: 'process', row: 2, opening: 2 });
+  act(() => result.current.openResults('turn'));
+  expect(result.current).toMatchObject({
+    current: 'a',
+    desk: { tab: 'explore', row: null, opening: 3 },
+  });
 });

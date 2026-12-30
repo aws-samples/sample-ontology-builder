@@ -68,12 +68,12 @@
   transition: color 160ms;
 }
 
-.result-table th[data-kind='measure'][data-numeric] button {
+.result-table th:is([data-kind='measure'][data-numeric], [data-amount]) button {
   flex-direction: row-reverse;
   justify-content: flex-start;
 }
 
-.result-table th[data-kind='measure'][data-numeric] > span {
+.result-table th:is([data-kind='measure'][data-numeric], [data-amount]) > span {
   justify-content: flex-end;
 }
 
@@ -109,7 +109,7 @@
 }
 
 /* What a row is about reads first; its figures are in even columns of digits. */
-.result-table td:first-child[data-kind='label'] {
+.result-table td:first-child[data-kind='label']:not([data-amount]) {
   color: var(--ink);
   font-weight: 550;
 }
@@ -122,12 +122,19 @@
   text-align: left;
 }
 
-.result-table [data-kind='measure'][data-numeric] {
+.result-table :is([data-kind='measure'][data-numeric], [data-amount]) {
   text-align: right;
 }
 
-.result-table td[data-kind='measure'] {
+.result-table td:is([data-kind='measure'], [data-amount]) {
   color: var(--ink);
+}
+
+/* The digits a number lacks for its point to stand under the others' (decimal-point.ts): the
+   room they would take, seen by no one, read by no one and copied with nothing. */
+.result-table td[data-lacks]::after {
+  content: attr(data-lacks);
+  visibility: hidden;
 }
 
 .result-table tbody tr:nth-child(even) td {
@@ -144,11 +151,11 @@
     min-width: 92px;
   }
 
-  .result-table :is(th, td):first-child[data-kind='label'] {
+  .result-table :is(th, td):first-child[data-kind='label']:not([data-amount]) {
     max-width: 42vw;
   }
 
-  .result-table td:first-child[data-kind='label'] {
+  .result-table td:first-child[data-kind='label']:not([data-amount]) {
     overflow-wrap: anywhere;
     white-space: normal;
   }
