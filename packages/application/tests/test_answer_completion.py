@@ -72,7 +72,9 @@ def test_missing_evidence_is_not_completed_when_the_review_is_unavailable():
         response_language="en",
     )
     assert asyncio.run(loop._coverage_ready(turn))
-    assert "not yet verified" in turn.text
+    # The review named no part of the question, so there is nothing to say after the answer:
+    # a heading alone read as if a list had been cut off.
+    assert turn.text == "Partial answer"
     assert turn.answer_coverage["state"] == "unverified"
 
 

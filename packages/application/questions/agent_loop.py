@@ -463,7 +463,7 @@ class TurnLimit(Exception):
 
 class AgentLoop:
     # What the turn's words are held to (_results), of a transcript this many messages long.
-    _read: tuple[int, Results] | None = None
+    _read: tuple[tuple[object, ...], Results] | None = None
 
     def __init__(
         self,
@@ -578,24 +578,25 @@ class AgentLoop:
             step_to(turn, "coverage_repair")
             await self.checkpoint(turn)
             return False
-        if coverage.get("state") != "complete":
-            missing = [
-                item["requested"]
-                for item in coverage.get("requirements", [])
-                if item.get("status") != "complete"
-            ]
+        missing = [
+            item["requested"]
+            for item in coverage.get("requirements") or []
+            if item.get("status") != "complete"
+        ]
+        if missing:
+            # A review that failed, or that the turn had no model call left for, names
+            # nothing: a heading alone said the answer lacked something, and not what.
             labels = {
                 "ko": "아직 확인하지 못한 요청",
                 "en": "Requested parts not yet verified",
                 "ja": "まだ確認できていない依頼内容",
             }
             line = labels.get(turn.response_language or "ko", labels["ko"])
-            if missing:
-                line += ": " + "; ".join(missing)
+            line += ": " + "; ".join(missing)
             turn.text += "\n\n" + line
-            if missing and (shown := getattr(turn, "published_sections", None)):
+            if shown := getattr(turn, "published_sections", None):
                 # A page that was sent sections shows them alone: the line is one more,
-                # after them. A review that failed names nothing to say there.
+                # after them.
                 shown.append(
                     PublishedSection(
                         id=f"{turn.composition_id}:{len(shown)}",

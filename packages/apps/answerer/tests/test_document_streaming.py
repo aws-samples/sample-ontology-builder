@@ -389,6 +389,9 @@ def test_a_review_that_fails_leaves_no_heading_with_nothing_after_it(app, client
     ended = snapshots(run(app, model, p, receipt["turn"]["id"]))[-1]
     assert ended["status"] == "completed" and model.client.asked == 1
     assert [s["text"] for s in ended["published_sections"]] == [price["text"]]
+    # Nor in the text, which is what a copy, a later question and another client read.
+    turn = app.state.agent_service.get(p, receipt["turn"]["id"], "alice")
+    assert turn.text.rstrip().endswith(price["text"])
 
 
 def test_a_queued_section_newer_than_the_read_checkpoint_is_rechecked_before_delivery(
