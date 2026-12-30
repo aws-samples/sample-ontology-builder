@@ -369,6 +369,8 @@ def outer(how: Any = "avg", column: str = "m0", **more: Any) -> Measure:
                 dimensions=[by(TILL, "store_id")],
             ),
         ),
+        # Taken of some sales alone, and nothing of the others.
+        asked(made(when(on("state", "=", "C"), col("taken")))),
         # A breakdown of the question within it, whose values the one over it reads as numbers.
         asked(
             *(outer(how, "d0") for how in ("max", "sum", "avg")),
@@ -887,8 +889,51 @@ def test_what_looks_for_the_questions_number_finds_it_in_the_unit_it_is_kept_in(
 # ---- in a plan -----------------------------------------------------------------------------------
 
 
-def turn(*names: str) -> GivenIn:
-    return GivenIn(columns=[GivenColumn(table=TILL, column=n) for n in names], op="/", by=100)
+def turn(*names: str, op: Any = "/", by: int = 100) -> GivenIn:
+    return GivenIn(columns=[GivenColumn(table=TILL, column=n) for n in names], op=op, by=by)
+
+
+@pytest.mark.parametrize(
+    "kept, op, by, turned",
+    [
+        ("bigint", "/", 100, "* CAST('0.01' AS DECIMAL(3, 2))"),
+        ("decimal(14,2)", "/", 1000, "* CAST('0.001' AS DECIMAL(4, 3))"),
+        ("bigint", "/", 60, "/ NULLIF(CAST(60 AS DOUBLE), 0)"),
+        ("double", "/", 1000, "/ NULLIF(CAST(1000 AS DOUBLE), 0)"),
+        # The last scale a decimal of thirty-eight digits has room for beside a middle value's.
+        ("decimal(38,35)", "/", 100, "* CAST('0.01' AS DECIMAL(3, 2))"),
+        ("decimal(38,36)", "/", 100, "/ NULLIF(CAST(100 AS DOUBLE), 0)"),
+        ("bigint", "*", 1000, "* 1000"),
+    ],
+)
+def test_a_value_is_turned_exactly_where_a_decimal_holds_it_and_else_as_a_double(
+    kept: str, op: Any, by: int, turned: str
+):
+    given = {"given_in": [turn("taken", op=op, by=by)]}
+    spec = asked(total(TILL, "taken", "max").model_copy(update=given))
+    assert turned in compile_plan(shop(kept), spec).sql
+
+
+def test_minutes_are_given_in_hours_by_the_sixty_there_are_in_one():
+    given = {"given_in": [turn("taken", by=60)]}
+    longest = total(TILL, "taken", "max").model_copy(update=given)
+    assert answered(asked(longest)) == [[2084.16667]]  # 125050 / 60
+
+
+def test_an_average_of_values_turned_is_worked_out_in_doubles():
+    """Trino's own average of a DECIMAL has the two places its cents have, and no more."""
+    given = {"given_in": [turn("taken")]}
+    sql = compile_plan(IN_CENTS, asked(total(TILL, "taken", "avg").model_copy(update=given))).sql
+    assert """AVG(CAST((t0."taken" * CAST('0.01' AS DECIMAL(3, 2))) AS DOUBLE))""" in sql
+
+
+def test_a_sum_worked_out_in_doubles_is_compared_by_the_digits_it_has():
+    """Six minutes and twelve are 0.1 and 0.2 of an hour: 0.3, and not over it."""
+    sales = [(n, 1, D(2031, 5, n), minutes, None, 1, "C") for n, minutes in ((1, 6), (2, 12))]
+    hours = total(TILL, "taken").model_copy(update={"given_in": [turn("taken", by=60)]})
+    for sign, found in ((">", []), (">=", [[1.0, 0.3]])):
+        over = [MeasureCompare(measure=0, op=sign, value=0.3)]
+        assert answered(asked(hours, compare=over, **BY_STORE), {TILL: sales, **OTHERS}) == found
 
 
 @pytest.mark.parametrize(
