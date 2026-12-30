@@ -32,6 +32,7 @@ cannot be read is no doubt: a name the words translate, a date, a number within 
 such a column.
 """
 
+import math
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter
@@ -195,6 +196,11 @@ class Table:
                     found += [abs(sum(among)), abs(sum(among) / len(among))]
         return sorted(found)
 
+    @cached_property
+    def asked_for(self) -> list[float]:
+        """The numbers its question says."""
+        return sizes(self.question)
+
     def name(self, row: int) -> str:
         return row_name(self.rows[row], self.naming) or ""
 
@@ -350,7 +356,7 @@ def _marked(read: list[_Unit], tables: Sequence[Table], known: str) -> list[_Uni
             texts = [known, *(folded(text) for t in tables for text in t.words)] if lettered else ()
             for unit, number in lettered:
                 word = folded(_words(unit, number))
-                if not any(_has_word(text, word) for text in texts):
+                if not any(_says(text, word) for text in texts):
                     behind[unit.start].append(number)
         found += [
             replace(
@@ -364,8 +370,8 @@ def _marked(read: list[_Unit], tables: Sequence[Table], known: str) -> list[_Uni
     return found
 
 
-def _has_word(text: str, word: str) -> bool:
-    return word in text and bool(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text))
+def _says(text: str, word: str) -> bool:
+    return word in text and bool(named(text, [word]))
 
 
 @lru_cache(maxsize=64)
@@ -384,10 +390,11 @@ def _nobodys(
     tables: Sequence[Table],
     known: str,
 ) -> frozenset[int]:
-    """The columns of a result's table that no result has: not by name, not by what most of
-    their cells are, nor by a number `known` has beside their heading ("목표 5건"); and that
-    are no places and no dates. None of a table with no column of a result's, nor a column
-    whose cells say more than a figure each."""
+    """The columns of a result's table that no result has: not by name, nor by what most of
+    their cells are; nor `known`, which has the cell in so many words ("5회 이상"), or its
+    number beside the heading ("목표 5건"); and that are no places and no dates. None of a
+    table with no column of a result's, nor a column whose cells say more than a figure
+    each."""
     names = {folded(str(name)) for table in tables for name in table.columns}
     theirs = {
         at
@@ -411,6 +418,7 @@ def _nobodys(
         held = [
             not _by_itself(unit, n, cells[at])
             or _words(unit, n).rstrip(" %") in given
+            or (any(map(str.isalpha, cells[at])) and _says(known, folded(cells[at])))
             or _is_there(unit, n, theirs, tables)
             for unit, cells in lines
             for n in unit.numbers
@@ -429,9 +437,10 @@ def _by_itself(unit: _Unit, number: Number, cell: str) -> bool:
 def _is_there(
     unit: _Unit, number: Number, theirs: Collection[int], tables: Sequence[Table]
 ) -> bool:
-    """Whether a number is of its line's row: of those that have what the words name; or the
-    one that has the most of the line's other figures (`theirs`: the columns a result has);
-    or any where the line says neither."""
+    """Whether a number is of its line's row, or of what its result was asked: of the rows
+    that have what the words name; or the one that has the most of the line's other figures
+    (`theirs`: the columns a result has); or any where the line says neither. A result of one
+    row goes by whatever is written before its figures ("50 미만", "기준 1")."""
     beside = [n for n in unit.numbers if _cell_at(unit, n) in theirs]
     for table, names in zip(tables, unit.names, strict=True):
         rows = set(range(len(table.rows)))
@@ -442,7 +451,9 @@ def _is_there(
         elif beside:
             times = Counter(row for n in beside for row in table.holding(n))
             rows = {row for row, many in times.items() if many == max(times.values())}
-        if table.holding(number).intersection(rows):
+        if table.holding(number).intersection(rows) or (rows and number.among(table.asked_for)):
+            return True
+        if len(rows) == len(table.rows) == 1 and _cell_at(unit, number) < min(theirs):
             return True
         # A month apart from its year is in the row's text.
         whole = re.compile(rf"(?<!\d)0*{number.value:.0f}(?!\d)")
@@ -455,16 +466,27 @@ def _is_there(
 
 def _comes_to(unit: _Unit, number: Number, tables: Sequence[Table]) -> bool:
     """Whether a number is what the rows come to that have what the words name, or all of them
-    where a line names none and is no row's: how many they are, what part of them all, or the
-    sum or the average of a column."""
+    where a line names none and is no row's (one has all its figures, or that number first);
+    of these, those that have what the heading names ("지연 건수"): how many they are, what
+    part of them all or of the line's, or the sum or the average of a column."""
     beside = [n for n in unit.numbers if _cell_at(unit, n) not in unit.nobodys]
+    heading = unit.headings[_cell_at(unit, number)]
+    a_row = any(
+        len(beside) > 1 or beside[0].says(table.values.get(0, {}).get(row, math.inf))
+        for table in (tables if beside else ())
+        for row in set.intersection(*(table.holding(n) for n in beside))
+    )
     for table, names in zip(tables, unit.names, strict=True):
-        of_all = not any(unit.names) and not any(table.holding(n) for n in beside)
-        if not table.whole or not (names or of_all):
+        if not table.whole or not (names or not (a_row or any(unit.names))):
             continue
         every = set(range(len(table.rows)))
-        rows = every.intersection(*(table.rows_of[name] for *_, name in names))
-        found = [len(rows) / len(every) * 100 if number.percent else float(len(rows))]
+        all_of_it = every.intersection(*(table.rows_of[name] for *_, name in names))
+        kinds = named(heading, table.words)
+        rows = all_of_it.intersection(*(table.rows_of[name] for *_, name in kinds))
+        found = [float(len(rows))]
+        if number.percent:
+            wholes = [every, all_of_it] if kinds and all_of_it else [every]
+            found = [len(rows) / len(whole) * 100 for whole in wholes]
         for column in table.values.values():
             if held := [column[row] for row in rows if row in column]:
                 found += [sum(held), sum(held) / len(held)]

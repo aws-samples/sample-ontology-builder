@@ -33,10 +33,10 @@ _WORD = re.compile(r"[a-z]*\$|[₩€£¥%]|\d+(?:\.\d+)?(?:\s?%)?|[^\W\d_]+")
 _LEFT_OUT = re.compile(r"[\s:-]*(?:…|⋮|⋯|\.\.)[\s.…⋮⋯:-]*")
 # A line under no name the result holds is tried on every row, of so many at most.
 MOST_ROWS = 200
-# A place: a number by itself or with the mark that counts places ("1.", "#1", "1위", "第1位",
-# "1st"), whatever word says it is shared. A sign, a percent sign, a currency or any other unit
-# makes a figure of it.
-_PLACE = re.compile(r"(#|no\.?|第|제)? ?(\d{1,6}) ?(\.|st|nd|rd|th|위|등|번째?|位|番目?)?")
+# A place: a number by itself or with the mark that counts places ("1.", "#1", "TOP 1", "1위",
+# "第1位", "1st"), whatever word says it is shared. A sign, a percent sign, a currency or any
+# other unit makes a figure of it.
+_PLACE = re.compile(r"(#|no\.?|top|第|제)? ?(\d{1,6}) ?(\.|st|nd|rd|th|위|등|번째?|位|番目?)?")
 _ENDINGS = frozenset({"st", "nd", "rd"})
 _SHARED = re.compile(r"공동|동률|동점|同率|タイ|\btied?\b")
 _MEDAL = re.compile(
@@ -46,7 +46,8 @@ _MEDAL = re.compile(
 # only be too short: under a heading that is not here a number is no place, and is asked about
 # again as any that nothing holds.
 _RANKS = ("순위", "랭킹", "등수", "석차", "rank", "ranking", "順位", "ランキング", "ランク")
-_PLACES = (*_RANKS, "번호", "순번", "연번", "no", "place", "position", "番号", "連番", "順番")
+_PLACES = (*_RANKS, "번호", "순번", "연번", "순서", "no", "place", "position", "index", "番号",
+           "連番", "順番", "項番")  # fmt: skip
 _BY = ("by", "기준")
 # A sign in a heading that may say what nothing here reads ("순위 ▲").
 _UNREAD = re.compile(r"[^\w\s$₩€£¥%.,:()-]")

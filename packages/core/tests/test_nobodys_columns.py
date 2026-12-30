@@ -2,6 +2,7 @@
 discount nobody gave runs 1, 2, 3 beside sorted rows as their places do (said_figures,
 written_tables)."""
 
+from collections import Counter
 from dataclasses import replace
 from itertools import pairwise
 
@@ -32,7 +33,7 @@ SAY = {
         "asked": "{} Shipped value and Shipments by Depot",
         "places": ("Rank", "ranking", "No.", "Position", "#", "", "Shipped value rank",
                    "Rank by shipped value", "Rank (Shipped value)"),
-        "written": ("{}", "{}.", "({})", "#{}", "th", "No. {}"),
+        "written": ("{}", "{}.", "({})", "#{}", "th", "No. {}", "TOP {}"),
         "nobody's": ("Discount", "Fee", "Customers"),
         "points": "{} pts",
         "tied": "{} (tie)",
@@ -214,7 +215,7 @@ def test_places_go_by_the_figure_their_heading_names(heading, places, read):
 @pytest.mark.parametrize(
     "heading",
     ["순위", "랭킹", "등수", "석차", "Rank", "ranking", "順位", "ランキング", "ランク", "번호",
-     "순번", "연번", "No", "PLACE", "Position", "番号", "連番", "順番"],
+     "순번", "연번", "순서", "No", "PLACE", "Position", "Index", "番号", "連番", "順番", "項番"],
 )  # fmt: skip
 def test_what_a_column_of_places_is_called(heading):
     columns = ["Depot", "Value", "Visits"]
@@ -327,6 +328,7 @@ def test_numbers_beside_ids_are_nobody_s_unless_arithmetic_gives_most_of_them_on
     assert not beside("Rank", [1, 2, "3%", 4, 5, 6, 7])
     assert beside("Rank", [f"{k}%" for k in range(1, 8)]) == every(small)
     assert beside("Rank", [1, 2, 3, "4%", "5%", "6%", "-"]) == every(small[:6])
+    assert not beside("Rank", [1, 2, 3, *"----"])
     ranked = [[*row, str(k)] for k, row in enumerate(ORDERS.rows, 1)]
     assert not doubted([*ORDERS.columns, "Rank"], [*ranked, ["All", "4,452", "196", "-"]], [ORDERS])
     # Under a heading in other words a figure is the result's own.
@@ -458,7 +460,8 @@ def test_a_small_number_the_person_gave_is_known_by_its_heading():
     # At the very start of what was said, and one of the two times that it was.
     assert not beside("Goal", goal, asked="5 is the goal of Value by Order")
     for each in (4, 5):
-        assert not beside("Goal", [each] * 7, told="The goal was 4. The goal is 5.")
+        told = "The goal was 4 in the whole of the year before. The goal is 5."
+        assert not beside("Goal", [each] * 7, told=told)
     # A heading that says nothing has no number of its own.
     parts = [f"{k}%" for k in (6, 3, 9, 4, 10, 7, 8)]
     told = "Of these, 6%, 3%, 9%, 4%, 10%, 7% and 8%."
@@ -538,7 +541,8 @@ def test_a_figure_is_looked_for_in_the_rows_its_line_is_of():
         for head in (["Depot", "Most"], ["Site", "Most"]):
             most = [[name, str(k)] for name, k in zip(names, (7, 9, 8, 4), strict=True)]
             assert not doubted(head, most, tables)
-            others = [[name, str(k)] for name, k in zip(names, (9, 8, 4, 7), strict=True)]
+            # (Seven is how many orders there are, which are nobody's here.)
+            others = [[name, str(k)] for name, k in zip(names, (9, 8, 7, 2), strict=True)]
             assert doubted(head, others, tables) == {0, 1, 2, 3}
     # The first two have the same value: the items are the other's.
     twice = [["1001", "940", "4"], ["1009", "940", "7"], ["1013", "702", "3"],
@@ -557,11 +561,8 @@ def test_a_figure_is_looked_for_in_the_rows_its_line_is_of():
 def test_a_column_that_is_a_result_s_is_left_as_it_was():
     small = (6, 3, 9, 4, 10, 7, 8)
     # Small numbers under its own name, wrong as they are.
-    assert not doubted(
-        ORDERS.columns,
-        [[*r[:2], str(k)] for r, k in zip(ORDERS.rows, small, strict=True)],
-        [ORDERS],
-    )
+    lines = [[*row[:2], str(k), "-"] for row, k in zip(ORDERS.rows, small, strict=True)]
+    assert not doubted([*ORDERS.columns, "Remark"], lines, [ORDERS])
     # Under another one, unless most of them are the rows'.
     assert not beside("Pieces", [40, 37, 31, 29, *small[:3]])
     assert beside("Pieces", [40, 37, 31, *small[:4]]) == every(small)
@@ -576,7 +577,7 @@ def test_a_column_that_is_a_result_s_is_left_as_it_was():
     # Rows of which one is cut short are read all the same.
     ragged = replace(ORDERS, rows=[*ORDERS.rows[:-1], ORDERS.rows[-1][:2]])
     lines = [[*row, str(k)] for row, k in zip(ORDERS.rows, small, strict=True)]
-    assert doubted([*ORDERS.columns, "Fee"], lines, [ragged]) == every(lines)
+    assert doubted(["Order", "Value", "Items of it", "Fee"], lines, [ragged]) == every(lines)
 
 
 PLACED = Table(
@@ -630,6 +631,114 @@ def test_what_the_rows_of_a_name_come_to_is_known_where_they_are_counted():
         wrong = [row[:] for row in rows]
         wrong[0][column] = rows[1][column]
         assert doubted(head, [*wrong, total], [table]) == {0}, head[column]
+
+
+CASES_HELD = [
+    ("Cedar", "Late", 40), ("Cedar", "Open", 90), ("Cedar", "Open", 45), ("Birch", "Late", 77),
+    ("Birch", "Late", 31), ("Birch", "Open", 66), ("Birch", "Open", 15), ("Birch", "Open", 28),
+    ("Willow", "Open", 39), ("Willow", "Open", 50), ("Willow", "Held", 61),
+]  # fmt: skip
+
+
+def test_a_heading_that_names_a_kind_counts_the_rows_of_it():
+    rows = [[f"C{k:03}", *map(str, case)] for k, case in enumerate(CASES_HELD)]
+    counts = [
+        {"column": name, "counts": dict(Counter(case[at] for case in CASES_HELD))}
+        for at, name in enumerate(("Depot", "State"))
+    ]
+    columns, asked = ["Case", "Depot", "State", "Pieces"], "Each Case with its Depot"
+    table = Table(columns, rows, question=asked, counts=counts)
+    other = Table(["Month", "Pieces"], [[f"2026-{k:02}", str(k)] for k in range(1, 8)])
+
+    def pieces(depot, state):
+        return [n for d, s, n in CASES_HELD if depot in (None, d) and state in (None, s)]
+
+    depots = ["Cedar", "Birch", "Willow", None]  # the last line sums
+    for tables in ([table], [other, table]):
+        for kinds in (["Late"], ["Open"], ["Late", "Open"], ["Open", "Held", "Late"]):
+            head = ["Depot", "All cases", *(f"{kind} cases" for kind in kinds)]
+            lines = [
+                [d or "All", *(str(len(pieces(d, kind))) for kind in (None, *kinds))]
+                for d in depots
+            ]
+            assert not doubted(head, lines, tables), kinds
+            # The numbers of the first two exchanged.
+            turned = [[a[0], *b[1:]] for a, b in zip(lines, [lines[1], lines[0]], strict=False)]
+            assert doubted(head, [*turned, *lines[2:]], tables) == {0, 1}
+        part = [
+            [d or "All", f"{len(pieces(d, 'Late')) / len(pieces(d, None)) * 100:.0f}%"]
+            for d in depots
+        ]
+        assert not doubted(["Depot", "Late share"], part, tables)
+        # What part of all of them they are is another one's.
+        assert doubted(["Depot", "Share"], part, tables) == {0, 1, 2, 3}
+        sums = [[d, f"{sum(pieces(d, 'Open')):,}"] for d in depots[:3]]
+        assert doubted(["Depot", "Open ones"], sums, tables) == {0, 1, 2}  # as they were
+
+
+# --- Results of one row, a line each ------------------------------------------------------
+
+CASES = {
+    "ko": ("위험 점수가 {} 미만인 건의 출고 금액 합계", "출고 금액 합계", "기준", "조건",
+           ("{} 미만", "{}점 미만", "< {}", "{}점대"), "기준 {}", "차이"),
+    "en": ("Total shipped value of cases with a risk score under {}", "Total shipped value",
+           "Group", "Condition", ("under {}", "< {}", "{} pts"), "Group {}", "Difference"),
+    "ja": ("リスク点数が{}未満の案件の出荷金額の合計", "出荷金額の合計", "区分", "条件",
+           ("{}未満", "{}点未満", "< {}"), "条件{}", "差"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("language", CASES)
+@pytest.mark.parametrize("bounds", [(50, 60, 80), (3, 5, 9)])
+def test_a_result_of_one_row_goes_by_what_is_before_its_figures(language, bounds):
+    asked, measure, group, condition, forms, numbered, less = CASES[language]
+    values = ("2547134.10", "3194475.81", "4120034.55")
+    tables = [
+        Table([measure], [[value]], reference=f"r{k}", question=asked.format(bound))
+        for k, (bound, value) in enumerate(zip(bounds, values, strict=True))
+    ]
+    whole = " / ".join(table.question for table in tables)
+
+    def left(head, lines):
+        return not doubted(head, lines, tables, asked=whole)
+
+    for form in (*forms, numbered, "{}"):
+        said = [form.format(k if form == numbered else b) for k, b in enumerate(bounds, 1)]
+        lines = [[cell, value] for cell, value in zip(said, values, strict=True)]
+        assert left([group, measure], lines), said
+        assert left(["No.", group, measure], [[str(k), *row] for k, row in enumerate(lines, 1)])
+        # (What two of them differ by is asked about, as it was.)
+        lines_and_less = [*lines, [less, "647,341.71"]]
+        assert doubted([group, measure], lines_and_less, tables, asked=whole) == {3}
+        # What nobody gave stays nobody's after the figures.
+        more = [[*row, str(k)] for row, k in zip(lines, (4, 2, 7), strict=True)]
+        assert doubted([group, measure, "Fee"], more, tables, asked=whole) == {0, 1, 2}
+    # What a result was asked for may stand after them as well.
+    lines = [[value, forms[0].format(b)] for b, value in zip(bounds, values, strict=True)]
+    assert left([measure, condition], lines)
+
+
+def test_a_condition_said_in_so_many_words_is_not_nobody_s():
+    grades = [["단골", "12"], ["일반", "31"], ["신규", "17"]]
+    table = Table(["등급", "고객 수"], grades, question="등급별 고객 수")
+    lines = [["5회 이상", "12"], ["2회 이상", "31"], ["1회뿐", "17"]]
+    told = "단골은 방문이 5회 이상, 일반은 2회 이상이면서 5회 미만, 신규는 1회뿐인 고객이다."
+    assert not doubted(["방문", "고객 수"], lines, [table], told=told)
+    assert doubted(["방문", "고객 수"], lines, [table]) == {0, 1, 2}
+    assert doubted(["방문", "고객 수"], lines, [table], told=told.replace("회", "번")) == {0, 1, 2}
+    # A number alone is not said by one that is said of something else.
+    bare = [[row[0][0], row[1]] for row in lines]
+    assert doubted(["방문", "고객 수"], bare, [table], told=told) == {0, 1, 2}
+
+
+def test_what_a_result_was_asked_for_is_not_nobody_s():
+    of_small = replace(ORDERS, question="Value and Items of the orders with < 5 items late")
+    assert not beside("Late", ["< 5"] * 7, of_small, asked="Which orders have few items late?")
+    assert beside("Late", ["< 6"] * 7, of_small, asked="Which?") == every(ORDERS.rows)
+    # A line of no result has no question.
+    none = [["Order 7", "11", "5"], ["Order 8", "12", "5"], ["Order 9", "13", "5"]]
+    head = ["Which", "Value", "Late"]
+    assert doubted(head, none, [of_small], asked="Which?") == {0, 1, 2}
 
 
 # --- What is no figure of a column's own --------------------------------------------------
@@ -756,10 +865,11 @@ def test_a_table_that_is_of_no_result_is_left_as_it_was():
     assert doubted(["Order", "How many"], rows, [ORDERS]) == {0, 1}
 
 
-def lettered(cells, heading="Fee", **results):
+def lettered(cells, heading="Fee", whole=True, **results):
     names = ["Cedar", "Birch", "Willow", "Rowan", "Alder"][: len(cells)]
     rows = [[name, str(900 - 70 * k), str(31 + k)] for k, name in enumerate(names)]
-    table = Table(["Depot", "Value", "Bay"], rows, question="Value and Bay by Depot")
+    asked = "Value and Bay by Depot"
+    table = Table(["Depot", "Value", "Bay"], rows, question=asked, whole=whole)
     lines = [[*row[:2], cell] for row, cell in zip(rows, cells, strict=True)]
     return doubted(["Depot", "Value", heading], lines, [table], **results)
 
@@ -768,8 +878,10 @@ def test_a_number_behind_the_same_letters_in_every_line_is_said_of_the_rows():
     assert lettered(["USD3", "USD4", "USD9", "USD2", "USD5"]) == {0, 1, 2, 3, 4}
     assert lettered(["Q3", "Q4", "Q5", "Q6", "Q7"]) == {0, 1, 2, 3, 4}
     assert lettered(["A1-x", "A2-x", "A3-x", "A3-x", "A4-x"]) == {0, 1, 2, 3, 4}
-    # One the result does have is its row's.
+    # One the result does have is its row's, whatever stands in the other lines.
     assert lettered(["B31", "B32", "B33", "B34", "B36"], "Dock") == {4}
+    for whole in (True, False):
+        assert lettered(["5", "32", "7", "8", "9"], "Dock", whole) == {0, 2, 3, 4}
     # A quarter is a date, letters that differ or a number that does not are a word's.
     assert not lettered(["Q1", "Q2", "Q3", "Q4"])
     assert not lettered(["W1", "W2", "W3", "W14"])
