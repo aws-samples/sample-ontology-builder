@@ -28,7 +28,7 @@ from pydantic import BaseModel
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.defined_concepts import with_definitions
-from core.query.plan import PlanBug, PlanRefusal, compile_plan
+from core.query.plan import PlanBug, PlanCompiled, PlanRefusal, compile_plan
 from core.query.plan.periods import today
 from core.query.refusals import KO
 from core.query.settle import SenseReading, by_sense
@@ -258,34 +258,40 @@ class Asked:
     referenced: bool = False
 
 
-def compiled(
+def planned(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str, day: date
-) -> tuple[str, str, str]:
-    """The SQL, its base table, and why it cannot be written, as the answer path compiles
-    a spec: the concepts people defined held to their definitions as this snapshot says
-    them (defined_concepts), each metric read by the question's sense of time
-    (settle.by_sense), then the plan. Its refusal, or a plan's mistake (logged), is said as
-    "[code] words"."""
+) -> PlanCompiled | str:
+    """A stored answer's spec compiled as the answer path compiles it: the concepts people
+    defined held to their definitions as this snapshot says them (defined_concepts), each
+    metric read by the question's sense of time (settle.by_sense), then the plan. Why it
+    cannot be written, its refusal or a plan's mistake (logged), is said as "[code] words"."""
     defined = with_definitions(snapshot, spec, question, day)
     if defined.refused is not None:
         said = defined.refused
-        return "", "", f"[{said.code}] {KO[said.code].format(**said.params)}"
+        return f"[{said.code}] {KO[said.code].format(**said.params)}"
     spec = defined.spec
     reading = by_sense(snapshot, spec) if spec.answerable else SenseReading(spec)
     if reading.refused:
-        return "", "", f"[{reading.code}] {reading.refused}"
+        return f"[{reading.code}] {reading.refused}"
     try:
-        compiled = compile_plan(
+        return compile_plan(
             snapshot, reading.spec, today_is=day, question=question, sense_read=reading.read
         )
     except PlanRefusal as error:
-        return "", "", f"[{error.code}] {error.text}"
+        return f"[{error.code}] {error.text}"
     except PlanBug as error:
         log.error("impact: the plan's mistake on a saved question: %s", error)
-        return "", "", f"[{error.code}] {error.text}"
+        return f"[{error.code}] {error.text}"
     except (KeyError, ValueError) as error:
-        return "", "", str(error)
-    return compiled.sql, compiled.base_table, ""
+        return str(error)
+
+
+def compiled(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str, day: date
+) -> tuple[str, str, str]:
+    """`planned`'s SQL, its base table, and why it cannot be written."""
+    made = planned(snapshot, spec, question, day)
+    return ("", "", made) if isinstance(made, str) else (made.sql, made.base_table, "")
 
 
 def reread(
