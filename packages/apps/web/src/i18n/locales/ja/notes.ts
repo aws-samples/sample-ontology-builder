@@ -583,6 +583,10 @@ export default {
     matched_values: "{{column}}：'{{pattern}}'を語として含む値{{n}}件を数えました：{{values}}。",
     shared_name:
       "{{table}}には{{column}}が'{{value}}'の行が{{n}}件（{{keys}}）あり、すべて合わせて数えました。",
+    value_unheld:
+      "{{table}}の{{column}}に'{{value}}'に当たる値がないため、この条件に合う行はありません。",
+    value_unheld_near:
+      "{{table}}の{{column}}に'{{value}}'に当たる値がないため、この条件に合う行はありません。最も近い値：{{values}}。",
     matched_picked: "'{{pattern}}'は選んだ値で数えました：{{values}}。",
     stored_values:
       "{{column}}：'{{value}}'は末尾の空白の数だけが異なる{{n}}個の値として保存されているため、すべて数えました：{{values}}。",
@@ -657,6 +661,8 @@ export default {
     retried_items_empty:
       '最初の結果では、足し引きする値の一つが空の行が計算から外れていたため、解釈し直しました。',
     retried_figure_blank: '最初の結果のある数値がすべての行で空だったため、解釈し直しました。',
+    retried_name_unheld:
+      '最初の結果はデータにない値で絞り込まれ、合う行がなかったため、解釈し直しました。',
     retried_partial:
       '最初の解釈が計算できない数値ひとつのために質問全体に答えなかったため、残りに答えるよう解釈し直しました。',
     retried_missing_found:

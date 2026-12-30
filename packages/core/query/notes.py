@@ -897,6 +897,14 @@ KO = {
     "filter.shared_name": (
         "{table}에는 {column}이(가) '{value}'인 행이 {n}개({keys}) 있어 모두 함께 셌습니다."
     ),
+    # A name it filtered by that its column holds nowhere (query/unheld_names.py).
+    "filter.value_unheld": (
+        "{table}의 {column}에 '{value}'에 해당하는 값이 없어, 이 조건에 맞는 행이 없습니다."
+    ),
+    "filter.value_unheld_near": (
+        "{table}의 {column}에 '{value}'에 해당하는 값이 없어, 이 조건에 맞는 행이 없습니다. "
+        "가장 가까운 값: {values}."
+    ),
     "filter.matched_picked": "'{pattern}'는 고른 값으로 셌습니다: {values}.",
     "filter.stored_values": (
         "{column}: '{value}'은(는) 뒤의 공백 수만 다른 값 {n}개로 저장되어 있어 모두 "
@@ -989,6 +997,9 @@ KO = {
         "첫 결과에서 더하거나 빼는 값 가운데 하나가 비어 있는 행이 계산에서 빠져 다시 해석했습니다."
     ),
     "answer.retried_figure_blank": ("첫 결과의 한 수치가 모든 행에서 비어 있어 다시 해석했습니다."),
+    "answer.retried_name_unheld": (
+        "첫 결과는 데이터에 없는 값으로 걸러 맞는 행이 없었기 때문에 다시 해석했습니다."
+    ),
     "answer.retried_unshown": "첫 결과가 질문이 보여 달라고 한 것을 보이지 않아 다시 해석했습니다.",
     "answer.retried_partial": (
         "첫 해석이 계산할 수 없는 수치 하나 때문에 질문 전체에 답하지 않아, 나머지를 답하도록 "

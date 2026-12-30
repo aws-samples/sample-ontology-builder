@@ -956,6 +956,8 @@ COMPUTED_NOTES = frozenset(
         "filter.stored_values",  # the stored values of a column read, a value compared
         "fallthrough.other_path",  # names nothing
         "filter.shared_name",  # the rows a name it filtered by is held by, their keys
+        "filter.value_unheld",  # a name it filtered by that no row holds
+        "filter.value_unheld_near",  # the values of a column read, the nearest to that name
         "period.recent_default",  # how a bare "최근" was read
         "period.month_last_week",  # how "N월 마지막 주" was read
         "period.week_before",
@@ -1062,6 +1064,7 @@ COMPUTED_NOTES = frozenset(
         "answer.retried_constant_figure",
         "answer.retried_items_empty",
         "answer.retried_figure_blank",
+        "answer.retried_name_unheld",
         "answer.retried_unshown",
         "answer.retried_partial",
         "answer.retried_missing_found",

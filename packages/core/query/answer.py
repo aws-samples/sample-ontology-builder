@@ -47,6 +47,7 @@ from core.query import (
     spec_edit,
     told_parts,
     uncounted_rows,
+    unheld_names,
     whole_list,
     whose_date,
     withheld_defaults,
@@ -1775,7 +1776,9 @@ def _spec_path(
         # Asked of a definition (own_asked, formulas_told), or of a period's other end
         # (asked_ends), and written the same again: the first left out nothing.
         asked_of = bool(own_asked or formulas_told or asked_ends)
-        same_again = asked_of and state.why == SENT_BACK and state.written == spec
+        # Told of a name its data does not hold, and kept: the question names what is not there.
+        told_again = (asked_of and state.why == SENT_BACK) or state.why == _NAME_UNHELD
+        same_again = told_again and state.written == spec
         state = replace(state, written=spec)
         # Kept with the answer this reading gives (a reading doubted keeps its own copy).
         result.written = spec
@@ -2805,6 +2808,19 @@ def _spec_path(
             else []
         )
         lacking = empty_items.sent_back(state.snapshot, lost) if may_tell else ""
+        # A name it filters by that the column holds nowhere: the answer's nothing is how the
+        # name was written, and its writer is told what the column holds.
+        nowhere = (
+            unheld_names.unheld(
+                state.snapshot,
+                canonical_tables(authored.spec, state.snapshot.table_aliases),
+                spec,
+                run_sql,
+            )
+            if not unavailable and _says_nothing(rows.rows, len(spec.measures))
+            else []
+        )
+        unnamed_told = unheld_names.sent_back(state.snapshot, nowhere) if may_tell else ""
         checked_rows = check_rows(
             result,
             state,
@@ -2818,13 +2834,14 @@ def _spec_path(
                 _picked_none, compiled, rows, len(spec.measures), run_sql, state.snapshot
             ),
             unlike_diagnostic=lambda unlike: _UNLIKE.format(said=", ".join(unlike)),
-            empty_diagnostic=lacking or _EMPTY,
+            empty_diagnostic=lacking or unnamed_told or _EMPTY,
+            nowhere={f"{n.table}.{n.column}" for n in nowhere},
         )
         if isinstance(checked_rows, FinishedReading):
             return checked_rows.outcome
         if isinstance(checked_rows, RetryReading):
             state = checked_rows.state
-            lacking_told = lacking_told or state.failed == (spec, lacking)
+            lacking_told = lacking_told or state.failed in ((spec, lacking), (spec, unnamed_told))
             continue
         shown_before = authored.replayed and not authored.resumed
         if not (unavailable or shown_before or state.via_repair or client is None):
@@ -2924,14 +2941,19 @@ def _spec_path(
                 continue
             return refused_unshown, fell_unshown
         blank = blank_figures.of_spec(rows.rows, spec) if not unavailable else []
-        left_empty = [*empty_items.said(state.snapshot, lost), *blank_figures.said(blank)]
+        left_empty = [
+            *empty_items.said(state.snapshot, lost),
+            *blank_figures.said(blank),
+            *unheld_names.said(state.snapshot, nowhere),
+        ]
         if left_empty:
             found = found.model_copy(update={"notes": [*found.notes, *left_empty]})
         rendered = found.rows
         if not unavailable and rendered and _all_empty(rendered, len(spec.measures)):
             return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)
-        if may_tell and (told_empty := [t for t in (lacking, blank_figures.sent_back(blank)) if t]):
-            why = "items_empty" if lacking else "figure_blank"
+        told_of = (lacking, unnamed_told, blank_figures.sent_back(blank))
+        if may_tell and (told_empty := [t for t in told_of if t]):
+            why = "items_empty" if lacking else _NAME_UNHELD if unnamed_told else "figure_blank"
             again = replace(
                 state.mend(attempt, spec, "\n\n".join(told_empty), why),
                 readings=state.readings + 1,
@@ -4814,6 +4836,8 @@ _CONSTANT = (
     "다릅니다. 이 수치의 조건이나 창이 행을 가르지 못하는지(행의 날짜를 그 자신과 비교하는 등) "
     "확인하고 질문이 묻는 계산으로 다시 답하세요."
 )
+# Why a reading was sent back for a name no value of its column is (unheld_names).
+_NAME_UNHELD = "name_unheld"
 _NO_DATA = frozenset({"period.no_data", "period.no_data_before"})
 _COVERS = frozenset({"period.covered_until", *_NO_DATA})
 # What the spec writer is told of what it said is missing and the code found held

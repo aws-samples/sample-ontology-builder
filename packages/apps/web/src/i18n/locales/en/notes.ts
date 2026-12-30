@@ -613,6 +613,10 @@ export default {
       "{{column}}: counted the {{n}} values holding '{{pattern}}' as a word: {{values}}.",
     shared_name:
       "{{table}} has {{n}} rows whose {{column}} is '{{value}}' ({{keys}}); all were counted together.",
+    value_unheld:
+      "No row meets this condition: no value of {{table}}'s {{column}} matches '{{value}}'.",
+    value_unheld_near:
+      "No row meets this condition: no value of {{table}}'s {{column}} matches '{{value}}'. Closest values: {{values}}.",
     matched_picked: "'{{pattern}}' was counted as the values picked: {{values}}.",
     stored_values:
       "{{column}}: '{{value}}' is stored as {{n}} values that differ only in their trailing spaces, so all of them were counted: {{values}}.",
@@ -692,6 +696,8 @@ export default {
       'The first result left out rows where one of the values added or subtracted is empty, so the question was read again.',
     retried_figure_blank:
       'One figure of the first result was empty in every row, so the question was read again.',
+    retried_name_unheld:
+      'The first result was filtered by a value the data does not hold, so no row matched and the question was read again.',
     retried_partial:
       'The first reading left the whole question unanswered for one figure it could not compute, so it was read again to answer the rest.',
     retried_missing_found:

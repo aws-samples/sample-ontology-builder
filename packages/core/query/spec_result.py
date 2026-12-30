@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -53,7 +53,10 @@ def check_rows(
     picked_none: Callable[[], str | None],
     unlike_diagnostic: Callable[[list[str]], str],
     empty_diagnostic: str,
+    nowhere: Collection[str] = (),
 ) -> RetryReading | FinishedReading | None:
+    """`nowhere`: the columns (table.column) known to hold none of what a condition compares them
+    with, told of and said by their own (unheld_names): not said once more to be written unlike."""
     absent = (
         quoted_absent()
         if quoted(question) and not unavailable and says_nothing(rows.rows, len(spec.measures))
@@ -72,7 +75,7 @@ def check_rows(
             )
         )
     unlike = (
-        unlike_stored(state.snapshot, spec)
+        [c for c in unlike_stored(state.snapshot, spec) if c not in nowhere]
         if not unavailable and says_nothing(rows.rows, len(spec.measures))
         else []
     )
