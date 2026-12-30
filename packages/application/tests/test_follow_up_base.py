@@ -23,7 +23,16 @@ from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query.answer import Answer
 from core.query.explored import Explored, Held, Learned, Premise
 from core.query.firewall import EVERYTHING
-from core.query.spec import Clarification, Dimension, Measure, Option, QuerySpec
+from core.query.spec import (
+    Clarification,
+    ColumnRef,
+    Condition,
+    Dimension,
+    GivenIn,
+    Measure,
+    Option,
+    QuerySpec,
+)
 
 AT = datetime(2026, 9, 30, tzinfo=UTC)
 
@@ -122,6 +131,39 @@ def test_a_month_presented_after_its_figure_is_edited_from_its_sql_too():
         before = previous_of([first, next_turn], next_turn)
         assert before is not None and before.columns == ("Bookings", "Month")
         assert before.spec == kept
+
+
+def test_the_spec_it_edits_is_the_one_its_writer_wrote_in_whatever_unit_its_figures_were_given():
+    """The code gave the takings in dollars by what a document says: its writer is shown none of
+    that, and nothing of an edit is held to it; the number of cents it compares stays."""
+    till = ColumnRef(table="shop.till", column="taken")
+    turn_ = GivenIn(columns=[till], op="/", by=100)
+    taken = Measure(table="shop.till", aggregation="sum", column="taken", label="Taken")
+    ranges = Dimension(table="shop.till", column="taken", label="Size", bins=[10])
+    large = Condition(table="shop.till", column="taken", op=">", value="50000")
+    wrote = QuerySpec(answerable=True, measures=[taken], dimensions=[ranges], filters=[large])
+    given = wrote.model_copy(
+        update={
+            "measures": [taken.model_copy(update={"given_in": [turn_]})],
+            "dimensions": [ranges.model_copy(update={"given_in": turn_})],
+        }
+    )
+    first = turn(
+        1,
+        answer=Answer(
+            question="q",
+            status="answered",
+            knowledge_version=1,
+            columns=["Size", "Taken"],
+            engine="queryspec",
+            spec=given,
+            sql='SELECT 1 AS "d0", 2 AS "m0" FROM shop.till',
+        ),
+    )
+    next_turn = turn(2)
+    before = previous_of([first, next_turn], next_turn)
+    assert before is not None and before.spec == wrote
+    assert first.answer is not None and first.answer.spec == given
 
 
 def test_the_last_answer_shown_is_the_base_as_its_path_wrote_it():

@@ -23,6 +23,7 @@ from application.documents.entity_links import load_links
 from application.documents.statement_bearings import load_bearings
 from application.documents.statement_repeats import load_repeats
 from application.documents.statement_uncounted import load_uncounted
+from application.documents.statement_units import load_units
 from application.questions.evidence import Evidence
 from core.documents.evidence import (
     CANDIDATES,
@@ -67,10 +68,11 @@ KEPT_DOCUMENTS = 64
 
 class KeptSheets:
     """What each published document says, read from its kept analysis, its links, what its
-    rules bear on and what they say of rows written twice or in no figure, and held SECONDS: a
-    question reads its documents for its rules and again for its evidence, and the next question
-    of the conversation too. A sheet is one analysis version's under one membership receipt;
-    links judged again under the same receipt are read past the window."""
+    rules bear on and what they say of rows written twice or in no figure and of the unit data is
+    kept in, and held SECONDS: a question reads its documents for its rules and again for its
+    evidence, and the next question of the conversation too. A sheet is one analysis version's
+    under one membership receipt; links judged again under the same receipt are read past the
+    window."""
 
     SECONDS = 60.0
     MOST = 256
@@ -97,6 +99,7 @@ class KeptSheets:
             load_bearings(*at),
             load_repeats(*at),
             load_uncounted(*at),
+            load_units(*at),
         )
         with self._lock:
             self._held[key] = (now, found)

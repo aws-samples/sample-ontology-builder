@@ -22,6 +22,7 @@ from core.knowledge.semantics import (
 )
 from core.knowledge.sql import is_time
 from core.prompts import text, without
+from core.query import kept_units
 from core.query.call_ended import CUT_OFF, ended, stopped
 from core.query.catalog_blocks import compact_catalog_blocks
 from core.query.context import converse_within
@@ -99,8 +100,8 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
     (times_in_a_row), the code sets' only where its catalog lists some, the defined
     concepts' only where a person defined one (defined_concepts), the held definitions' only
     where this conversation holds one whole (core.query.held), the concepts' only where a
-    column is of one (concept_columns), and that of the documents' rules code holds only where
-    one is among those given (repeated_rows)."""
+    column is of one (concept_columns), and those of the documents' rules code holds and of the
+    units it turns only where one is among those given (repeated_rows, kept_units)."""
     left_out = [
         *([] if shows_dynamics(snapshot) else ["query/intent/lifecycle"]),
         *([] if holds_dates(snapshot) else ["query/intent/date-parts"]),
@@ -120,6 +121,8 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
         sent += text("query/intent/scoped-ids")
     if carried_out(snapshot):
         sent += text("query/intent/kept-rules")
+    if kept_units.carried(snapshot):
+        sent += text("query/intent/given-units")
     return sent
 
 
@@ -377,8 +380,13 @@ def catalog(
         "code_lists": codes,
         **({"code_sets": sets} if (sets := code_set_list(snapshot)) else {}),
         **({"alike": groups} if groups else {}),
-        **({"document_rules": rules} if (rules := shown_rules(snapshot)) else {}),
+        **({"document_rules": rules} if (rules := _rules_shown(snapshot)) else {}),
     }
+
+
+def _rules_shown(snapshot: KnowledgeSnapshot) -> list[dict[str, str]]:
+    """The documents' statements, each one code holds or turns the unit by marked so."""
+    return kept_units.shown_rules(snapshot, shown_rules(snapshot))
 
 
 def concept_columns(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], dict[str, str]]:

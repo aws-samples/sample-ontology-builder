@@ -213,6 +213,12 @@ export default {
       '{{table}}: 文書「{{document}}」の規則どおり、ほかの行を繰り返した行は数えませんでした（資料基準、未承認）。',
     rows_every:
       '{{table}}: 繰り返された行そのものについての質問なので、すべての行を数えました。文書「{{document}}」の規則では1件だけ数えます。',
+    unit_given:
+      '{{columns}}: 文書「{{document}}」の規則どおり、{{kept}}単位で記録された値を{{given}}単位に直して示しました（{{by}}、資料基準、未承認）。',
+    unit_compared:
+      '{{said}}は{{given}}単位と読み、記録された単位の{{kept}}に合わせて{{number}}で比べました（文書「{{document}}」基準、未承認）。',
+    unit_kept:
+      '{{figures}}: 記録された単位の{{kept}}のままです。文書「{{document}}」ではこのような値を{{given}}単位で示します。',
     rows_left_out:
       '{{table}}: 文書「{{document}}」の規則どおり、{{condition}} の行は数えませんでした（資料基準、未承認）。',
     rows_left_in:

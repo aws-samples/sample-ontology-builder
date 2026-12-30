@@ -19,8 +19,10 @@ said, never inferred: a condition worded without a number is not looked for.
 import json
 import re
 from collections import Counter
+from collections.abc import Collection
 
 from core.query.counted_days import counted_by, days_kept_by
+from core.query.kept_units import as_written
 from core.query.plan.periods import said_in
 from core.query.spec import QuerySpec, Stated
 
@@ -39,22 +41,27 @@ def numbers(question: str, spec: QuerySpec) -> dict[int, Stated]:
     }
 
 
-def dropped(question: str, spec: QuerySpec) -> list[str]:
+def dropped(question: str, spec: QuerySpec, in_units: Collection[float] = ()) -> list[str]:
     """The stated conditions whose value the spec holds nowhere (as any number in it, its
     list of what the question states and its measures' places in that list aside). A number
     a measure compares its own column with (Measure.stated) is that measure's: its reading
     holds it (metric_choice.threshold_choice). One only a day of its conditions holds
-    (counted_days) is held once: said of two things, one of them may be no length of time."""
+    (counted_days) is held once: said of two things, one of them may be no length of time.
+    `in_units`: those it holds in the unit a column is kept in, as the question's words would
+    give them (kept_units.numbers_given: 500, of a column of cents compared with 50000)."""
     conditions = numbers(question, spec)
     if not conditions or not spec.answerable:
         return []
     # What it lists of the question's words (stated, outputs), or of a document's rule it
-    # does not hold (rules_unheld), holds none of its numbers.
-    written = spec.model_dump(mode="json", exclude={"stated", "outputs", "rules_unheld"})
+    # does not hold (rules_unheld), holds none of its numbers; nor does what code turns a unit
+    # by (kept_units).
+    aside = {"stated", "outputs", "rules_unheld"}
+    written = as_written(spec).model_dump(mode="json", exclude=aside)
     measures = [*written["measures"], *((written["over"] or {}).get("measures") or [])]
     for measure in measures:
         del measure["stated"]
     held = {float(found) for found in _NUMBER.findall(json.dumps(written, ensure_ascii=False))}
+    held.update(in_units)
     of_measures = {
         place
         for m in (*spec.measures, *(spec.over.measures if spec.over else ()))

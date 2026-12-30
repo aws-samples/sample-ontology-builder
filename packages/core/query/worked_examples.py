@@ -30,6 +30,7 @@ from typing import Any
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.prompts import text
 from core.query.held import is_session
+from core.query.kept_units import as_written
 from core.query.spec import Condition, QuerySpec
 
 # Of a written spec, what is no computation: the words its writer reasoned in, a question
@@ -80,8 +81,10 @@ def _placed(condition: Any) -> bool:
 
 def shown(written: QuerySpec) -> dict[str, Any]:
     """The computation of a spec as its writer wrote it: its fields as written, the ones
-    that are no computation left out (UNSHOWN), a defined concept's placed rows too."""
-    spec = written.model_copy(update={"filters": [c for c in written.filters if not _placed(c)]})
+    that are no computation left out (UNSHOWN), a defined concept's placed rows and the units
+    code gives its figures in too."""
+    own = [c for c in written.filters if not _placed(c)]
+    spec = as_written(written.model_copy(update={"filters": own}))
     return spec.model_dump(mode="json", exclude_defaults=True, exclude=set(UNSHOWN))
 
 

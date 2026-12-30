@@ -79,6 +79,9 @@ class GivenRule(dict[str, str]):
     repeats: Sequence[Any] = ()
     # What it says of rows in no figure, where code holds it (query/uncounted_rows.LeftOut).
     uncounted: Sequence[Any] = ()
+    # The columns it says are kept in one unit where figures of them are given in another, turned
+    # by code (query/kept_units.GivenUnit).
+    units: Sequence[Any] = ()
     # Its words in the project's other languages, as they were prepared
     # (kept_evidence.Said.texts): for the code to tell a word of the document's by, never
     # among what the writer reads.

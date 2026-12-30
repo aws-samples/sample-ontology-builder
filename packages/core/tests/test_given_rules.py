@@ -37,6 +37,8 @@ from core.knowledge.model import (
 )
 from core.query.document_repeats import Repeats
 from core.query.document_uncounted import Counted, Uncounted
+from core.query.document_units import KeptUnit, Unit
+from core.query.kept_units import GivenUnit
 from core.query.repeated_rows import Upheld
 from core.query.spec import Condition, OneRow
 from core.query.uncounted_rows import LeftOut
@@ -1161,3 +1163,82 @@ def test_a_rule_of_rows_in_no_figure_is_given_whatever_its_words_are_linked_to()
         )
         == []
     )
+
+
+def in_cents(kept: int = 1, given: int = 2) -> tuple[tuple[int, int], KeptUnit]:
+    """A fine of the loans' file, by the places of what says in which unit it is kept and of what
+    says in which it is given."""
+
+    def said_at(place: int, name: str) -> Unit:
+        return Unit(
+            statement=f"s{place}", quote=name, names=dict.fromkeys(("en", "ko", "ja"), name)
+        )
+
+    one = KeptUnit(
+        table="dw.loans",
+        columns=["fine"],
+        kept=said_at(kept, "cents"),
+        given=said_at(given, "dollars"),
+        by=100,
+    )
+    return (kept, given), one
+
+
+@pytest.mark.parametrize(
+    "says",
+    [
+        ("The loans file is written in cents.", "Our reports are in dollars."),
+        ("대출 파일은 센트로 적는다.", "보고서는 달러로 쓴다."),
+        ("貸出ファイルはセントで記録する。", "報告書はドルで書く。"),
+    ],
+)
+def test_a_unit_goes_with_the_rule_that_says_it_where_both_it_and_the_other_are_given(
+    monkeypatch, says: tuple[str, str]
+):
+    book = sheet(
+        "book",
+        said("On-time percentage is timely returns over loans.", "metric", word="On-time"),
+        said(says[0], "fact", segment=1),
+        said(says[1], segment=2),
+        said("Vans are washed on Mondays.", segment=3),
+    )
+    held = book._replace(units=(in_cents(),))
+    unit = GivenUnit(document_id="book", document="book.md", unit=in_cents()[1])
+
+    def given(one: Sheet, *of: str, **more) -> list[dict[str, str]]:
+        about = [About(one, met(0))]
+        return given_rules(snapshot(), [*(of or ["dw.loans"])], about, **more)
+
+    found = given(held)
+    assert [g.units for g in found] == [[], [unit], [], []]
+    # What the writer reads of them here is as it was: which columns those are is said for it
+    # where it is shown them (query/kept_units.shown_rules).
+    assert found == given(book) and all(g.units == [] for g in given(book))
+    assert [g.units for g in given(held, "dw.staff")] == [[]] * 4
+    # One statement that says both.
+    both = book._replace(units=(in_cents(1, 1),))
+    assert [len(g.units) for g in given(both)] == [0, 1, 0, 0]
+    # They come before the rest; with room for the first alone, or the other declined, nothing is
+    # turned by half of what the document says.
+    room = sum(len(s) for s in says)
+    monkeypatch.setattr(module, "MOST_CHARACTERS", room)
+    assert [(g["says"], len(g.units)) for g in given(held)] == [(says[0], 1), (says[1], 0)]
+    monkeypatch.setattr(module, "MOST_CHARACTERS", room - 1)
+    assert [(g["says"], len(g.units)) for g in given(held)] == [(says[0], 0)]
+    monkeypatch.undo()
+    declined = given(held, declined=frozenset({("book", plain(says[1]))}))
+    assert says[1] not in words(declined) and not any(g.units for g in declined)
+
+
+def test_what_says_a_unit_is_given_whatever_its_words_are_linked_to():
+    """Its document names the staff; the columns it is of are the loans'."""
+    book = sheet(
+        "book",
+        said("The file is written in cents.", "fact", about=["e"]),
+        said("Reports are in dollars.", about=["e"]),
+        links=[("e", "table", "dw.staff")],
+    )
+    assert words(given_rules(snapshot(), ["dw.loans"], [About(book)])) == []
+    held = About(book._replace(units=(in_cents(0, 1),)))
+    told = given_rules(snapshot(), ["dw.loans"], [held])
+    assert [len(g.units) for g in told] == [1, 0]
