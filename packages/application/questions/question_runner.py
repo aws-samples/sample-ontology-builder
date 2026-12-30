@@ -1181,17 +1181,14 @@ class QuestionRunner(TermLearning, NewestData):
         )
 
         def asking(aside: bool = False) -> Answer:
-            # The path that wrote the answer before it, first: it edits what it wrote. Set
-            # aside, the QuerySpec is not asked, and the model's SQL alone reads it.
-            later = preferred(
-                self.later(
-                    question.project_id,
-                    scope,
-                    earlier,
-                    today=reference_day,
-                    billed=billed,
-                    stop=stop,
-                )
+            # Set aside, the QuerySpec is not asked, and the model's SQL alone reads it.
+            later = self.later(
+                question.project_id,
+                scope,
+                earlier,
+                today=reference_day,
+                billed=billed,
+                stop=stop,
             )
             with (
                 metric_reply.set(metric_reply_of(turns, question, snapshot, found)),
@@ -1209,6 +1206,9 @@ class QuestionRunner(TermLearning, NewestData):
                 hearing_specs(early.begin if early is not None else None),
                 hearing_plans(planned),
             ):
+                # The path that wrote the answer before it, first: it edits what it wrote. Told
+                # here alone, where the answer it edits is in hand (`following`).
+                later = preferred(later)
                 return self.ask(
                     question.project_id,
                     question.question,

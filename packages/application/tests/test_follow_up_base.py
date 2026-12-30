@@ -5,6 +5,8 @@ Synthetic conversation only."""
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from application.analysis.analysis import Stop
 from application.artifacts import InMemoryArtifactStore
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository
@@ -344,6 +346,48 @@ def test_the_words_told_in_a_turn_before_it_are_passed_on_as_told_earlier(monkey
         "SSF": "What is SSF?",
     }
     assert options["told_earlier"] == ["FSI"]
+
+
+@pytest.mark.parametrize(
+    ("before", "asked"),
+    [
+        ("direct", ["direct", "ontop"]),
+        ("ontop", ["ontop", "direct"]),
+        ("queryspec", ["ontop", "direct"]),
+        (None, ["ontop", "direct"]),
+    ],
+)
+def test_the_path_that_wrote_the_answer_before_it_is_asked_first_to_edit_it(
+    monkeypatch, before, asked
+):
+    """As the question is run, not of the paths alone: read before the answer they edit was in
+    hand, the order was the same after every answer, and the edit of an SQL waited on a SPARQL."""
+    store = InMemoryQuestionRepository()
+    turns = [*([answered(1, "SELECT 1", before)] if before else []), turn(2, status="running")]
+    for question in turns:
+        store.put(question)
+    runner = QuestionRunner(
+        store,
+        InMemoryKnowledgeRepository(),
+        InMemoryArtifactStore(),
+        InMemorySourceRepository(),
+        "unused",
+        model_client=lambda: None,
+        query_factory=lambda *_: None,
+        translate=lambda *_: {"sql": "SELECT 1"},
+        direct=True,
+    )
+    monkeypatch.setattr(runner, "snapshot", lambda *_: snapshot())
+    monkeypatch.setattr(runner, "relations", lambda *_: lambda name: name)
+    calls = []
+
+    def ask(*_args, **options):
+        calls.append([path.engine for path in options["later"]])
+        return answered(2, "SELECT 1").answer
+
+    monkeypatch.setattr(runner, "ask", ask)
+    runner._answered(turns[-1], EVERYTHING, None, Stop("p", "q2", lambda: False), Billed())
+    assert calls == [asked]
 
 
 def test_only_the_askers_visible_free_reply_can_name_an_output():
