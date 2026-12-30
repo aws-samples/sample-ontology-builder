@@ -84,6 +84,7 @@ from core.query.spec import (
     Top,
     TopPerGroup,
     TopShare,
+    Unlisted,
     Window,
 )
 from oracle.interpreter import TODAY
@@ -2081,6 +2082,31 @@ def rostered_blank_example(c: Chooser) -> Example:
     dims = [d.model_copy(update={"blank": i in blank}) for i, d in enumerate(ex.spec.dimensions)]
     spec = ex.spec.model_copy(update={"dimensions": dims})
     return Example(ex.world, spec, {*ex.features, "roster.blank"})
+
+
+def rostered_unlisted_example(c: Chooser) -> Example:
+    """Every one of the players a breakdown is by, but those of some countries, which it leaves
+    unlisted (definition table roster.unlisted): any example of the first two that is by players,
+    over the rows or over an inner query, some left empty too."""
+
+    def of_players(ex: Example) -> bool:
+        inner = ex.spec.over
+        by = ex.spec.dimensions if inner is None else inner.dimensions
+        shown = by if inner is None else [by[int(d.column[1:])] for d in ex.spec.dimensions]
+        return {d.column for d in shown} <= {"player_id", "country"}
+
+    ex = c.pick([rostered_example, rostered_over_two_example])(c)
+    while not of_players(ex):
+        ex = rostered_example(c)
+    at = c.pick([i for i, d in enumerate(ex.spec.dimensions) if d.fill])
+    left = Unlisted(column="country", values=c.subset(["KR", "JP"], 1, 2))
+    blank = c.chance(0.3)
+    dims = [
+        d.model_copy(update={"unlisted": left if i == at else None, "blank": blank and d.fill})
+        for i, d in enumerate(ex.spec.dimensions)
+    ]
+    spec = ex.spec.model_copy(update={"dimensions": dims})
+    return Example(ex.world, spec, {*ex.features, "roster.unlisted"})
 
 
 # What a subject's rows of each table can come to (definition table rows_in.having): an

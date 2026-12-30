@@ -16675,6 +16675,20 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /**
+         * Unlisted
+         * @description Of the registered things a breakdown shows every one of (Dimension.fill), those that are
+         *     not what its table is by, the office staff of a table by driver: a thing whose own row, in
+         *     the table that registers them all, holds one of `values` in `column` has none of its own where
+         *     no row is counted for it (definition table roster.unlisted). It says nothing of which rows
+         *     are counted: one that names such a thing is counted, and the thing shown, as ever.
+         */
+        Unlisted: {
+            /** Column */
+            column: string;
+            /** Values */
+            values: string[];
+        };
         /** UpdateCase */
         UpdateCase: {
             /** Title */

@@ -32,6 +32,7 @@ from core.prompts import text
 from core.query.held import is_session
 from core.query.kept_units import as_written
 from core.query.spec import Condition, QuerySpec
+from core.query.whole_list import as_written as listed_as_written
 
 # Of a written spec, what is no computation: the words its writer reasoned in, a question
 # back, its parts, and what the code places after it is written (its schema leaves those
@@ -81,10 +82,10 @@ def _placed(condition: Any) -> bool:
 
 def shown(written: QuerySpec) -> dict[str, Any]:
     """The computation of a spec as its writer wrote it: its fields as written, the ones
-    that are no computation left out (UNSHOWN), a defined concept's placed rows and the units
-    code gives its figures in too."""
+    that are no computation left out (UNSHOWN), a defined concept's placed rows, the units
+    code gives its figures in and what it marks of a table that lists every one too."""
     own = [c for c in written.filters if not _placed(c)]
-    spec = as_written(written.model_copy(update={"filters": own}))
+    spec = listed_as_written(as_written(written.model_copy(update={"filters": own})))
     return spec.model_dump(mode="json", exclude_defaults=True, exclude=set(UNSHOWN))
 
 

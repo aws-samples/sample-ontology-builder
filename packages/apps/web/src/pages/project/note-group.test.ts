@@ -27,6 +27,7 @@ test.each<[NoteGroup, string[]]>([
       'period.recent_default',
       // Left out though the question did not name it.
       'rows.excluded',
+      'roster.never_named',
       'scope.default_filter',
       'answer.figure_left_out',
       'thing.unknown',

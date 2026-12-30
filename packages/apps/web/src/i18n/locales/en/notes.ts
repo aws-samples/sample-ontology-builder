@@ -370,6 +370,11 @@ export default {
       'Every {{breakdown}} in {{table}} was computed, including those with no matching rows. For those, counts and sums are 0, and values that cannot be computed, such as an average or a ratio, are left empty.',
     every_blank:
       'Every {{breakdown}} in {{table}} was computed, including those with no matching rows. The figures of those are left empty, not written as 0.',
+    never_named:
+      "'{{called}}' was read as those in {{table}} whose {{column}} is {{kinds}}. The other {{n}} ({{left}}) are not listed: none is found as {{reference}} in {{counted}} on any day.",
+    or_empty: '{{kinds}} or empty',
+    unlisted:
+      'Those in {{table}} whose {{column}} is {{left}} are not listed where they have no matching rows.',
   },
   empty: {
     snapshot:

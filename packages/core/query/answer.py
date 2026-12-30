@@ -43,6 +43,7 @@ from core.query import (
     path_progress,
     period_coverage,
     repeated_rows,
+    roster_kinds,
     second_look,
     spec_edit,
     told_parts,
@@ -145,6 +146,7 @@ from core.query.paths_apart import repair as paths_apart_repair
 from core.query.per_subject import not_a_choice
 from core.query.period_calendar import calendar_asked, calendar_guessed
 from core.query.plan import binding
+from core.query.plan.bound import BoundRoster
 from core.query.plan.chosen_dates import chosen_text, with_chosen_of
 from core.query.plan.crash import digest, unplanned_field
 from core.query.plan.errors import ResolveError
@@ -593,6 +595,8 @@ class _Ready:
     basis: list[Note] = field(default_factory=list)
     membership_read: ReadMembership | None = None
     membership_joins: tuple[ReadJoin, ...] = ()
+    # What registers the things a breakdown lists every one of (Dimension.fill).
+    roster: BoundRoster | None = None
 
 
 def _planned(compiled: plan_compiler.PlanCompiled) -> _Ready:
@@ -617,6 +621,7 @@ def _planned(compiled: plan_compiler.PlanCompiled) -> _Ready:
         points=compiled.points,
         membership_read=membership,
         membership_joins=joins,
+        roster=compiled.bound.roster if compiled.bound is not None else None,
     )
 
 
@@ -2830,28 +2835,37 @@ def _spec_path(
         if not (unavailable or shown_before or state.via_repair or client is None):
             # A table of figures by registered things, where a document says which of them such a
             # table lists: every one, if it does, though no row counts it (query/whole_list.py).
-            # One that lists only some of them is a later path's, given the rule's words.
-            try:
-                every = _every_listed(
-                    result,
-                    state.snapshot,
-                    spec,
-                    compiled,
-                    rows,
-                    partial(more, added="listing"),
-                    run_sql,
-                    partial(whole_list.read_listing, client, model_id, question, answered),
-                )
-            except RuleUnheld as unheld:
-                return _rule_unheld(result, spec, unheld)
-            if every is not None:
+            # One that lists only some of them is a later path's, given the rule's words. And of
+            # one that lists every one, by that or as its writer has it, those of another kind
+            # registered beside them, which it is no table of (query/roster_kinds.py).
+            ruled: list[Note] = []
+            for listed_again, reads in (
+                (_every_listed, whole_list.read_listing),
+                (_of_its_kinds, roster_kinds.read_kinds),
+            ):
+                try:
+                    listed = listed_again(
+                        result,
+                        state.snapshot,
+                        spec,
+                        compiled,
+                        rows,
+                        partial(more, added="listing"),
+                        run_sql,
+                        partial(reads, client, model_id, question, answered),
+                    )
+                except RuleUnheld as unheld:
+                    return _rule_unheld(result, spec, unheld)
+                if listed is None:
+                    continue
                 # What this plan says of a rule's condition the rule's own note says, as before.
-                noted = repeated_rows.left_said(every.ready.notes, compiled.notes)
-                compiled = replace(every.ready, notes=noted) if spec.counted_once else every.ready
-                spec, rows, said = every.spec, every.rows, every.said
+                noted = repeated_rows.left_said(listed.ready.notes, compiled.notes)
+                compiled = replace(listed.ready, notes=noted) if spec.counted_once else listed.ready
+                spec, rows, said = listed.spec, listed.rows, listed.said
                 result.spec, result.said = spec, said_before
                 shown = _shown(result, spec, compiled, state.snapshot, period_said, reading, scoped)
-                result.notes.append(every.ruled)
+                ruled.append(listed.ruled)
+                result.notes += ruled
         if attempt and state.failed:
             if not same_again:
                 result.notes.append(note(f"answer.retried_{state.why}"))
@@ -3814,8 +3828,6 @@ def _every_listed(
     is run within the question's budget and what it may read; one that fails is no failure of
     the answer. The time and the tokens it takes are the answer's. Raises RuleUnheld where the
     rule has only some of them listed."""
-    from core.query.data_availability import DataUnavailable
-    from core.query.spec_attempt import execute_query, own_rows
 
     def reading(rules: list[Mapping[str, Any]]) -> whole_list.Listing | None:
         by = [d.label for d in spec.dimensions]
@@ -3828,21 +3840,103 @@ def _every_listed(
         made = more(asked)
         return made.ready if made is not None else None
 
-    def run(asked: _Ready) -> tuple[QueryResult, list[Note]] | None:
-        source = on_source(snapshot, snapshot.table(asked.base_table).source_id)
-        if estimate(source, asked.sql).refusing_bytes > QUESTION_SCAN_BUDGET_BYTES:
-            return None
-        try:
-            with _timed(result, "query"):
-                found = execute_query(
-                    snapshot, asked.base_table, asked.sql, asked.checked_sql, run_sql
-                )
-        except (DataUnavailable, ScanStopped, QueryFailed, SourceUnreachable) as error:
-            log.info("listing.not_run error=%s", type(error).__name__)
-            return None
-        return own_rows(found, asked.rows, asked.carried)
-
+    run = partial(_run_beside, result, snapshot, run_sql)
     return whole_list.every_listed(snapshot, spec, rows, read=reading, compiled=ready, run=run)
+
+
+def _of_its_kinds(
+    result: Answer,
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    compiled: _Ready,
+    rows: QueryResult,
+    more: Callable[..., _Compile | None],
+    run_sql: Callable[..., QueryResult],
+    read: Callable[..., tuple[roster_kinds.Left | None, dict[str, int]]],
+) -> whole_list.Whole[_Ready] | None:
+    """The answer of a spec that lists every registered thing it is by, without those of a kind
+    its table is not of (roster_kinds.of_its_kinds), None where the answer stands. Its queries are
+    run as the listing's is, and what they and the reading take is the answer's."""
+
+    def measure(asked: QuerySpec) -> list[roster_kinds.Group] | None:
+        made = more(asked, sense_read=())
+        if made is None or made.ready is None:
+            return None
+        ran = _run_beside(result, snapshot, run_sql, made.ready)
+        # A group more than are shown was cut: what is not among them is not known.
+        if ran is None or len(ran[0].rows) > asked.limit:
+            return None
+        return _as_groups(asked, made.ready, ran[0].rows)
+
+    def reading(roster: BoundRoster, apart: list[roster_kinds.Kinds]) -> roster_kinds.Left | None:
+        by = [d.label for d in spec.dimensions]
+        shown = _layout(spec, compiled, snapshot)[0]
+        with _timed(result, "review"):
+            found, spent = read(snapshot, roster, by, shown, apart)
+        result.tokens = _added(result.tokens, spent)
+        return found
+
+    def ready(asked: QuerySpec) -> _Ready | None:
+        made = more(asked)
+        if made is None or made.ready is None:
+            return None
+        # What its SQL leaves out the answer says with why (roster.never_named), once.
+        notes = [n for n in made.ready.notes if n.code != "roster.unlisted"]
+        return replace(made.ready, notes=notes)
+
+    return roster_kinds.of_its_kinds(
+        snapshot,
+        spec,
+        rows,
+        compiled.roster,
+        measure=measure,
+        read=reading,
+        compiled=ready,
+        run=partial(_run_beside, result, snapshot, run_sql),
+    )
+
+
+def _run_beside(
+    result: Answer, snapshot: KnowledgeSnapshot, run_sql: Callable[..., QueryResult], asked: _Ready
+) -> tuple[QueryResult, list[Note]] | None:
+    """The rows of a query run beside the answer's own, and what is said of them: held to the
+    question's budget and to what may be read, its time the answer's. None where it is not run
+    or fails, which is no failure of the answer."""
+    from core.query.data_availability import DataUnavailable
+    from core.query.spec_attempt import execute_query, own_rows
+
+    source = on_source(snapshot, snapshot.table(asked.base_table).source_id)
+    if estimate(source, asked.sql).refusing_bytes > QUESTION_SCAN_BUDGET_BYTES:
+        return None
+    try:
+        with _timed(result, "query"):
+            found = execute_query(snapshot, asked.base_table, asked.sql, asked.checked_sql, run_sql)
+    except (DataUnavailable, ScanStopped, QueryFailed, SourceUnreachable) as error:
+        log.info("listing.not_run error=%s", type(error).__name__)
+        return None
+    return own_rows(found, asked.rows, asked.carried)
+
+
+def _as_groups(
+    spec: QuerySpec, compiled: _Ready, rows: list[list[Any]]
+) -> list[roster_kinds.Group]:
+    """The rows of a compiled measuring query (one figure, how many there are), each breakdown's
+    value apart from what its SQL shows beside it (_layout): which identifier it is, its name."""
+    at = 0
+    places: list[tuple[int, int | None]] = []
+    for index in range(len(spec.dimensions)):
+        beside = at + 1 + (f"d{index}" in compiled.kind_columns)
+        named = f"d{index}" in compiled.name_columns
+        places.append((at, beside if named else None))
+        at = beside + named
+    return [
+        roster_kinds.Group(
+            values=tuple(row[value] for value, _ in places),
+            names=tuple(row[name] if name is not None else None for _, name in places),
+            number=int(str(row[at])),
+        )
+        for row in rows
+    ]
 
 
 @contextmanager

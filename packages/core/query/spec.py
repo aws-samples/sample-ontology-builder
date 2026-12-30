@@ -1715,6 +1715,19 @@ class Measure(BaseModel):
         return self
 
 
+class Unlisted(BaseModel):
+    """Of the registered things a breakdown shows every one of (Dimension.fill), those that are
+    not what its table is by, the office staff of a table by driver: a thing whose own row, in
+    the table that registers them all, holds one of `values` in `column` has none of its own where
+    no row is counted for it (definition table roster.unlisted). It says nothing of which rows
+    are counted: one that names such a thing is counted, and the thing shown, as ever."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    column: str = Field(min_length=1)
+    values: list[str] = Field(min_length=1)
+
+
 class Dimension(BaseModel):
     table: str
     column: ColumnName = Field(default="", description="나눌 컬럼. rows_in으로 나눌 때는 비움")
@@ -1747,6 +1760,9 @@ class Dimension(BaseModel):
     # no more than an average (definition table roster.every). Never the model's: set by the code
     # where the document that has every one listed has it so (query/whole_list.py).
     blank: SkipJsonSchema[bool] = Field(default=False, exclude_if=lambda value: not value)
+    # With `fill`: the kinds of registered things its table has no row of. Never the model's: set
+    # by the code where the rows and the question's own words say so (query/roster_kinds.py).
+    unlisted: SkipJsonSchema[Unlisted | None] = Field(default=None, exclude_if=_unset)
     labels: Labels | None = Field(
         default=None,
         description="행마다 조건으로 고르는 이름표로 나누거나 보일 때(구간·등급의 이름): "
@@ -1772,6 +1788,8 @@ class Dimension(BaseModel):
     def _said_of_it(self, info: ValidationInfo) -> Self:
         if self.blank and (info.context or {}).get("model"):
             raise PydanticCustomError("blank_server_only", "blank is server-issued")
+        if self.unlisted is not None and (info.context or {}).get("model"):
+            raise PydanticCustomError("unlisted_server_only", "unlisted is server-issued")
         if self.given_in is not None and (info.context or {}).get("model"):
             raise PydanticCustomError("given_in_server_only", "given_in is server-issued")
         if self.within is not None and self.definition is None and self.held is None:

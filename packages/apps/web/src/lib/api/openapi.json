@@ -41841,6 +41841,31 @@
     "title": "UnconfirmedPair",
     "description": "Two columns holding the same values that nothing else ties (link.UNCONFIRMED):\ntwo tables numbering their own rows, or a detail table and its entity; the values\ncannot say which. Neither a join nor an axis until the steward confirms it."
    },
+   "Unlisted": {
+    "properties": {
+     "column": {
+      "type": "string",
+      "minLength": 1,
+      "title": "Column"
+     },
+     "values": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "minItems": 1,
+      "title": "Values"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "column",
+     "values"
+    ],
+    "title": "Unlisted",
+    "description": "Of the registered things a breakdown shows every one of (Dimension.fill), those that are\nnot what its table is by, the office staff of a table by driver: a thing whose own row, in\nthe table that registers them all, holds one of `values` in `column` has none of its own where\nno row is counted for it (definition table roster.unlisted). It says nothing of which rows\nare counted: one that names such a thing is counted, and the thing shown, as ever."
+   },
    "UpdateCase": {
     "properties": {
      "title": {

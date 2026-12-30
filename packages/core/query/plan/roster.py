@@ -11,6 +11,11 @@ none has, where the breakdown asks for it so (Dimension.blank).
 A question over an inner query is read through it: the inner breakdown its own takes as it
 is, and the inner conditions as its own.
 
+The table that registers them may register others beside: every member of the staff, of whom
+some drive. The kinds a breakdown leaves unlisted (Dimension.unlisted, set by the code:
+query/roster_kinds.py) are kept off these rows alone, never off the counted ones, so that no
+figure can change by it: a delivery an office worker made is counted, and that worker shown.
+
 A code no table registers (a repair's kind) is every value the counted table holds at any
 time. That list is the counted rows' own, so it is read only where nothing but the breakdown's
 own columns is asked of them: whether a condition on another column keeps some of the values
@@ -61,6 +66,7 @@ from core.query.plan.resolve_tables import (
     _is_time,
     _table,
     bound_column,
+    predicate,
     read_by,
     table_rules,
 )
@@ -159,6 +165,10 @@ def bound_roster(
         if found is None:
             raise unplanned
         own.append((path, found))
+    for d in asked:
+        if (left := spec.dimensions[d.index].unlisted) is not None:
+            of_kind = predicate(bound_column(things, left.column), "not in", left.values)
+            own.append((f"{d.source}.unlisted", of_kind))
     return BoundRoster(
         table=table,
         keys=tuple(keys),
@@ -166,6 +176,7 @@ def bound_roster(
         rules=table_rules(snapshot, things),
         source=frozenset(f"{d.source}.fill" for d in asked),
         blank=frozenset(f"{d.source}.blank" for d in asked if spec.dimensions[d.index].blank),
+        named_by=chains[:1] if chains[0] else (),
     )
 
 
@@ -185,7 +196,8 @@ def one_roster(rosters: Sequence[BoundRoster | None]) -> BoundRoster | None:
             asked = first or other
             assert asked is not None
             raise Unsupported("plan.unplanned", field=min(asked.source))
-    return first
+    by = tuple(dict.fromkeys(way for r in rosters if r is not None for way in r.named_by))
+    return first if first is None or by == first.named_by else replace(first, named_by=by)
 
 
 def _source(column: BoundColumn, inner: BoundSpec | None) -> BoundColumn | None:
