@@ -8,6 +8,7 @@ from application.questions.agent_loop import ModelReply
 from application.questions.agent_models import AgentLimits
 from application.questions.agent_words import untrusted
 from application.questions.question_store import update
+from core.query.answer import MOST_PARTS
 from core.query.firewall import DataScope
 from knoria_answerer.agent_stream import AgentServices, stream
 from knoria_answerer.stream import Services
@@ -2078,7 +2079,7 @@ def test_scope_selection_runs_saved_parts_via_the_host_reply_without_model_repla
     app, client, as_user, connected, enabled, model, source_queries
 ):
     app.state.question_runner.split_questions = True
-    offered = [f"서비스 {index + 1}의 기록 수" for index in range(6)]
+    offered = [f"서비스 {index + 1}의 기록 수" for index in range(MOST_PARTS + 2)]
     model.spec = {"answerable": False, "reason": "서비스별 조회", "parts": offered}
     original = "I am user-0042. Compare the records across services."
     first = create(client, as_user, connected, question=original)
@@ -2094,6 +2095,7 @@ def test_scope_selection_runs_saved_parts_via_the_host_reply_without_model_repla
 
     before_queries = len(source_queries.sql)
     model.spec = COUNTED
+    chosen = [5, 3, 1, 4, *range(MOST_PARTS + 1, 5, -1), 0, 2]
     second = create(
         client,
         as_user,
@@ -2102,7 +2104,7 @@ def test_scope_selection_runs_saved_parts_via_the_host_reply_without_model_repla
         question=original,
         conversation_id=first_turn.conversation_id,
         reply_to=child.id,
-        reply={"scope_selection_id": selection.id, "selected_parts": [5, 3, 1, 4, 0, 2]},
+        reply={"scope_selection_id": selection.id, "selected_parts": chosen},
     )
     second_routing = Model(ModelReply([{"text": "선택하신 서비스별 기록을 확인했습니다."}]))
     events = run(app, second_routing, connected, second["turn"]["id"])
@@ -2112,8 +2114,8 @@ def test_scope_selection_runs_saved_parts_via_the_host_reply_without_model_repla
     assert second_routing.requests == []
     reply_call = next(call for call in current.calls if call.id == "user-reply")
     parent = app.state.questions.get(connected, reply_call.question_id)
-    assert parent.status == "split" and len(parent.parts) == 6
-    assert parent.term_answer.selected_parts == list(range(6))
+    assert parent.status == "split" and len(parent.parts) == len(offered)
+    assert parent.term_answer.selected_parts == list(range(len(offered)))
     assert parent.term_answer.scope_selection_id == selection.id
     assert parent.knowledge_added is None and parent.applied_answer is None
     parts = [app.state.questions.get(connected, part) for part in parent.parts]
@@ -2122,13 +2124,13 @@ def test_scope_selection_runs_saved_parts_via_the_host_reply_without_model_repla
     assert all(part.asked_as == "user-0042" for part in parts)
     assert all(original in part.person_words for part in parts)
     assert all(part.reference_day == parent.reference_day for part in parts)
-    assert len(source_queries.sql) - before_queries == 6
+    assert len(source_queries.sql) - before_queries == len(offered)
     projected = current.display().term_answer
     assert projected.scope_selection_id == selection.id
-    assert projected.selected_parts == [5, 3, 1, 4, 0, 2]
+    assert projected.selected_parts == chosen
     # A reconnection reads the completed reply, without starting the selected queries again.
     run(app, second_routing, connected, current.id)
-    assert len(source_queries.sql) - before_queries == 6
+    assert len(source_queries.sql) - before_queries == len(offered)
 
 
 def test_scope_selection_is_validated_before_an_agent_turn_is_created(
@@ -2138,7 +2140,7 @@ def test_scope_selection_is_validated_before_an_agent_turn_is_created(
     model.spec = {
         "answerable": False,
         "reason": "별도 조회",
-        "parts": [f"서비스 {index} 기록" for index in range(6)],
+        "parts": [f"서비스 {index} 기록" for index in range(MOST_PARTS + 2)],
     }
     first = create(client, as_user, connected)
     run(app, Model(tool("ask", {"question": "각 서비스 기록"})), connected, first["turn"]["id"])
@@ -2148,7 +2150,7 @@ def test_scope_selection_is_validated_before_an_agent_turn_is_created(
     before = len(enabled.turns.list(connected, first_turn.conversation_id, "alice"))
     invalid = [
         {"scope_selection_id": "0" * 64, "selected_parts": [0]},
-        {"scope_selection_id": selection.id, "selected_parts": [6]},
+        {"scope_selection_id": selection.id, "selected_parts": [MOST_PARTS + 2]},
         {"scope_selection_id": selection.id, "selected_parts": [0], "remember": True},
         {"scope_selection_id": selection.id, "selected_parts": [True]},
     ]

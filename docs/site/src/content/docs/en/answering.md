@@ -287,7 +287,7 @@ Asking back is a question put to the person before an answer is given, when the 
 | Rows from before the day a document applies its definition from ("this holds for every visit made from 1 May 2031"), where it does not say how they are counted | Only the rows from that day on, or the earlier ones by the same definition |
 | Several relationships between two tables that take some row to different rows, or that no analysis compared (`path.ambiguous`) | The join routes to pick from, which the server finds among the knowledge's joins |
 | No path could answer for want of a word's meaning | The word, with up to 4 options |
-| More independent calculations than are split automatically (4) | A scope selection (next section) |
+| More independent calculations than are split automatically (8) | A scope selection (next section) |
 
 A word that calls something the data holds by another name, and could name nothing else in it, is not asked back: asked what they mean by "unpaid", a person can only say the word again. The answer reads it and says how beside its figures (`word.read_as`). That holds whether the word is one column, a table, or something no single column holds, such as a score a document computes. So it does for a word it read the same way in the answer before, and for a word of the model's own that the person did not write. It holds too for a word the model tied to no column and read as what a definition already says, whatever else the word could name: a document's, a term's, or one the person gave when a word was asked back ("delay" as the glossary's "Days Overdue"). A word that needs a rule someone has to set, such as a limit or a grade ("large customers"), is asked, unless the model shows what already settles it (below). The model says which of the two a word is when it writes the spec (`assumed_terms`), and code adds any other column whose own label says the word.
 
@@ -367,8 +367,9 @@ When one question asks for two or more independent calculations, Knoria splits i
 
 | Case | Switch on | Switch off |
 |------|-----------|------------|
-| 2 to 4 independent calculations | Status `split`: each part is asked as a question of its own | `not_answerable`; the message names the parts |
-| 5 to 16 parts, or a part that would split again | `needs_clarification` with a `scope_selection` to confirm | `not_answerable` |
+| 2 to 8 independent calculations | Status `split`: each part is asked as a question of its own | `not_answerable`; the message names the parts |
+| A part that is itself several calculations, 8 or fewer with the others | They take its place among the parts, and nothing is asked | `not_answerable` |
+| 9 to 16 parts, or a part whose calculations would make more than 8 | `needs_clarification` with a `scope_selection` to confirm | `not_answerable` |
 | More than 16 parts | Asks the person to narrow the question | `not_answerable` |
 
 A part is a stored question with `parent_id` set. It reads the same day, conversation and scope as its original question, runs as its own worker invocation, and may ask back on its own. At most 2 parts run at once (`KNORIA_PARTS_AT_ONCE`, 2 to 8); the next one starts as soon as any of them ends. With `KNORIA_PARTS_HERE` set to `1` (off by default), the parts that start first run inside the original question's invocation, so they do not wait for new ones to start; the parts after them are still invocations of their own.

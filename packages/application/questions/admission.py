@@ -134,8 +134,9 @@ class QuestionAdmission:
             if found is None:
                 return None
             if found.status == "split":
-                # Parts cannot split again. Missing parts of a stored split are held
-                # until their maximum waiting deadline, not treated as finished.
+                # A part split again has its queries listed here in its place. Missing
+                # parts of a stored split are held until their maximum waiting deadline,
+                # not treated as finished.
                 for child_id in found.parts:
                     running = self._live(project, child_id, now)
                     if running is True or (

@@ -293,3 +293,62 @@ def test_the_last_wait_never_passes_the_turns_own_end():
     assert tools(None)._until_read(turn, [running("review")]) <= 0.1
     turn.deadline = datetime.now(UTC) - timedelta(seconds=1)
     assert tools(None)._until_read(turn, [running("query")]) == 0
+
+
+class Divided(Reads):
+    """A split of 0 and 1 whose part 0 is divided into 2 and 3 as the list is read: the list
+    read before says 0, the one after says what 0 became."""
+
+    def __init__(self):
+        super().__init__()
+        self.lists = [["0", "1"], ["2", "3", "1"]]
+
+    async def call(self, name, *, question_id):
+        if question_id.startswith("root"):
+            self.reads.append(question_id)
+            parts = self.lists.pop(0) if len(self.lists) > 1 else self.lists[0]
+            return {"question_id": question_id, "status": "split", "parts": parts}
+        found = await super().call(name, question_id=question_id)
+        return found | ({"status": "split", "parts": ["2", "3"]} if question_id == "0" else {})
+
+    @asynccontextmanager
+    async def watch(self, *_):
+        class Changes:
+            async def wait(self, _):
+                raise AssertionError("every part has ended: nothing is waited for")
+
+        yield Changes()
+
+
+def test_a_part_divided_as_the_list_was_read_is_read_as_what_it_became():
+    now = datetime.now(UTC)
+    turn = AgentTurn(
+        id="turn", project_id="p", user="u", request_id="divided-part-0001",
+        conversation_id="c", question="q", model_id="m", created_at=now,
+        deadline=now + timedelta(minutes=5), scope=AnsweredScope(), status="running",
+    )  # fmt: skip
+
+    async def nothing(*_):
+        return None
+
+    async def scenario(client):
+        reader = ModelTools(client, no_mutation, nothing, nothing)
+        call = ToolCall(id="ask", name="ask", arguments={}, question_id="root")
+        return await reader._wait_question(turn, call)
+
+    result = asyncio.run(scenario(Divided()))
+    assert [p["question_id"] for p in result["part_results"]] == ["2", "3", "1"]
+    assert {p["status"] for p in result["part_results"]} == {"answered"}
+    # A part no list replaces is not read for ever.
+    stuck = Divided()
+    stuck.lists = [["0", "1"]]
+    result = asyncio.run(scenario(stuck))
+    assert [p["status"] for p in result["part_results"]] == ["split", "answered"]
+
+
+def test_a_sweep_of_replies_reads_a_divided_part_as_what_it_became():
+    client = Divided()
+    call = ToolCall(id="user-reply-0", name="reply", arguments={}, question_id="root")
+    [result] = asyncio.run(tools(client).poll_replies([call]))
+    assert [p["question_id"] for p in result["part_results"]] == ["2", "3", "1"]
+    assert client.reads.count("root") == 2

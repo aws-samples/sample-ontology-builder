@@ -827,8 +827,26 @@ def _rest_compiled(
 
 
 # The independent queries a person's question is answered as, all of them, without
-# asking which (asked for both, both queries are run); more are offered.
-MOST_PARTS = 4
+# asking which (asked for both, both queries are run); more are offered. Twice as many as
+# are run at once: a report asked for item by item came to five, and was asked which of
+# what it had just asked for to run (2026-12-31; four until then).
+MOST_PARTS = 8
+
+
+def as_parts(result: Answer, parts: Sequence[str], language: Any = None) -> Answer:
+    """`result` answered as `parts`, each asked as a question of its own."""
+    from core.query.asked_words import asked as ask_reader
+
+    said = ask_reader("selected_scopes", options="", count=str(len(parts)), language=language)
+    return result.model_copy(
+        update={
+            "status": "split",
+            "parts": list(parts),
+            "scope_selection": None,
+            "clarification": None,
+            "message": said,
+        }
+    )
 
 
 def _split(result: Answer, parts: list[str], split: bool, part: bool = False) -> Answer:
@@ -836,10 +854,11 @@ def _split(result: Answer, parts: list[str], split: bool, part: bool = False) ->
     MOST_PARTS, each asked as a question of its own (status split), which asks back only
     what of it is undecided (a service, a period, a definition). Splitting is how it is
     executed, not a choice the person makes: two requests that do not contradict are both
-    run. More than that, or a part splitting again, is offered as a saved selection
-    first, so that no unbounded fan-out starts. Disabled splitting and unbounded proposals
-    never fall through to a path that could execute just one query under the whole
-    question's label.
+    run. More than that is offered as a saved selection first, so that no unbounded fan-out
+    starts, and so is a part splitting again, which does not know how many its question
+    already runs: its runner does (question_runner._in_its_place). Disabled splitting and
+    unbounded proposals never fall through to a path that could execute just one query
+    under the whole question's label.
     """
     from core.query.asked_words import asked as ask_reader
 
@@ -850,15 +869,7 @@ def _split(result: Answer, parts: list[str], split: bool, part: bool = False) ->
         and 1 < len(parts) <= MOST_PARTS
         and scope_selection(result.question, result.knowledge_version, parts) is not None
     ):
-        return result.model_copy(
-            update={
-                "status": "split",
-                "parts": list(parts),
-                "scope_selection": None,
-                "clarification": None,
-                "message": ask_reader("selected_scopes", options="", count=str(len(parts))),
-            }
-        )
+        return as_parts(result, parts)
     if not split and not part:
         said = ask_reader("split_disabled", options=listed)
         return result.model_copy(

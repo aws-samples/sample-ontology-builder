@@ -17,7 +17,7 @@ from core.knowledge.model import (
     TermRef,
 )
 from core.knowledge.sql import LiteralError, condition
-from core.query.answer import REFUSED_BY_SPEC, Answer, Refusal, answer
+from core.query.answer import MOST_PARTS, REFUSED_BY_SPEC, Answer, Refusal, answer
 from core.query.direct import answer_directly, catalog
 from core.query.intent import to_spec
 from core.query.notes import texts
@@ -3818,8 +3818,9 @@ def test_independent_computations_are_all_run_and_go_no_further():
     assert (result.status, result.parts, result.fallthrough, called) == ("split", parts, [], [])
     assert result.scope_selection is None
     # Larger proposals require an explicit choice before execution.
-    many = {**split, "parts": [f"질문 {i}" for i in range(5)]}
-    assert ask(FakeModel(many), lambda *_: result_rows()).status == "needs_clarification"
+    for count, status in ((MOST_PARTS, "split"), (MOST_PARTS + 1, "needs_clarification")):
+        many = {**split, "parts": [f"질문 {i}" for i in range(count)]}
+        assert ask(FakeModel(many), lambda *_: result_rows()).status == status
     again = answer(
         "질문",
         SNAPSHOT,

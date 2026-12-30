@@ -7,6 +7,7 @@ test_project_deletion.py)."""
 import json
 import threading
 from datetime import timedelta
+from typing import ClassVar
 
 import pytest
 from pydantic import ValidationError
@@ -16,6 +17,7 @@ from application.analysis.deadlines import PARTS_AT_ONCE
 from application.projects.access import Role
 from application.questions import question_runner
 from application.settings import Settings
+from core.query.answer import MOST_PARTS
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -568,10 +570,174 @@ def test_an_operator_s_evaluation_splits_compound_questions_for_its_run_alone(
     assert kept["split_questions"] is False and kept["cases"][0]["status"] != "split"
 
 
-def test_a_part_that_splits_again_offers_selected_subqueries_while_splitting_off_does_not(
+class Dividing(Three):
+    """TOGETHER is split with two of its queries left in one part (BOTH), which is then two."""
+
+    TOGETHER = "결제 건수, 가입 유저 수와 환불 건수를 각각"
+    BOTH = "결제 건수와 유저 수"
+    of: ClassVar = {TOGETHER: [BOTH, "환불 건수"], BOTH: ["결제 건수", "유저 수"]}
+
+    def converse(self, **request):
+        parts = self.of.get(asked_question(request))
+        if parts is None:
+            return super().converse(**request)
+        spec = {"answerable": False, "reason": "여러 계산", "parts": parts}
+        return {
+            "output": {"message": {"content": [{"toolUse": {"input": spec}}]}},
+            "usage": {"inputTokens": 1, "outputTokens": 1},
+        }
+
+
+def listed(runner, project_id, parent_id):
+    """A split question's parts as it lists them now, its own words of each beside."""
+    parent = runner.questions.get(project_id, parent_id)
+    parts = [runner.questions.get(project_id, id) for id in parent.parts]
+    assert parent.status == "split" and parent.answer.parts == [p.question for p in parts]
+    assert str(len(parts)) in parent.answer.message
+    return parts
+
+
+def test_a_part_that_is_two_queries_is_run_as_both_where_it_stood(app, client, as_user, scoped):
+    """The person asked for three; that the first division left two of them together is no
+    choice of theirs. Until 2026-12-31 they were asked which of the two to run."""
+    runner = _split_runner(app, None)
+    runner.model_client = Dividing
+    project_id = project(client, as_user, scoped)
+    asked = ask(client, project_id, Dividing.TOGETHER, as_user("alice"))
+    parts = listed(runner, project_id, asked["id"])
+    assert [p.question for p in parts] == ["결제 건수", "유저 수", "환불 건수"]
+    assert {p.status for p in parts} == {"answered"} and {p.parent_id for p in parts} == {
+        asked["id"]
+    }
+    # The part that was divided says so of itself, and nothing is asked of the person.
+    everything = client.get(
+        f"/projects/{project_id}/conversations/{asked['conversation_id']}/questions",
+        headers=as_user("alice"),
+    ).json()["questions"]
+    [divided] = [q for q in everything if q["question"] == Dividing.BOTH]
+    assert divided["status"] == "split" and divided["parts"] == [p.id for p in parts[:2]]
+    assert not any(q["status"] == "needs_clarification" for q in everything)
+
+
+def test_the_queries_of_a_divided_part_start_as_others_leave_room(app, client, as_user, scoped):
+    started: list[str] = []
+    runner = _split_runner(app, lambda part: started.append(part.question))
+    runner.model_client = Dividing
+    project_id = project(client, as_user, scoped)
+    asked = ask(client, project_id, Dividing.TOGETHER, as_user("alice"))
+
+    def run(text):
+        [part] = [p for p in listed(runner, project_id, asked["id"]) if p.question == text]
+        runner.run({"project_id": project_id, "question_id": part.id})
+
+    assert started == [Dividing.BOTH, "환불 건수"]
+    run(Dividing.BOTH)  # two at once: beside the one that runs, one of its queries
+    assert started[2:] == ["결제 건수"]
+    run("환불 건수")
+    assert started[2:] == ["결제 건수", "유저 수"]
+    for text in ("결제 건수", "유저 수"):
+        run(text)
+    assert len(started) == 4
+    assert {p.status for p in listed(runner, project_id, asked["id"])} == {"answered"}
+
+
+def _seven(model, *last):
+    """`model` splitting TOGETHER into seven, the first of them into `last`."""
+    seven = [Dividing.BOTH, *(f"환불 건수 {n}" for n in range(6))]
+    return type("Many", (model,), {"of": {Dividing.TOGETHER: seven, Dividing.BOTH: [*last]}})
+
+
+def test_a_part_asks_which_of_its_queries_to_run_past_the_most_a_question_runs(
+    app, client, as_user, scoped
+):
+    runner = _split_runner(app, None)
+    alice = as_user("alice")
+    project_id = project(client, as_user, scoped)
+    runner.model_client = _seven(Dividing, "결제 건수", "유저 수")
+    asked = ask(client, project_id, Dividing.TOGETHER, alice)
+    assert len(listed(runner, project_id, asked["id"])) == MOST_PARTS == 8
+    runner.model_client = _seven(Dividing, "결제 건수", "유저 수", "환불 건수")
+    asked = ask(client, project_id, Dividing.TOGETHER, alice)
+    first, *rest = listed(runner, project_id, asked["id"])
+    assert (first.status, len(rest)) == ("needs_clarification", 6)
+    offered = [p.question for p in first.answer.scope_selection.parts]
+    assert offered == ["결제 건수", "유저 수", "환불 건수"] and first.parts == []
+    assert {p.status for p in rest} == {"answered"}
+
+
+@pytest.mark.parametrize("stopped", ["before", "after"])
+def test_a_part_stopped_as_it_is_divided_starts_none_of_its_queries(
+    app, client, as_user, scoped, monkeypatch, stopped
+):
+    """Stopped before its queries are put in its place, or just after: none of them runs."""
+    started: list[str] = []
+    runner = _split_runner(app, lambda part: started.append(part.question))
+    runner.model_client = Dividing
+    project_id = project(client, as_user, scoped)
+    asked = ask(client, project_id, Dividing.TOGETHER, as_user("alice"))
+    both = listed(runner, project_id, asked["id"])[0]
+    place = runner._in_its_place
+
+    def stopping(question, said):
+        stop = lambda: question_runner.update(  # noqa: E731
+            runner.questions,
+            project_id,
+            both.id,
+            lambda q: q.model_copy(update={"cancel_requested": True}),
+        )
+        if stopped == "before":
+            stop()
+        found = place(question, said)
+        if stopped == "after":
+            stop()
+        return found
+
+    monkeypatch.setattr(runner, "_in_its_place", stopping)
+    runner.run({"project_id": project_id, "question_id": both.id})
+    assert runner.questions.get(project_id, both.id).status == "cancelled"
+    assert started == [Dividing.BOTH, "환불 건수"]
+    left = [p for p in listed(runner, project_id, asked["id"]) if p.question != "환불 건수"]
+    assert {p.status for p in left} == {"failed"} and {p.error for p in left} == {
+        question_runner.CANCELLED
+    }
+
+
+def test_a_part_whose_question_no_longer_lists_it_asks_as_before(
+    app, client, as_user, scoped, monkeypatch
+):
+    """Its question changed while its queries were written: they are dropped, not left
+    waiting for a start that does not come."""
+    runner = _split_runner(app, lambda part: None)
+    runner.model_client = Dividing
+    project_id = project(client, as_user, scoped)
+    asked = ask(client, project_id, Dividing.TOGETHER, as_user("alice"))
+    both = listed(runner, project_id, asked["id"])[0]
+    write, made = runner._parts, []
+
+    def meanwhile(question, texts, parent_id=""):
+        made.extend(write(question, texts, parent_id))
+        question_runner.update(
+            runner.questions,
+            project_id,
+            asked["id"],
+            lambda q: q.model_copy(update={"parts": q.parts[1:]}),
+        )
+        return made
+
+    monkeypatch.setattr(runner, "_parts", meanwhile)
+    runner.run({"project_id": project_id, "question_id": both.id})
+    kept = runner.questions.get(project_id, both.id)
+    assert kept.status == "needs_clarification" and kept.answer.scope_selection is not None
+    assert len(made) == 2
+    assert {runner.questions.get(project_id, p.id).status for p in made} == {"failed"}
+
+
+def test_splitting_off_a_compound_question_is_not_divided_and_a_reply_chooses_among_queries(
     app, client, as_user, scoped
 ):
     class Splits(Routed):
+        """Every question it is asked is two."""
+
         def converse(self, **request):
             spec = {"answerable": False, "reason": "두 계산", "parts": ["가 계산", "나 계산"]}
             return {
@@ -587,11 +753,12 @@ def test_a_part_that_splits_again_offers_selected_subqueries_while_splitting_off
     assert off["answer"]["message"].startswith("이 질문은 여러 계산으로 나뉩니다:")
     runner.split_questions = True
     parent = ask(client, project_id, COMPOUND, as_user("alice"))
-    parent = submit_scopes(client, project_id, parent, as_user("alice"))
+    # Divided until its question runs as many as it may, and no further.
+    parts = listed(runner, project_id, parent["id"])
+    assert len(parts) == MOST_PARTS and {p.status for p in parts} == {"needs_clarification"}
     part = client.get(
-        f"/projects/{project_id}/questions/{parent['parts'][0]}", headers=as_user("alice")
+        f"/projects/{project_id}/questions/{parts[0].id}", headers=as_user("alice")
     ).json()
-    assert part["status"] == "needs_clarification"
     selection = part["answer"]["scope_selection"]
     assert [item["question"] for item in selection["parts"]] == ["가 계산", "나 계산"]
     assert part["parts"] == []
@@ -609,7 +776,7 @@ def test_a_part_that_splits_again_offers_selected_subqueries_while_splitting_off
     children = [app.state.questions.get(project_id, id) for id in continued["parts"]]
     assert [child.question for child in children] == ["가 계산", "나 계산"]
     assert all(child.status == "answered" for child in children)
-    sibling = app.state.questions.get(project_id, parent["parts"][1])
+    sibling = app.state.questions.get(project_id, parts[1].id)
     assert sibling.status == "needs_clarification" and sibling.parts == []
 
 
