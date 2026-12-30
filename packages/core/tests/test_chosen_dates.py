@@ -186,12 +186,59 @@ def test_it_is_a_time_where_all_are_and_else_a_day(name, kind):
     assert isinstance(found, ChosenColumn) and (found.type, found.role) == (kind, "time")
 
 
-def test_it_is_called_by_how_it_is_chosen_in_the_reader_s_language():
-    assert chosen(DUE).label == "the first of Put off to, Promised for that has a value"
-    assert chosen(DUE, language="ko").label == "Put off to, Promised for 중 값이 있는 첫 번째"
-    assert chosen(DUE, language="ja").label == "Put off to, Promised forのうち値がある最初のもの"
-    assert chosen("latest_of(came,put_off)").label == "the latest of Arrived at, Put off to"
-    assert chosen("earliest_of(came,put_off)").label == "the earliest of Arrived at, Put off to"
+@pytest.mark.parametrize(
+    ("name", "called"),
+    [
+        (
+            DUE,
+            {
+                "en": "the first of Put off to, Promised for that has a value",
+                "ko": "Put off to, Promised for 중 값이 있는 첫 번째",
+                "ja": "Put off to, Promised forのうち値がある最初のもの",
+            },
+        ),
+        (
+            "latest_of(came,put_off)",
+            {
+                "en": "the latest of Arrived at, Put off to",
+                "ko": "Arrived at, Put off to 중 가장 늦은 것",
+                "ja": "Arrived at, Put off toのうち最も遅いもの",
+            },
+        ),
+        (
+            "earliest_of(came,put_off)",
+            {
+                "en": "the earliest of Arrived at, Put off to",
+                "ko": "Arrived at, Put off to 중 가장 이른 것",
+                "ja": "Arrived at, Put off toのうち最も早いもの",
+            },
+        ),
+    ],
+)
+def test_it_is_called_by_how_it_is_chosen_in_the_reader_s_language(name, called):
+    assert {language: chosen(name, language=language).label for language in called} == called
+
+
+def test_a_table_of_those_dates_alone_and_with_no_words_for_them_has_the_choice():
+    bare = table("d.bare", [column("a", "date", "time"), column("b", "date", "time")])
+    found = chosen("first_of(b,a)", snapshot([bare]))
+    assert found is not None and found.label == "the first of b, a that has a value"
+
+
+@pytest.mark.parametrize(
+    ("role", "newest", "dated"),
+    [
+        ("time", "20260430", True),
+        ("time", "2026-04-30", True),
+        ("time", "202604", False),  # a month: no day is read of it
+        ("code", "20260430", False),  # a number that looks like one
+    ],
+)
+def test_a_text_is_one_of_them_where_a_day_can_be_read_of_it(role, newest, dated):
+    kept = [c for c in PARCELS.columns if c.name != "noted"]
+    noted = {"columns": [*kept, column("noted", "string", role)]}
+    other = PARCELS.model_copy(update=noted | {"latest_partition": {"noted": newest}})
+    assert (among_of(other, "first_of(noted,booked)") is not None) is dated
 
 
 @pytest.mark.parametrize("name", ["first_of(put_off,size)", "first_of(put_off,none)", "promised"])
@@ -348,6 +395,8 @@ def test_a_catalog_cut_down_keeps_the_dates_one_is_chosen_among():
     from core.query.prompt_knowledge import _read_from
 
     assert _read_from(PARCELS, {DUE, "size"}, KNOWN) == {"put_off", "promised"}
+    asked_too = {DUE, "booked.month_of_year"}  # beside a part of another date
+    assert _read_from(PARCELS, asked_too, KNOWN) == {"put_off", "promised", "booked"}
     assert _read_from(PARCELS, {"first_of(put_off,none)"}, KNOWN) == set()
 
 

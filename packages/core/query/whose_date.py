@@ -92,12 +92,9 @@ def _at(spec: QuerySpec) -> str:
 
 
 def _spoken_of(level: QuerySpec, table: str, own: str) -> bool:
-    """Whether the reading says something of these rows' own date itself."""
-    along = [d for d in level.dimensions if d.time_grain]
+    """Whether a condition of the reading is on these rows' own date itself."""
     conditions = [*level.filters, *(c for m in level.measures for c in m.filters)]
-    read = [(d.table, d.column) for d in along]
-    read += [column for c in conditions for column in condition_columns(c)]
-    return (table, own) in read
+    return any((table, own) in condition_columns(c) for c in conditions)
 
 
 def _read_by(snapshot: KnowledgeSnapshot, level: QuerySpec, named: ColumnRef, table: str) -> bool:

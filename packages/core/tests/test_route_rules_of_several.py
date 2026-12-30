@@ -59,17 +59,19 @@ TAKEN = to("d.orders", "taken_at", "d.depot", "depot_id")
 KEPT = to("d.truck", "kept_at", "d.depot", "depot_id")
 
 
-def known(*held: str):
+def known(*held: str, order=ORDER, joins=()):
     """The tables, the concept of a depot held by `held` columns of a shipment, and a document's
     rule: a shipment is the depot's that took its order."""
     of = [("d.shipment", name) for name in held]
-    of += [("d.orders", "taken_at"), ("d.truck", "kept_at"), ("d.depot", "depot_id")]
+    of += [("d.orders", c.name) for c in order.columns if c.name.endswith("_at")]
+    of += [("d.truck", "kept_at"), ("d.depot", "depot_id")]
     depot = Concept(
         name="depot",
         label="Depot",
         bindings=[ConceptBinding(table=t, columns=[c], identity=t == "d.depot") for t, c in of],
     )
-    made = snapshot([SHIPMENT, ORDER, TRUCK, DEPOT], [OF_ORDER, OF_TRUCK, FROM, TO, TAKEN, KEPT])
+    all_joins = [OF_ORDER, OF_TRUCK, FROM, TO, TAKEN, KEPT, *joins]
+    made = snapshot([SHIPMENT, order, TRUCK, DEPOT], all_joins)
     made = made.model_copy(update={"concepts": [depot]})
     rule = {
         "rows": "d.shipment", "table": "d.orders", "column": "taken_at", "name": "depot in charge",
@@ -111,10 +113,10 @@ def asked(*by: dict, **more) -> QuerySpec:
     )
 
 
-def counted(knowledge, spec: QuerySpec) -> tuple[list[tuple], list[str]]:
+def counted(knowledge, spec: QuerySpec, held=ROWS) -> tuple[list[tuple], list[str]]:
     """The answer of a question read by the rule where it is of it, and what is said of that."""
     spec, notes = routed(knowledge, spec)
-    rows = _ran(loaded(knowledge, ROWS), compile_plan(knowledge, spec).sql)
+    rows = _ran(loaded(knowledge, held), compile_plan(knowledge, spec).sql)
     return sorted(rows), [n.code for n in notes]
 
 
@@ -169,6 +171,20 @@ def test_a_depot_of_what_the_rows_refer_to_is_still_read_as_the_rule_says():
     assert counted(known("from_depot", "to_depot"), by) == ruled
     by_key = asked(of("d.depot", "depot_id", OF_TRUCK.id, KEPT.id))
     assert counted(known("from_depot", "to_depot"), by_key) == ruled
+
+
+def test_another_depot_of_the_order_is_still_read_as_the_rule_says():
+    """Two that the order has are none of the shipment's own, which the rule may be apart from."""
+    order = key(
+        "d.orders",
+        "order_id",
+        *(column(n, "bigint", "identifier") for n in ("taken_at", "paid_at")),
+    )
+    paid = to("d.orders", "paid_at", "d.depot", "depot_id")
+    rows = ROWS | {"d.orders": [(1, 1, 3), (2, 2, 3)]}
+    by = asked(of("d.orders", "paid_at", OF_ORDER.id))
+    knowledge = known("from_depot", "to_depot", order=order, joins=[paid])
+    assert counted(knowledge, by, rows) == ([(1, 2), (2, 2)], ["document.route"])
 
 
 def test_the_rule_s_own_depot_is_still_the_rule_s():

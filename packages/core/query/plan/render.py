@@ -1794,7 +1794,7 @@ def _each_on(spec: BoundSpec, period: BoundPeriod | None) -> list[Note]:
     """The date each figure is counted on, where figures of several tables or dates are counted on
     several (definition table across.time): of a period named on one of them, and where a table has
     others it could have been on. None where every figure is counted on one."""
-    on: dict[tuple[str, str], tuple[BoundColumn, list[Note | str]]] = {}
+    on: dict[tuple[str, str], list[tuple[BoundColumn, Note | str]]] = {}
     several = period is not None and period.column is not None
     for m in (m for part in spec.parts for m in part.measures):
         if not isinstance(m, TimedMeasure):
@@ -1802,19 +1802,19 @@ def _each_on(spec: BoundSpec, period: BoundPeriod | None) -> list[Note]:
         whole = m.label.removesuffix("/")
         side = {"above": "ratio.numerator", "below": "ratio.denominator"}.get(m.name.split("_")[-1])
         named = note(side, measure=whole) if side is not None else whole
-        on.setdefault((m.time.table.id, m.time.name), (m.time, []))[1].append(named)
+        on.setdefault((m.time.table.id, m.time.name), []).append((m.time, named))
         several = several or len(_own_dates(m.table)) > 1
     if period is None or len(on) < 2 or not several:
         return []
-    alike = len({date.label for date, _ in on.values()}) < len(on)
+    alike = len({figures[0][0].label for figures in on.values()}) < len(on)
     return [
         note(
             "measure.period_on",
             measure=each,
             column=_column_label(date) if date.via or alike else date.label,
         )
-        for date, figures in on.values()
-        for each in figures
+        for figures in on.values()
+        for date, each in figures
     ]
 
 

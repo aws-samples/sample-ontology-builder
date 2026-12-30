@@ -26,17 +26,14 @@ def _written(node: Any) -> Iterator[str]:
     elif isinstance(node, BaseModel):
         for name in type(node).model_fields:
             yield from _written(getattr(node, name))
-    elif isinstance(node, dict):
-        for value in node.values():
-            yield from _written(value)
-    elif isinstance(node, list | tuple):
+    elif isinstance(node, list):
         for value in node:
             yield from _written(value)
 
 
 def with_chosen_of(snapshot: KnowledgeSnapshot, spec: BaseModel) -> KnowledgeSnapshot:
     """The knowledge with the choices among dates `spec` names as columns of their tables."""
-    names = {x for x in _written(spec) if "(" in x and split(x) is not None}
+    names = {x for x in _written(spec) if split(x) is not None}
     return with_chosen(snapshot, names, READER.get())
 
 

@@ -1050,6 +1050,10 @@ def test_each_figure_says_the_date_it_is_counted_on_where_they_are_counted_on_tw
     assert said["measure.period_on"] == each and "period.on" not in said
     # Whichever is written first (2026-12-30: with the lines first, nothing was said of it).
     assert noted(spec(total(), ORDERS))["measure.period_on"] == each[::-1]
+    # Of an inner question's figures too.
+    most = {"table": "over", "column": "m1", "aggregation": "max", "label": "최대"}
+    inner = {"measures": [ORDERS, total()], "dimensions": [by("d.heads", "city", "도시")]}
+    assert noted(spec(most, over=inner))["measure.period_on"] == each
     # Dates of one name are told apart by their tables.
     alike = lines()
     alike = alike.model_copy(
@@ -1091,6 +1095,13 @@ def test_the_way_named_is_said_of_the_rows_it_starts_from_and_of_no_others():
     assert answered(spec(ORDERS, total(), fees, on=of_fees)) == [(2, 1090, 5)]
     for on in (NAMED, of_fees):
         assert differ(KNOWN, spec(ORDERS, total(), fees, on=on), ROWS).kind == "match"
+    # Each says its date, one of the order's by whose it is.
+    said = noted(spec(ORDERS, total(), fees, on=of_fees))["measure.period_on"]
+    assert [(n["measure"], n["column"]) for n in said] == [
+        ("주문 수", "결제일"),
+        ("수수료", "주문.결제일"),
+        ("합계", "출고일"),
+    ]
     # Of the orders alone, no other rows are there for it to be said of.
     assert refused(spec(ORDERS, on=NAMED)).params["field"] == "period.column.via"
     assert refused(spec(ORDERS, fees, on=NAMED)).params["field"] == "period.column.via"
@@ -1108,6 +1119,15 @@ def test_of_two_ways_to_the_order_the_one_named_is_followed():
         asked = spec(ORDERS, fees, on=PAID | {"via": [way]})
         assert answered(asked, known, rows) == [(2, amount)]
         assert differ(known, asked, rows).kind == "match"
+        # Laid along the months of that date, they are of the same order's.
+        month = by("d.heads", "paid_on", "월", time_grain="month")
+        along = spec(ORDERS, fees, on=PAID | {"via": [way]}, dimensions=[month])
+        assert answered(along, known, rows) == [(day("06-01"), 2, amount)]
+        assert differ(known, along, rows).kind == "match"
+        # No other breakdown is taken for that date: the city is of either order.
+        city = by("d.heads", "city", "도시")
+        said = refused(spec(ORDERS, fees, on=PAID | {"via": [way]}, dimensions=[city]), known)
+        assert said.code == "path.ambiguous"
 
 
 def test_a_trend_of_the_date_named_is_of_the_order_s_too():

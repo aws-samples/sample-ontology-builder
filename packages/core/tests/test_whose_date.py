@@ -148,6 +148,7 @@ STATE = REFUNDS.model_copy(
 )
 SWAP = TO_ORDER.model_copy(update={"id": "swap", "pairs": [("id", "id")]})
 MONTH = {"label": "Month", "time_grain": "month"}
+SAVED = {"table": REFUNDS.id, "column": "saved"}
 
 
 @pytest.mark.parametrize(
@@ -167,8 +168,9 @@ MONTH = {"label": "Month", "time_grain": "month"}
         # What the reading says of the rows' own date itself.
         ({"filters": [MADE | {"op": ">=", "value": "2026-06-01"}]}, KNOWN),
         ({"dimensions": [MADE | MONTH]}, KNOWN),
-        # A trend of another date of the orders: the refunds would have no bucket of it.
+        # A trend of another date of either: the other's rows would have no bucket of it.
         ({"dimensions": [{"table": ORDERS.id, "column": "placed"} | MONTH]}, KNOWN),
+        ({"dimensions": [SAVED | MONTH]}, KNOWN),
     ],
 )  # fmt: skip
 def test_a_reading_that_says_whose_date_or_can_say_but_one_is_not_asked(fields, known):
@@ -197,6 +199,17 @@ def metric(ident: str, of: str, time: str | None) -> MetricKnowledge:
     )  # fmt: skip
 
 
+def test_a_trend_of_a_table_neither_counts_is_of_both():
+    shops = table("shop.shops", [column("shop", "string", "identifier"),
+                                 column("opened", "date", "time", label="Opened on")],
+                  key_columns=["shop"], key_verified=True, label="Shops")  # fmt: skip
+    known = snapshot(
+        [ORDERS, REFUNDS, shops], [TO_ORDER, join(ORDERS.id, shops.id, ("shop", "shop"))]
+    )
+    opened = {"table": shops.id, "column": "opened"} | MONTH
+    assert dated(known, dimensions=[opened]) is not None
+
+
 def test_a_metric_that_has_its_own_date_is_not_asked_about():
     metrics = [metric("made", REFUNDS.id, "made"), metric("any", REFUNDS.id, None)]
     known = snapshot([ORDERS, REFUNDS], [TO_ORDER], metrics)
@@ -206,6 +219,9 @@ def test_a_metric_that_has_its_own_date_is_not_asked_about():
     # Beside another of the same rows that has none: they are read in one part.
     both = [{"metric": "made", "label": "Refunds"}, REFUNDED, COUNTED]
     assert dated(known, measures=both) is None
+    # The date of a metric of the orders is none of theirs.
+    known = snapshot([ORDERS, REFUNDS], [TO_ORDER], [metric("orders", ORDERS.id, "paid")])
+    assert dated(known, measures=[REFUNDED, {"metric": "orders", "label": "Orders"}]) is not None
 
 
 def test_a_ratio_counts_the_rows_it_is_divided_by():
@@ -226,6 +242,13 @@ def test_an_inner_question_s_rows_are_asked_about_too():
         found = own_dated(KNOWN, asked_)
         assert found is not None and found.at == at
         assert f"{at}에 via로" in repair(KNOWN, found)
+    # What the inner one says of the refunds' own date, it says.
+    for said in (
+        {"filters": [MADE | {"op": ">=", "value": "2026-06-01"}]},
+        {"dimensions": [MADE | MONTH]},
+    ):
+        own = QuerySpec.model_validate(spec | {"over": inner | said, "period": june()})
+        assert own_dated(KNOWN, own) is None
 
 
 def test_a_period_counted_from_today_is_named_where_it_is_written():

@@ -125,6 +125,10 @@ def test_it_takes_no_other_check_s_turn():
     engine = Writes(unread, counted(), counted(DUE))
     found = asked(engine)
     assert (found.status, found.rows, len(engine.asked)) == ("answered", [["2"]], 3)
+    # Nor is a writer told of the choice for something else that was wrong.
+    unread = counted(DUE, measures=[ON_TIME, PARCEL | {"aggregation": "sum", "column": "tolls"}])
+    engine = Writes(unread, counted(DUE))
+    assert asked(engine).rows == [["2"]] and "읽는 날짜" not in engine.told[0]
 
 
 def test_a_period_on_no_date_is_told_of_the_choice_beside_those_the_table_holds():
@@ -210,6 +214,10 @@ def test_a_period_counted_from_today_is_named_where_it_is_written():
         {"measures": [PARCEL]},
         # On one of them, and on the choice too: both were known of.
         {"dimensions": [of(DUE) | MONTH]},
+        # Listed as it is, and nothing counted by it.
+        {"on": None, "dimensions": [of("promised") | {"label": "Promised for"}]},
+        # Two choices it is one of: which of them it would be of, nothing says.
+        {"measures": [ON_TIME, ON_TIME | {"filters": [after(moment("promised", "came"))]}]},
         # The figure reads that date by itself as well: either may be the day it is of.
         {"measures": [ON_TIME | {"filters": [*ON_TIME["filters"], after(PROMISED)]}]},
         {"measures": [PARCEL | {"filters": [after(PROMISED)]}]},
@@ -217,6 +225,27 @@ def test_a_period_counted_from_today_is_named_where_it_is_written():
 )  # fmt: skip
 def test_a_reading_that_counts_by_the_choice_or_by_another_date_is_not_asked(fields):
     assert found_in(**fields) == []
+
+
+def test_a_date_of_that_name_of_another_table_is_no_date_of_these():
+    """The scans hold the day promised of their own: a period on that is the scans', and what
+    counts the scans by it reads none of the parcels'."""
+    copied = SCANS.model_copy(
+        update={"columns": [*SCANS.columns, column("promised", "date", "time", label="Copied")]}
+    )
+    known = snapshot([PARCELS, copied])
+    theirs = of("promised", "d.scans")
+    late = {"elapsed": {"start": {"column": of("seen", "d.scans")}, "end": {"column": theirs}}}
+    late["elapsed"]["unit"] = "day"
+    scans = {"table": "d.scans", "aggregation": "count", "label": "Scans"}
+    scans["filters"] = [{"compared": {"expression": late, "op": "<", "value": 0}}]
+    for measures, on, found in (
+        ([ON_TIME], theirs, []),
+        ([ON_TIME, scans], of("promised"), [ONE]),
+        ([scans, ON_TIME], of("promised"), [ONE]),
+    ):
+        given = counted(None, measures=measures, period=may(None) | {"column": on})
+        assert on_one_of(known, QuerySpec.model_validate(given)) == found
 
 
 def test_a_condition_of_the_question_on_the_date_alone_is_no_figure_s():

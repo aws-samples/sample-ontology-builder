@@ -399,8 +399,7 @@ class _Ruling:
         if (read := self._read(ref)) is None:
             return False
         table, _, way = read
-        own = not way and table == self.rule.rows
-        return own and self.asked.holds[table, self.rule.concept] > 1
+        return not way and self.asked.holds[table, self.rule.concept] > 1
 
     def moves[R: (Condition, Dimension)](self, ref: R, of: Measure | None) -> bool:
         """Whether the rule would read a reference to its concept by another relation than it is

@@ -43,21 +43,19 @@ class OneOf:
 
 def on_one_of(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[OneOf]:
     """The dates `spec` counts by that are each one of those its figures are worked out by the
-    choice among; none where it counts by such a choice anywhere."""
+    choice among; none where it counts by such a choice anywhere, nor where they are worked out by
+    two of them that such a date is one of: which it would be of is not said."""
     counted = [*_counted_by(spec)]
+    alone = _by_themselves(spec)
     found = []
-    for table, name in _worked_out_by(snapshot, spec):
-        if any((x.table, x.column) == (table, name) for _, x in counted):
+    for (table, name), among in _worked_out_by(snapshot, spec).items():
+        if (table, name) in ((x.table, x.column) for _, x in counted):
             continue
-        among = among_of(snapshot.table(table), name)
-        dates = {c.name for c in among[1]} if among is not None else set()
-        dates -= {column for of, column in _by_themselves(spec) if of == table}
+        dates = {(table, column) for column in among} - alone
         found += [
-            OneOf(at, table, x.column, name)
-            for at, x in counted
-            if x.table == table and x.column in dates
+            OneOf(at, table, x.column, name) for at, x in counted if (x.table, x.column) in dates
         ]
-    return found
+    return found if len({(x.table, x.chosen) for x in found}) == 1 else []
 
 
 def _counted_by(spec: QuerySpec) -> Iterator[tuple[str, ColumnRef]]:
@@ -68,7 +66,7 @@ def _counted_by(spec: QuerySpec) -> Iterator[tuple[str, ColumnRef]]:
             if period is not None and period.column is not None:
                 yield f"{at}{name}.column", period.column
         for i, d in enumerate(level.dimensions):
-            if d.time_grain and d.column:
+            if d.time_grain:
                 yield f"{at}dimensions[{i}].column", ColumnRef(table=d.table, column=d.column)
 
 
@@ -87,35 +85,37 @@ def _within(node: Any) -> Iterator[Any]:
             yield from _within(value)
 
 
-def _worked_out_by(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[tuple[str, str]]:
-    """The choices among dates of one table that the figures of a question read, each by its
-    table and its name as a column."""
+def _worked_out_by(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec
+) -> dict[tuple[str, str], tuple[str, ...]]:
+    """The choices among dates of one table that the figures of a question read, each by its table
+    and its name as a column, with the columns it is among."""
     tables = {t.id: t for t in snapshot.tables}
-    found: dict[tuple[str, str], None] = {}
+    found = {}
     for node in (x for figure in _figures(spec) for x in _within(figure)):
-        if not isinstance(node, Moment) or not node.among:
+        if not isinstance(node, Moment):
             continue
-        columns = [m.column for m in node.among if m.column is not None]
-        of = {c.table for c in columns}
-        if len(columns) < len(node.among) or len(of) != 1 or not of <= {*tables}:
-            continue  # a day among them, or a choice within one
+        # A day among them, or a choice within one, is of no table.
+        of = {m.column.table if m.column is not None else "" for m in node.among}
+        table = tables.get(next(iter(of))) if len(of) == 1 else None
+        if table is None:
+            continue
         kind = "first_of" if node.first_of else "latest_of" if node.latest_of else "earliest_of"
-        name = Chosen(kind, tuple(c.column for c in columns)).name
-        if among_of(tables[columns[0].table], name) is not None:
-            found[columns[0].table, name] = None
-    return [*found]
+        chosen = Chosen(kind, tuple(m.column.column for m in node.among if m.column is not None))
+        if among_of(table, chosen.name) is not None:
+            found[table.id, chosen.name] = chosen.among
+    return found
 
 
-def _by_themselves(spec: QuerySpec) -> set[tuple[str, str]]:
+def _by_themselves(spec: QuerySpec) -> set[tuple[str | None, str]]:
     """The columns the figures read otherwise than as one of a choice."""
 
-    def read(node: Any) -> Iterator[tuple[str, str]]:
+    def read(node: Any) -> Iterator[tuple[str | None, str]]:
         if isinstance(node, Moment) and node.among:
             return
         if isinstance(node, BaseModel):
-            table, column = getattr(node, "table", None), getattr(node, "column", None)
-            if isinstance(table, str) and isinstance(column, str):
-                yield table, column
+            if isinstance(column := getattr(node, "column", None), str):
+                yield getattr(node, "table", None), column
             for name in type(node).model_fields:
                 yield from read(getattr(node, name))
         elif isinstance(node, list):

@@ -23,7 +23,7 @@ from dataclasses import dataclass
 
 from core.knowledge.json_columns import FieldColumn, own_columns
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
-from core.knowledge.sql import date_form, is_time
+from core.knowledge.sql import date_form
 
 # How one is chosen, and its name in each language ({among}: the dates' own, in order).
 CHOICES: Mapping[str, Mapping[str, str]] = {
@@ -100,9 +100,8 @@ def among_of(table: TableKnowledge, name: str) -> tuple[Chosen, list[ColumnKnowl
 def _read_as_day(table: TableKnowledge, column: ColumnKnowledge) -> bool:
     """Whether a day can be read of a column: a date, a time, or a text of one that writes it in
     a form that is read."""
-    kind = column.type.lower()
-    dated = kind.startswith(("date", "timestamp"))
-    return dated or (is_time(column) and date_form(table, column) is not None)
+    dated = column.type.lower().startswith(("date", "timestamp"))
+    return dated or date_form(table, column) is not None
 
 
 def chosen_column(

@@ -35,7 +35,13 @@ from test_held_ways import (
 )
 from test_query_semantics import _ran, column, loaded, snapshot, table
 
-from core.knowledge.model import MetricKnowledge, SameRows, TermKnowledge, TermRef
+from core.knowledge.model import (
+    JoinKnowledge,
+    MetricKnowledge,
+    SameRows,
+    TermKnowledge,
+    TermRef,
+)
 from core.query.join_choice import selected_notes
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
 from core.query.plan.same_rows import reads
@@ -312,6 +318,70 @@ def test_rows_that_hold_the_code_themselves_are_of_what_it_names_for_them():
     known = labelled(OF_PARCEL, ON_PARCEL, LABELLED, direct, before)
     found = answered(known, spec, {**STUCK, SCANS.id: seen})
     assert [r for r in found if r[1]] == [("k1", "fragile", 1, 2), ("k3", "plain", 1, 1)]
+
+
+def led(child: str, parent: str, *pairs: tuple[str, str], group=(), day=None) -> JoinKnowledge:
+    """A join from one table to another by columns of each, to the rows of a group of codes, of
+    one day of both."""
+    return JoinKnowledge(
+        id=f"{child}>{parent}", child_table=child, parent_table=parent, pairs=[*pairs],
+        cardinality="N:1", inner_safe=False, parent_conditions=[*group], aligned_on=day,
+    )  # fmt: skip
+
+
+IN_GROUP = [("kind", "size")]
+
+
+@pytest.mark.parametrize(
+    ("chain", "goes_by"),
+    [
+        ([led("a", "b", ("x", "k"))], ["a.x b.k"]),
+        # A row left by what it was come to by only passes that on.
+        ([led("a", "b", ("x", "k")), led("b", "c", ("k", "m"))], ["a.x c.m"]),
+        ([led("a", "b", ("x", "k")), led("b", "c", ("y", "m"))], ["a.x b.k", "b.y c.m"]),
+        ([led("a", "b", ("x", "k"), ("y", "l")), led("b", "c", ("l", "m"))], ["a.y c.m"]),
+        (
+            [led("a", "b", ("x", "k")), led("b", "c", ("k", "m"), ("n", "o"))],
+            ["a.x b.k", "b.k c.m b.n c.o"],
+        ),
+        # Back to itself, or to another row of its table.
+        ([led("a", "b", ("x", "k")), led("b", "a", ("k", "x"))], []),
+        ([led("a", "b", ("x", "k")), led("b", "a", ("k", "z"))], ["a.x a.z"]),
+        (
+            [led("p", "a", ("y", "i")), led("a", "b", ("x", "k")), led("b", "a", ("k", "x"))],
+            ["p.y a.i"],
+        ),
+        # A code is one of its group's, which the value alone does not say.
+        (
+            [led("a", "b", ("x", "k"), group=IN_GROUP), led("b", "c", ("k", "m"))],
+            ["a.x b.k kind=size", "b.k c.m"],
+        ),
+        (
+            [led("a", "b", ("x", "k")), led("b", "c", ("k", "m"), group=IN_GROUP)],
+            ["a.x c.m kind=size"],
+        ),
+        # Of the same day there and back, or of whichever is the newest.
+        (
+            [led("a", "b", ("x", "k"), day=("d", "e")), led("b", "a", ("k", "x"), day=("e", "d"))],
+            [],
+        ),
+        (
+            [led("a", "b", ("x", "k")), led("b", "a", ("k", "x"), day=("e", "d"))],
+            ["a.x b.k", "b.e a.d b.k a.x"],
+        ),
+    ],
+)
+def test_by_which_columns_a_chain_comes_to_a_row(chain, goes_by):
+    from core.query.plan.resolve import _hops
+
+    said = [
+        " ".join(
+            [f"{child}.{ours} {parent}.{theirs}" for ours, theirs in sorted(pairs)]
+            + [f"{name}={value}" for name, value in group]
+        )
+        for child, parent, pairs, group in _hops(chain)
+    ]
+    assert said == goes_by
 
 
 def test_a_way_that_goes_on_by_a_relationship_there_is_not_is_none():
