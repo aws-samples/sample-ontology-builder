@@ -579,7 +579,8 @@ def _asked_of_an_edit(question="What counts as a big order?", **more):
 
 def _edited(*inputs, look_again=False, answered=None):
     """An edit of SQL's answer, its writer giving each of `inputs`, and what the path that wrote
-    that answer was asked."""
+    that answer was asked (begun beside that writer, it is asked whatever that writer says:
+    test_early_paths.py)."""
     model, asked = Model(*inputs), []
 
     def run(question, known, periods):
@@ -604,8 +605,8 @@ def _edited(*inputs, look_again=False, answered=None):
 
 def test_what_an_edit_of_sql_leaves_open_is_asked_before_the_path_that_wrote_it_edits_it():
     # That path can ask the person nothing: it would answer by a reading of its own.
-    found, asked, _ = _edited(_asked_of_an_edit())
-    assert found.status == "needs_clarification" and not asked
+    found, *_ = _edited(_asked_of_an_edit())
+    assert found.status == "needs_clarification" and not found.rows
     assert found.clarification.question == "What counts as a big order?"
     assert found.clarification.term == "big"
 
@@ -642,8 +643,8 @@ def test_what_they_have_said_is_not_asked_of_them_again(answered):
 
 @pytest.mark.parametrize("asking", [_asking("recent"), _asking("big", "recent")])
 def test_a_word_they_have_not_answered_is_asked_of_them(asking):
-    found, asked, _ = _edited(asking, answered=[BIG_SAID])
-    assert found.status == "needs_clarification" and not asked
+    found, *_ = _edited(asking, answered=[BIG_SAID])
+    assert found.status == "needs_clarification" and not found.rows
 
 
 @pytest.mark.parametrize("clarify", [None, {}, {"term": "big", "question": ""}])
@@ -669,8 +670,8 @@ def test_an_edit_seen_again_with_nothing_open_goes_to_the_path_that_wrote_it():
 
 def test_an_edit_seen_again_is_asked_as_its_writer_asks_it_then():
     whole = "What counts as a big order? The list would have one row per order. Is that right?"
-    found, asked, _ = _edited(_asked_of_an_edit(), _asked_of_an_edit(whole), look_again=True)
-    assert found.status == "needs_clarification" and not asked
+    found, *_ = _edited(_asked_of_an_edit(), _asked_of_an_edit(whole), look_again=True)
+    assert found.status == "needs_clarification" and not found.rows
     assert found.clarification.question == whole
 
 
