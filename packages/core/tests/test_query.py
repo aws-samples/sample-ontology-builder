@@ -4015,17 +4015,17 @@ def test_the_reviewer_is_told_the_rules_the_answer_applied_and_names_its_doubt_s
     assert "database.table.column" in SYSTEM
 
 
-def test_a_listing_asked_with_a_sense_of_time_is_read_again_never_a_crash():
-    """A spec of no figure, its breakdowns listed ("the devices that ..."), with a stated
-    sense of time: settle.by_sense must not name its first figure and raise IndexError
-    before any spec exists. The plan says it does not plan a sense on a listing
-    (plan.unplanned time_sense); the model is told so once, and its listing of no sense is
-    answered."""
+def test_a_listing_asked_in_another_sense_than_its_rows_is_read_again_never_a_crash():
+    """A spec of no figure, its breakdowns listed ("the devices that ..."), whose rows are of
+    what happened and its sense of time a day's state: settle.by_sense must not name its first
+    figure and raise IndexError before any spec exists. The plan says it does not plan a sense
+    on a listing (plan.unplanned time_sense); the model is told so once, and its listing of no
+    sense is answered. Asked for what happened, they are the rows as they are, read once."""
     listing = QuerySpec(
         answerable=True,
         records_from=RecordSource(table="dw.sales"),
         dimensions=[Dimension(table="dw.sales", column="guid", label="유저")],
-        time_sense="period",
+        time_sense="day_state",
     )
     answers = [
         listing.model_dump(mode="json"),
@@ -4043,6 +4043,12 @@ def test_a_listing_asked_with_a_sense_of_time_is_read_again_never_a_crash():
     assert result.status == "answered", result.message
     assert "answer.retried_compile" in [n.code for n in result.notes]
     assert "time_sense" in str(model.calls[1]["messages"])
+
+    own = FakeModel(listing.model_copy(update={"time_sense": "period"}).model_dump(mode="json"))
+    result = ask(own, lambda *_: rows, question="결제한 유저를 찾아줘")
+    assert result.status == "answered", result.message
+    assert "answer.retried_compile" not in [n.code for n in result.notes]
+    assert len(own.calls) == 1
 
 
 def test_a_crash_in_core_is_logged_by_its_files_never_its_message(caplog):
