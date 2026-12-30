@@ -692,6 +692,21 @@ def test_how_many_rows_a_name_has_is_known():
     for value in ("14", None):
         table = replace(PLACED, rows=[*PLACED.rows[:-1], ["N013", "Rowan", value]])
         assert not doubted(head, [*rows, ["All", "14"]], [table]), value
+    # Seven orders are counted where a line sums, not beside one of them.
+    for columns in ((0,), (0, 1, 2), (1, 2)):
+        lines = [[*(row[i] for i in columns), "7"] for row in ORDERS.rows]
+        assert doubted([*(ORDERS.columns[i] for i in columns), "Fee"], lines, [ORDERS]) == every(
+            lines
+        )
+    # Its other figure may be some row's by chance, or two of them may be two rows'.
+    few = [("Cedar", 1), ("Cedar", 9), ("Birch", 2), ("Birch", 5), ("Birch", 7)]
+    records = [[f"N{k}", name, str(value)] for k, (name, value) in enumerate(few)]
+    table = Table(PLACED.columns, records, question=PLACED.question)
+    lines = [["Cedar", "9", "2"], ["Birch", "7", "3"], ["All", "9", "5"]]
+    assert not doubted(["Depot", "Value", "Orders placed"], lines, [table])
+    for many, left in (("7", set()), ("6", {0})):
+        ends = [["All", ORDERS.rows[0][1], ORDERS.rows[-1][2], many]]
+        assert doubted(["Which", "Value", "Items", "How many"], ends, [ORDERS]) == left
     # (A sum that no result has is asked about, as it was.)
     sums = [["Cedar", "2,667"], ["Birch", "4,225"], ["Willow", "1,615"], ["Rowan", "3,094"]]
     assert doubted(["Depot", "Together"], sums, [PLACED]) == {0, 1, 2, 3}
@@ -753,8 +768,13 @@ def test_a_heading_that_names_a_kind_counts_the_rows_of_it():
             for d in depots
         ]
         assert not doubted(["Depot", "Late share"], part, tables)
-        # What part of all of them they are is another one's.
+        # What part of all of them they are is another one's: all of a depot is no share.
         assert doubted(["Depot", "Share"], part, tables) == {0, 1, 2, 3}
+        whole = [[d, "100%"] for d in depots[:3]]
+        assert doubted(["Depot", "Share"], whole, tables) == {0, 1, 2}
+        assert 0 not in doubted(["Depot", "Late of all"], [["Cedar", f"{1 / 11:.0%}"]], tables)
+        # Two depots have no case together.
+        assert doubted(["Depot", "Late share"], [["Cedar, Birch", "40%"]], tables) == {0}
         sums = [[d, f"{sum(pieces(d, 'Open')):,}"] for d in depots[:3]]
         assert doubted(["Depot", "Open ones"], sums, tables) == {0, 1, 2}  # as they were
 
@@ -799,6 +819,28 @@ def test_a_result_of_one_row_goes_by_what_is_before_its_figures(language, bounds
     # What a result was asked for may stand after them as well.
     lines = [[value, forms[0].format(b)] for b, value in zip(bounds, values, strict=True)]
     assert left([measure, condition], lines)
+
+
+def test_a_line_goes_by_its_first_column_where_its_figure_is_the_result_s():
+    said = "under a score of 50, and all of them"
+    table = Table(["Total value"], [["2547134.10"]], question=f"Total value of cases {said}")
+    more = Table(["Depot", "Total value"], [["Cedar", "90"], ["Birch", "70"]], question="By Depot")
+    head = ["Group", "Total value"]
+    for tables in ([table], [table, more], [more, table]):
+        assert not doubted(head, [["Set 3", "2547134.10"]], tables)
+        read = Results(tables, asked=said)
+        # A figure of no result has none, nor its question.
+        for bound in ("3", "50"):
+            lines = [head, ["---"] * 2, [f"Set {bound}", "99"], [f"Set {bound}", "98"]]
+            said_of = [d.said for d in read.doubts("\n".join(markdown(lines)))]
+            assert said_of == [bound, "99", bound, "98"]
+    # Nor has a number between its figures: it says nothing of which result they are.
+    table = Table(["Orders", "Total value"], [["120", "2547134.10"]], question="Orders and value")
+    text = "\n".join(
+        markdown([["Orders", "Fee", "Total value"], ["---"] * 3, ["120", "3", "2547134.10"]])
+    )
+    (doubt,) = Results([table], asked=table.question).doubts(text)
+    assert (doubt.kind, doubt.said, doubt.facts) == ("unfounded", "3", {"number": "3"})
 
 
 def test_a_condition_said_in_so_many_words_is_not_nobody_s():
@@ -864,6 +906,9 @@ HELD = Table(["Depot", "Value", "Visits"], VALUES, question="Value and Visits by
         (["Depot", "Value (Fee)", "Visits"], ("{0}", "{1}({k})", "{2}"), True),
         (["Depot", "Value\uff08Rank\uff09", "Visits"], ("{0}", "{1}\uff08{k}\uff09", "{2}"), False),
         (["Depot", "Value\uff08Fee\uff09", "Visits"], ("{0}", "{1}\uff08{k}\uff09", "{2}"), True),
+        (["Depot", "Value (USD) (Rank)", "Visits"], ("{0}", "{1} ({k})", "{2}"), False),
+        (["Depot", "Value\uff08Rank\uff09\uff08USD\uff09", "Visits"],
+         ("{0}", "{1}\uff08{k}\uff09", "{2}"), True),
         (["Depot, Value (Rank)", "Visits"], ("{0} {1} ({k})", "{2}"), False),
         (["Depot, Value (Rank)", "Visits"], ("{k}) {0} {1}", "{2}"), False),
         (["Value, Depot (Rank)", "Visits"], ("{1}: {k}. {0}", "{2}"), False),
@@ -1004,6 +1049,18 @@ def test_a_number_behind_the_same_letters_in_every_line_is_said_of_the_rows():
     assert lettered(zones, "Zone") == {0, 1, 2, 3, 4}
     assert not lettered(zones, "Zone", told="Zones: z1, z2, z3, z4 and z5.")
     assert lettered(zones, "Zone", told="Zones: Z1, Z2, Z33, Z4 and AZ5.") == {2, 4}
+
+
+@pytest.mark.parametrize("form", ["| {} |", "| {}", "{} |", "{}"])
+def test_an_amount_behind_letters_is_in_its_own_cell(form):
+    """The one before it may be written the same, in a column that a result has."""
+    held = [["1001", "3"], ["1009", "4"], ["1013", "9"]]
+    table = Table(["Order", "Value"], held, question="Value by Order")
+    lines = [[row[0], *[f"USD{k}"] * 2] for row, k in zip(held, (5, 7, 2), strict=True)]
+    text = "\n".join(
+        form.format(" | ".join(row)) for row in (["Order", "Value", "Fee"], ["---"] * 3, *lines)
+    )
+    assert [d.said for d in Results([table]).doubts(text)] == ["USD5", "USD7", "USD2"]
 
 
 def test_a_word_a_result_holds_is_its_own():
