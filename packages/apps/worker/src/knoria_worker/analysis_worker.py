@@ -786,7 +786,7 @@ def _questions() -> QuestionRunner:
 
 
 @cache
-def _turns() -> DynamoTurnReader:
+def _chat_turns() -> DynamoTurnReader:
     """The chat turns whose first question this worker begins (application.questions.ahead)."""
     return DynamoTurnReader(get_settings().table_name)
 
@@ -1856,7 +1856,7 @@ ACTIONS = {
     "document_publish": lambda: _documents().publish,
     "document_fail": lambda: _documents().fail,
     "ask": lambda: partial(ahead.ask, _questions()),
-    "ahead": lambda: partial(ahead.begin, _questions(), _turns()),
+    "ahead": lambda: partial(ahead.begin, _questions(), _chat_turns()),
     "wake": lambda: _questions().wake,
     "measure": lambda: _measure,
     "delete_project": lambda: _delete_project,
