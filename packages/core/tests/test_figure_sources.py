@@ -437,13 +437,21 @@ def test_presented_rows_do_not_certify_an_unverified_caption(title):
         assert set(written.splitlines()[-3:]) <= held
 
 
-@pytest.mark.parametrize("refs", [(), ("missing",), ("a", "missing"), ("a", "b"), ("b",)])
-def test_a_presentation_needs_one_declared_and_resolved_reference(refs):
+@pytest.mark.parametrize(
+    ("refs", "held"),
+    [
+        ((), False),
+        (("a", "missing"), False),
+        (("a", "b"), False),
+        (("missing",), True),
+        (("b",), True),
+    ],
+)
+def test_a_presentation_is_of_the_result_its_caption_names_among_those_cited(refs, held):
     a, b = _measurements()
     written = "Group 1 - temperature < 30\n\n" + show(source(["1235", "-765", "454"]))
-    assert any(
-        written[d.start : d.end].startswith("|") for d in _report(a, b, refs).doubts(written)
-    )
+    doubts = _report(a, b, refs).doubts(written)
+    assert any(written[d.start : d.end].startswith("|") for d in doubts) is held
 
 
 def test_a_different_cell_or_source_cannot_settle_a_presentation():
@@ -481,8 +489,9 @@ def test_a_different_cell_or_source_cannot_settle_a_presentation():
 def test_wrong_grouped_amount_with_all_the_right_digits_except_one_is_not_a_copy():
     a, b = _measurements()
     text = "Group 1 - temperature < 30\n\n" + show(a).replace("1234.56", "1,234.55")
+    # Each line is proved by itself: the two right ones stay beside it.
     held = {text[d.start : d.end] for d in _report(a, b).doubts(text)}
-    assert set(text.splitlines()[-3:]) <= held
+    assert held == {"| Cedar | 1,234.55 |"}
 
 
 def test_round_each_column_against_its_own_row_without_a_float_detour():

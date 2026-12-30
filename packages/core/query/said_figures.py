@@ -20,26 +20,45 @@ A row named for none of these is a doubt, as is one standing first with others t
 same value and are not named. So is a number said of a row that is another row's, a count said
 of a value that is another value's, and a number nothing holds: no cell, no count of rows,
 nothing the person, the definitions or the SQL say, and nothing one step of arithmetic gives
-from those said (a sum, a share, a change).
+from those said (a sum, a share, a change). A table is held to the one result it is of, and a
+line of it read back whole from there (written_tables) is right, however its writer put it.
+A small number is said of anything ("both stores"), but not of the rows in a column that no
+result has: there it is their place, where the heading says so, or what arithmetic gives of
+every line alike, or a doubt as any other.
 
 A doubt is not a verdict: the words are looked at again with the result's facts beside them
 (application.questions.agent_figures), and a description with no doubt costs nothing. What
-cannot be read is no doubt: a name the words translate, a date, a number within a word.
+cannot be read is no doubt: a name the words translate, a date, a number within a word but in
+such a column.
 """
 
+import math
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
-from decimal import ROUND_HALF_UP, Decimal, localcontext
-from functools import cached_property
-from itertools import groupby, pairwise
+from collections import Counter
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from decimal import Decimal, localcontext
+from functools import cached_property, lru_cache
+from itertools import combinations, groupby, pairwise
 from typing import Any, Literal, NamedTuple
 
+from core.query.caption_scope import (
+    Heading,
+    apart,
+    folded,
+    heading_of,
+    of_others,
+    rows_said,
+    scope_in,
+    scope_words,
+)
 from core.query.result_facts import empty, naming_columns, row_name
 from core.query.text_figures import (
+    MONEY,
     Number,
     calendar_spans,
+    exactly,
     named,
     numbers,
     shown_number,
@@ -47,8 +66,11 @@ from core.query.text_figures import (
     units,
     worked,
 )
+from core.query.written_tables import columns_of, place, read_back, says_places
 
 Kind = Literal["chosen", "tied", "paired", "counted", "unfounded"]
+# The kinds of doubt about a figure itself, not about why its row is named.
+FIGURES = frozenset({"paired", "unfounded"})
 # More rows than this named without a reason are a listing, not one called the highest.
 SINGLED_OUT = 5
 # A name and a number with no more letters than this beside them say it of that name ("7건").
@@ -70,6 +92,8 @@ class Table:
     # Only references already read by the writer can scope a table in its answer.
     reference: str = ""
     question: str = ""
+    # What computed it, whole: what its conditions compare (caption_scope).
+    sql: str = ""
 
     @cached_property
     def values(self) -> dict[int, dict[int, float]]:
@@ -82,6 +106,23 @@ class Table:
             if shown and all(k in shown or empty(c) for k, c in enumerate(cells)):
                 found[i] = shown
         return found
+
+    @cached_property
+    def exact(self) -> dict[int, dict[int, Decimal]]:
+        """`values` to their last digit."""
+        return {
+            i: {k: n for k in column if (n := exactly(self.rows[k][i])) is not None}
+            for i, column in self.values.items()
+        }
+
+    @cached_property
+    def names(self) -> dict[int, set[str]]:
+        """What each column that holds no numbers does hold."""
+        return {
+            i: {" ".join(str(row[i]).split()) for row in self.rows}
+            for i in range(len(self.columns))
+            if i not in self.values
+        }
 
     @cached_property
     def held(self) -> list[tuple[float, int]]:
@@ -155,6 +196,11 @@ class Table:
                     found += [abs(sum(among)), abs(sum(among) / len(among))]
         return sorted(found)
 
+    @cached_property
+    def asked_for(self) -> list[float]:
+        """The numbers its question says."""
+        return sizes(self.question)
+
     def name(self, row: int) -> str:
         return row_name(self.rows[row], self.naming) or ""
 
@@ -201,6 +247,9 @@ class _Unit:
     rows: list[list[int]]
     headings: tuple[str, ...] = ()
     verbatim: bool = False
+    # Of a line of a result's table: the columns no result has, if any, and where it starts.
+    nobodys: frozenset[int] = frozenset()
+    top: int = 0
 
 
 def _pointed(names: Sequence[tuple[int, int, str]], table: Table) -> list[int]:
@@ -275,6 +324,195 @@ def _read(text: str, tables: Sequence[Table]) -> list[_Unit]:
     return found
 
 
+# A number behind the letters of its cell ("USD1", "Q1"), which `numbers` takes for a word's.
+_LETTERED = re.compile(r"(\D*[A-Za-z_])(\d[\d,]*(?:\.\d+)?)(\D*)")
+# A quarter, a half or a week, said without its year; and what a column of dates is called by
+# what they are counted in: a number under it is a date.
+_PART_OF_YEAR = re.compile(r"Q[1-4]|H[12]|W[1-5]?\d", re.IGNORECASE)
+_DATES = re.compile(
+    "(?:년|월|일|주)차?|연도|년도|분기|시|年度?|月|日|時|四半期|週目?|year|quarter|month|week|day|hour"
+)
+
+
+def _marked(read: list[_Unit], tables: Sequence[Table], known: str) -> list[_Unit]:
+    """`read`, the lines of each table told which of its columns are nobody's (_nobodys). There
+    a number behind the same letters in every line is said of the rows as any other is, unless
+    the results or `known`, all else the writer read, have the cell as it stands."""
+    found: list[_Unit] = []
+    for headings, block in groupby(read, key=lambda u: u.headings):
+        units_in_block = list(block)
+        lines = [
+            (u, cells)
+            for u in units_in_block
+            if headings and not table_rule(u.said) and len(cells := _cells(u.said)) == len(headings)
+        ]
+        nobodys = _nobodys(headings, lines, tables, known) if lines else frozenset()
+        if not nobodys:
+            found += units_in_block
+            continue
+        behind = {u.start: list(u.numbers) for u in units_in_block}
+        for at in nobodys:
+            lettered = list(_lettered([(u, cells[at]) for u, cells in lines], at))
+            texts = [known, *(folded(text) for t in tables for text in t.words)] if lettered else ()
+            for unit, number in lettered:
+                word = folded(_words(unit, number))
+                if not any(_says(text, word) for text in texts):
+                    behind[unit.start].append(number)
+        found += [
+            replace(
+                u,
+                numbers=sorted(behind[u.start], key=lambda n: n.start),
+                nobodys=nobodys,
+                top=units_in_block[0].start,
+            )
+            for u in units_in_block
+        ]
+    return found
+
+
+def _says(text: str, word: str) -> bool:
+    return word in text and bool(named(text, [word]))
+
+
+@lru_cache(maxsize=64)
+def _said_beside(name: str, known: str) -> frozenset[str]:
+    """The numbers a text says beside a name ("목표 5건", "5 is the goal")."""
+    found = []
+    for m in re.finditer(re.escape(name), known) if name else ():
+        found += re.findall(r"(\d[\d.,]*)\D{0,9}$", known[max(0, m.start() - 24) : m.start()])
+        found += re.findall(r"^\D{0,9}(\d[\d.,]*)", known[m.end() : m.end() + 24])
+    return frozenset(each.rstrip(".,") for each in found)
+
+
+def _nobodys(
+    headings: tuple[str, ...],
+    lines: Sequence[tuple[_Unit, tuple[str, ...]]],
+    tables: Sequence[Table],
+    known: str,
+) -> frozenset[int]:
+    """The columns of a result's table that no result has: not by name, nor by what most of
+    their cells are; nor `known`, which has the cell in so many words ("5회 이상"), or its
+    number beside the heading ("목표 5건"); and that are no places and no dates. None of a
+    table with no column of a result's, nor a column whose cells say more than a figure
+    each."""
+    names = {folded(str(name)) for table in tables for name in table.columns}
+    theirs = {
+        at
+        for at, heading in enumerate(headings)
+        if any(apart(folded(heading), name) is not None for name in names)
+        or any(heading in table.words for table in tables)
+    }
+    if len(theirs) == len(headings):
+        return frozenset()
+    for table in tables:
+        if all(len(row) == len(table.columns) for row in table.rows):
+            theirs |= columns_of(table, headings, [cells for _, cells in lines], "").keys()
+    found = set()
+    for at in set(range(len(headings))) - theirs if theirs else ():
+        places = [place(cells[at]) for _, cells in lines if any(map(str.isdigit, cells[at]))]
+        if _DATES.fullmatch(folded(headings[at])) or (
+            says_places(headings[at]) and sum(map(bool, places)) * 2 > len(places)
+        ):
+            continue
+        given = _said_beside(folded(headings[at]), known)
+        held = [
+            not _by_itself(unit, n, cells[at])
+            or _words(unit, n).rstrip(" %") in given
+            or (any(map(str.isalpha, cells[at])) and _says(known, folded(cells[at])))
+            or _is_there(unit, n, theirs, tables)
+            for unit, cells in lines
+            for n in unit.numbers
+            if _cell_at(unit, n) == at
+        ]
+        if sum(held) * 2 <= len(held):
+            found.add(at)
+    return frozenset(found)
+
+
+def _by_itself(unit: _Unit, number: Number, cell: str) -> bool:
+    """Whether a cell is a figure: a number and no more than a unit."""
+    return _around(unit, number)[1] and len("".join(re.findall(r"[^\W\d_]+", cell))) <= A_UNIT
+
+
+def _is_there(
+    unit: _Unit, number: Number, theirs: Collection[int], tables: Sequence[Table]
+) -> bool:
+    """Whether a number is of its line's row, or of what its result was asked: of the rows
+    that have what the words name; or the one that has the most of the line's other figures
+    (`theirs`: the columns a result has); or any where the line says neither. A result of one
+    row goes by whatever is written before its figures ("50 미만", "기준 1")."""
+    beside = [n for n in unit.numbers if _cell_at(unit, n) in theirs]
+    for table, names in zip(tables, unit.names, strict=True):
+        rows = set(range(len(table.rows)))
+        if any(unit.names):
+            rows = (
+                rows.intersection(*(table.rows_of[name] for *_, name in names)) if names else set()
+            )
+        elif beside:
+            times = Counter(row for n in beside for row in table.holding(n))
+            rows = {row for row, many in times.items() if many == max(times.values())}
+        if table.holding(number).intersection(rows) or (rows and number.among(table.asked_for)):
+            return True
+        if len(rows) == len(table.rows) == 1 and _cell_at(unit, number) < min(theirs):
+            return True
+        # A month apart from its year is in the row's text.
+        whole = re.compile(rf"(?<!\d)0*{number.value:.0f}(?!\d)")
+        if len(rows) == 1:
+            texts = (str(c) for i, c in enumerate(table.rows[min(rows)]) if i not in table.values)
+            if any(map(whole.search, texts)):
+                return True
+    return False
+
+
+def _comes_to(unit: _Unit, number: Number, tables: Sequence[Table]) -> bool:
+    """Whether a number is what the rows come to that have what the words name, or all of them
+    where a line names none and is no row's (one has all its figures, or that number first);
+    of these, those that have what the heading names ("지연 건수"): how many they are, what
+    part of them all or of the line's, or the sum or the average of a column."""
+    beside = [n for n in unit.numbers if _cell_at(unit, n) not in unit.nobodys]
+    heading = unit.headings[_cell_at(unit, number)]
+    a_row = any(
+        len(beside) > 1 or beside[0].says(table.values.get(0, {}).get(row, math.inf))
+        for table in (tables if beside else ())
+        for row in set.intersection(*(table.holding(n) for n in beside))
+    )
+    for table, names in zip(tables, unit.names, strict=True):
+        if not table.whole or not (names or not (a_row or any(unit.names))):
+            continue
+        every = set(range(len(table.rows)))
+        all_of_it = every.intersection(*(table.rows_of[name] for *_, name in names))
+        kinds = named(heading, table.words)
+        rows = all_of_it.intersection(*(table.rows_of[name] for *_, name in kinds))
+        found = [float(len(rows))]
+        if number.percent:
+            wholes = [every, all_of_it] if kinds and all_of_it else [every]
+            found = [len(rows) / len(whole) * 100 for whole in wholes]
+        for column in table.values.values():
+            if held := [column[row] for row in rows if row in column]:
+                found += [sum(held), sum(held) / len(held)]
+        if any(map(number.says, found)):
+            return True
+    return False
+
+
+def _lettered(lines: Sequence[tuple[_Unit, str]], at: int) -> Iterator[tuple[_Unit, Number]]:
+    """The numbers of a column that stand behind letters, the same in every line. `lines`:
+    each with its cell `at`."""
+    said = [(unit, m) for unit, cell in lines if (m := _LETTERED.fullmatch(cell))]
+    if (
+        len(said) * 2 <= len(lines)
+        or len({(m[1], m[3]) for _, m in said}) > 1
+        or len({m[2] for _, m in said}) == 1
+        or all(_PART_OF_YEAR.fullmatch(m[0]) for _, m in said)
+    ):
+        return
+    for unit, m in said:
+        cells = [0, *(k.end() for k in _PIPE.finditer(unit.said))]
+        start = unit.said.index(m[0], cells[at + unit.said.lstrip().startswith("|")]) + unit.start
+        for number in numbers(m[2]):
+            yield unit, replace(number, start=start, end=start + len(m[0]))
+
+
 @dataclass(frozen=True)
 class Difference:
     base: Decimal
@@ -303,16 +541,23 @@ class Results:
     def given(self) -> list[float]:
         return sizes(f"{self.asked}\n{self.told}")
 
+    @cached_property
+    def known(self) -> str:
+        return folded(f"{self.asked}\n{self.told}")
+
     def doubts(self, text: str) -> list[Doubt]:
         """What `text` says of the results that they do not bear out (module doc), in the
         order it says them."""
         tables = [table for table in self.tables if table.rows]
         if not tables or not text.strip():
             return []
-        read = _read(text, tables)
+        read = _marked(_read(text, tables), tables, self.known)
+        cited = _citations(read, tables, text, self.section_sources)
+        written = _written(read, tables, cited, text)
         found = [
             *_singled_out(read, tables, self.asked),
-            *_of_another_row(read, tables, self.given, text, self.section_sources),
+            *_in_tables(written, tables),
+            *_of_another_row(read, tables, self.given, cited),
             *_of_another_value(read, tables, self.given),
         ]
         placed = {(each.start, each.said) for each in found}
@@ -321,7 +566,15 @@ class Results:
             for each in _held_by_nothing(read, tables, self.given, self.comparisons, text)
             if (each.start, each.said) not in placed
         ]
-        return sorted(found, key=lambda each: each.start)
+        # Whether a figure is this row's is settled where the whole line is read back.
+        doubted = {each.start for each in found}
+        proved = {
+            start for table in written for start in _proved(table, tables, doubted, self.asked)
+        }
+        return sorted(
+            (d for d in found if d.kind not in FIGURES or d.start not in proved),
+            key=lambda each: each.start,
+        )
 
     def worked_out(self, said: str, arithmetic: str) -> bool:
         """Whether `arithmetic`, in plain numbers the results or the rest hold, gives the
@@ -432,31 +685,26 @@ def _standing(table: Table, row: int) -> dict[str, Any]:
 # --- A number said of a row or of a value ------------------------------------------------
 
 
-def _of_another_row(
+def _citations(
     read: list[_Unit],
     tables: Sequence[Table],
-    given: list[float],
     text: str,
     section_sources: tuple[frozenset[str], ...],
-) -> Iterator[Doubt]:
-    """A number said of a row that it does not hold: another's, or, of a row written out in
-    a table or beside its name alone, any."""
+) -> dict[int, set[int]]:
+    """The results each unit's section cites, none of them known to be empty."""
     cuts = [m.start() for m in re.finditer("\n\x1e\n", text)]
-    cited: dict[int, set[int]] = {}
-    single: set[int] = set()
-    if len(section_sources) == len(cuts) + 1:
-        sources = [
-            {i for i, t in enumerate(tables) if t.reference and t.reference in refs}
-            for refs in section_sources
-        ]
-        for u in read:
-            section = bisect_left(cuts, u.start)
-            if section_sources[section] and any(t.reference for t in tables):
-                cited[u.start] = sources[section]
-                # An unknown second reference must not turn a mixed citation into a sole one.
-                if len(section_sources[section]) == len(sources[section]) == 1:
-                    single.add(u.start)
-    yield from _written_tables(read, tables, cited, single, text)
+    if len(section_sources) != len(cuts) + 1 or not any(t.reference for t in tables):
+        return {}
+    sources = [{i for i, t in enumerate(tables) if t.reference in refs} for refs in section_sources]
+    sections = {u.start: bisect_left(cuts, u.start) for u in read}
+    return {start: sources[k] for start, k in sections.items() if section_sources[k]}
+
+
+def _of_another_row(
+    read: list[_Unit], tables: Sequence[Table], given: list[float], cited: dict[int, set[int]]
+) -> Iterator[Doubt]:
+    """A number said of a row that it does not hold: another's, or, beside its name alone,
+    any."""
     for unit in read:
         if unit.headings or unit.said.lstrip().startswith("|"):
             continue
@@ -543,10 +791,6 @@ def _alone(unit: _Unit, t: int, number: Number) -> bool:
     return len(unit.numbers) == 1 and number in unit.numbers and len(rest) <= A_UNIT
 
 
-def _label(word: str) -> str:
-    return " ".join(word.casefold().replace("_", " ").split())
-
-
 def _roles(unit: _Unit, tables: Sequence[Table]) -> dict[Number, set[tuple[int, int]]]:
     """Explicit numeric headings, including short forms and pairs like 'Cost (position)'.
     An unrecognised heading leaves the usual check against the row's unused cells."""
@@ -556,18 +800,16 @@ def _roles(unit: _Unit, tables: Sequence[Table]) -> dict[Number, set[tuple[int, 
         # No reliable column alignment. Require review instead of pooling the cells.
         return {n: set() for n in unit.numbers}
     labels = {
-        (t, i): _label(name)
+        (t, i): folded(name)
         for t, table in enumerate(tables)
         for i, name in enumerate(table.columns)
     }
     by_cell: dict[int, list[Number]] = {}
-    first = int(unit.said.lstrip().startswith("|"))
     for n in unit.numbers:
-        cell = len(_PIPE.findall(unit.said, 0, n.start - unit.start)) - first
-        by_cell.setdefault(cell, []).append(n)
+        by_cell.setdefault(_cell_at(unit, n), []).append(n)
     roles = {}
     for cell, figures in by_cell.items():
-        heading = _label(unit.headings[cell])
+        heading = folded(unit.headings[cell])
         pair = re.fullmatch(r"(.+?)\s*\(([^()]+)\)", heading)
         if len(figures) == 2 and pair:
             heading, second = pair.groups()
@@ -587,6 +829,37 @@ def _roles(unit: _Unit, tables: Sequence[Table]) -> dict[Number, set[tuple[int, 
             for number in figures[:1] if pair else figures:
                 roles[number] = direct
     return roles
+
+
+def _cell_at(unit: _Unit, number: Number) -> int:
+    """Which cell of its line a number stands in."""
+    first = int(unit.said.lstrip().startswith("|"))
+    return len(_PIPE.findall(unit.said, 0, number.start - unit.start)) - first
+
+
+def _around(unit: _Unit, number: Number) -> tuple[str, bool]:
+    """What a number is written with in its cell, and whether it is the cell's only thing: a
+    name of the results' may stand beside it, or another number."""
+    pipes = [unit.start + m.start() for m in _PIPE.finditer(unit.said)]
+    start = max((at + 1 for at in pipes if at < number.start), default=unit.start)
+    end = min((at for at in pipes if at >= number.end), default=unit.end)
+    beside = [(a, b) for each in unit.names for a, b, _ in each if start <= a and b <= end]
+    beside += [(n.start, n.end) for n in unit.numbers if n is not number and start <= n.start < end]
+    left = max((b for _, b in beside if b <= number.start), default=start)
+    right = min((a for a, _ in beside if a >= number.end), default=end)
+    return unit.said[left - unit.start : right - unit.start].strip(" \t*`()[]"), not beside
+
+
+def _in_its_place(unit: _Unit, number: Number, row: int) -> bool:
+    """Whether a number is the row's place in the order given: written as one is, where the
+    heading says that places are. A figure nobody gave may run 1, 2, 3 as well ("1%", or 1
+    under 할인율). Beside a name or a figure, what the heading has in brackets says what it is."""
+    written, alone = _around(unit, number)
+    heading = unit.headings[_cell_at(unit, number)] if unit.headings else ""
+    if not alone:
+        heading = next(iter(re.findall(r"[(\uff08]([^()\uff08\uff09]+)[)\uff09]$", heading)), "")
+    said, dated = place(written), _DATES.fullmatch(folded(heading))
+    return said is not None and said.number == row + 1 and bool(dated or says_places(heading))
 
 
 class _RowCheck(NamedTuple):
@@ -635,17 +908,19 @@ def _row_checks(unit: _Unit, tables: Sequence[Table]) -> list[_RowCheck]:
         for heading, name in zip(unit.headings, cells, strict=False):
             if name in names:
                 indices = [
-                    i for i, column in enumerate(table.columns) if _label(column) == _label(heading)
+                    i for i, column in enumerate(table.columns) if folded(column) == folded(heading)
                 ]
                 if indices and not any(
                     row in table.words.get(name, {}).get(i, ()) for i in indices
                 ):
                     missing += 1
         available = {i: col[row] for i, col in table.values.items() if row in col}
-        place = True
+        first = True  # no place read in this line yet
         wrong = []
-        # Reserve the cells a heading names before matching figures without a heading.
-        for n in sorted(unit.numbers, key=lambda n: (n not in roles, n.half)):
+        # Reserve the cells a heading names before matching figures without a heading, and
+        # those before a place: it may be the same number.
+        placed = {n for n in unit.numbers if n not in roles and _in_its_place(unit, n, row)}
+        for n in sorted(unit.numbers, key=lambda n: (n not in roles, n in placed, n.half)):
             matches = (
                 i
                 for i, value in available.items()
@@ -653,47 +928,13 @@ def _row_checks(unit: _Unit, tables: Sequence[Table]) -> list[_RowCheck]:
             )
             if (column := next(matches, None)) is not None:
                 del available[column]
-            elif n not in roles and place and matches_value(n, row + 1):
-                place = False
+            elif first and n in placed:
+                first = False
             else:
                 wrong.append(n)
         return missing, wrong
 
     return [_RowCheck(t, row, *check(t, row)) for t, rows in enumerate(unit.rows) for row in rows]
-
-
-def _scope_words(text: str) -> list[str]:
-    # Compare the complete label, including comparison operators and signs.
-    # A number elsewhere in the question is not by itself a scope.
-    return re.findall(r"[<>]=?|[≤≥%+-]|\d+(?:\.\d+)?|[^\W\d_]+", _label(text))
-
-
-def _scope_in(heading: str, question: str) -> bool:
-    """Match the whole caption, starting at a token boundary. An abbreviated
-    label may omit spacing or a grammatical ending, never a sign or a digit."""
-    if not 1 < len(heading) <= 240 or not any(c.isalnum() for c in heading):
-        return False
-    phrase = _scope_words(heading)
-    words = _scope_words(question)
-
-    def at(start: int) -> bool:
-        for token in phrase:
-            if start == len(words):
-                return False
-            word = words[start]
-            start += 1
-            if word == token:
-                continue
-            if not "\u3040" <= token[-1] <= "\ud7a3":
-                return False
-            while start < len(words) and len(word) < len(token) and token.startswith(word):
-                word += words[start]
-                start += 1
-            if not word.startswith(token):
-                return False
-        return True
-
-    return bool(phrase) and any(at(i) for i in range(len(words)))
 
 
 def _caption_phrases(caption: str) -> list[str]:
@@ -708,7 +949,7 @@ def _caption_sources(caption: str, tables: Sequence[Table]) -> set[int]:
     """A heading can narrow a section which cites several results. Resolve
     numbered headings without treating their list number as a data condition."""
     for phrase in dict.fromkeys(_caption_phrases(caption)):
-        found = {i for i, t in enumerate(tables) if t.question and _scope_in(phrase, t.question)}
+        found = {i for i, t in enumerate(tables) if t.question and scope_in(phrase, t.question)}
         if found and len(found) < len(tables):
             return found
     return set()
@@ -721,12 +962,7 @@ def _beside(unit: _Unit, tables: Sequence[Table], cited: set[int]) -> bool:
     if len(unit.headings) != 3 or len(unit.numbers) != 2:
         return False
     left, right = unit.numbers
-    if any(
-        len(_PIPE.findall(unit.said, 0, n.start - unit.start))
-        - int(unit.said.lstrip().startswith("|"))
-        != i
-        for i, n in enumerate((left, right), 1)
-    ):
+    if [_cell_at(unit, n) for n in (left, right)] != [1, 2]:
         return False
     cells = _cells(unit.said)
     if len(cells) != 3:
@@ -738,16 +974,16 @@ def _beside(unit: _Unit, tables: Sequence[Table], cited: set[int]) -> bool:
         if (not cited or i in cited)
         and len(t.columns) == 2
         and 1 in t.values
-        and _label(t.columns[0]) == _label(unit.headings[0])
+        and folded(t.columns[0]) == folded(unit.headings[0])
     ]
     if len(eligible) != 2 or any(len(t.words.get(key, {}).get(0, ())) != 1 for t in eligible):
         return False
-    labels = [_label(t.columns[1]) for t in eligible]
-    headings = [_label(h) for h in unit.headings[1:]]
+    labels = [folded(t.columns[1]) for t in eligible]
+    headings = [folded(h) for h in unit.headings[1:]]
     scopes = [h.removesuffix(" " + labels[0]) for h in headings]
     # An elliptical follow-up may repeat only the bound. The part left out must
     # be common to both labels and stated by the other source.
-    anchors = [_scope_words(scope) for scope in scopes]
+    anchors = [scope_words(scope) for scope in scopes]
     shared = 0
     for x, y in zip(*anchors, strict=False):
         if x != y or not x.isalpha():
@@ -759,14 +995,14 @@ def _beside(unit: _Unit, tables: Sequence[Table], cited: set[int]) -> bool:
         if labels[0] != labels[1]:
             options = [i for i, label in enumerate(labels) if title == label]
         else:
-            options = [i for i, t in enumerate(eligible) if _scope_in(scopes[side], t.question)]
+            options = [i for i, t in enumerate(eligible) if scope_in(scopes[side], t.question)]
             rest = anchors[side][shared:]
             if not options and shared and rest and rest[0].isdigit():
                 options = [
                     i
                     for i, t in enumerate(eligible)
-                    if _scope_in(scopes[1 - side], eligible[1 - i].question)
-                    and _scope_in(" ".join(rest), t.question)
+                    if scope_in(scopes[1 - side], eligible[1 - i].question)
+                    and scope_in(" ".join(rest), t.question)
                 ]
         if len(options) != 1 or options[0] in used:
             return False
@@ -828,61 +1064,6 @@ def _complete_copy(table: Table, headings: tuple[str, ...], block: Sequence[_Uni
     return True
 
 
-def _displayed_decimal(cell: str, raw: str) -> bool:
-    """Prove an ordinary decimal display at its stated precision, without float tolerance."""
-    if (
-        len(raw) > 80
-        or len(cell) > 110
-        or not re.fullmatch(r"-?(?:0|[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*)(?:\.[0-9]+)?", cell)
-    ):
-        return False
-    shown = cell.replace(",", "")
-    if shown == raw:
-        return True
-    if not re.fullmatch(r"-?(?:0|[1-9][0-9]*)\.[0-9]+", raw):
-        return False
-    places = len(shown.partition(".")[2])
-    if places >= len(raw.partition(".")[2]):
-        return False
-    with localcontext() as context:
-        context.rounding = ROUND_HALF_UP
-        return format(Decimal(raw), f".{places}f") == shown
-
-
-def _presented_rows(
-    table: Table, source: int, headings: tuple[str, ...], block: Sequence[_Unit]
-) -> bool:
-    """Every cited row must appear once, even after sorting or rounding.
-    Require a unique text key on every line and compare each cell in its original column."""
-    if (
-        not table.whole
-        or not table.question
-        or headings != tuple(table.columns)
-        or len(set(map(_label, headings))) != len(headings)
-        or len(block) != len(table.rows) + 1
-        or not table_rule(block[0].said)
-        or len(_cells(block[0].said)) != len(headings)
-    ):
-        return False
-    seen: set[int] = set()
-    for line in block[1:]:
-        pointed = line.rows[source]
-        if len(pointed) != 1 or pointed[0] in seen:
-            return False
-        seen.add(pointed[0])
-        row = table.rows[pointed[0]]
-        cells = _cells(line.said)
-        if len(cells) != len(headings) or len(row) != len(cells):
-            return False
-        for i, (cell, value) in enumerate(zip(cells, row, strict=True)):
-            if value is None:
-                return False
-            raw = str(value).strip()
-            if cell != raw and (i not in table.values or not _displayed_decimal(cell, raw)):
-                return False
-    return True
-
-
 def _without_ordinal(caption: str, tables: Sequence[Table]) -> str:
     for separator in (") ", " - ", " \u2013 ", " \u2014 "):
         prefix, sep, rest = caption.partition(separator)
@@ -898,26 +1079,6 @@ def _without_ordinal(caption: str, tables: Sequence[Table]) -> str:
     return caption
 
 
-def _confirms_source(caption: str, source: int, tables: Sequence[Table]) -> bool:
-    """Require the same field, bounds and operators in exactly one cited question."""
-
-    def normalize(words: str) -> str:
-        return words.replace("≤", "<=").replace("≥", ">=")
-
-    condition = normalize(_without_ordinal(caption, tables))
-    if not any(c.isalpha() for c in condition) or not any(c.isdecimal() for c in condition):
-        return False
-    # A matching prefix alone might drop a percent sign or a second bound.
-    limits = r"\d+(?:\.\d+)?|[<>]=?|[+%!=≠\u2212-]"
-    question = normalize(tables[source].question)
-    if re.findall(limits, question) != re.findall(limits, condition):
-        return False
-    return all(
-        _scope_in(condition, normalize(table.question)) == (i == source)
-        for i, table in enumerate(tables)
-    )
-
-
 def _opposed_caption(caption: str, source: int, tables: Sequence[Table]) -> bool:
     """Test only explicit conditions. A list number never selects a source."""
     rest = _without_ordinal(caption, tables)
@@ -930,11 +1091,11 @@ def _opposed_caption(caption: str, source: int, tables: Sequence[Table]) -> bool
     # bound fixed. Neither translate comparison words nor guess among filters.
     question = tables[source].question.replace("≤", "<=").replace("≥", ">=")
     operators = {"<", ">", "<=", ">="}
-    expected = [w for w in _scope_words(question) if w in operators]
+    expected = [w for w in scope_words(question) if w in operators]
     if len(expected) != 1:
         return False
     for phrase in _caption_phrases(caption):
-        label = _scope_words(phrase.replace("≤", "<=").replace("≥", ">="))
+        label = scope_words(phrase.replace("≤", "<=").replace("≥", ">="))
         comparisons = [i for i, word in enumerate(label) if word in operators]
         if len(comparisons) != 1:
             continue
@@ -946,23 +1107,48 @@ def _opposed_caption(caption: str, source: int, tables: Sequence[Table]) -> bool
             bound += 1
         if bound < len(label) and label[bound][0].isdecimal():
             label[at] = expected[0]
-            if _scope_in(" ".join(label), question):
+            if scope_in(" ".join(label), question):
                 return True
     return False
 
 
-def _written_tables(
-    read: list[_Unit],
-    tables: Sequence[Table],
-    citations: dict[int, set[int]],
-    single: set[int],
-    text: str,
-) -> Iterator[Doubt]:
-    """Check a Markdown table as a unit. Never choose a new source for each cell."""
+@dataclass(frozen=True)
+class _WrittenTable:
+    """A Markdown table of the words, checked as a unit: never by a new source for each
+    cell."""
+
+    title: _Unit | None
+    caption: str
+    over: tuple[str, ...]  # the headings farther above (_over)
+    headings: tuple[str, ...]
+    units: list[_Unit]
+    lines: list[_Unit]  # those saying a number of a row
+    cited: set[int]
+    known: bool  # whether its section cites anything
+    named: set[int]  # the results its caption says word for word
+    copied: bool
+    uncertain: bool
+
+    @property
+    def allowed(self) -> set[int]:
+        return self.named & self.cited if self.named and self.cited else self.named or self.cited
+
+    @property
+    def uncited(self) -> bool:
+        """Its section cites something else than these results."""
+        return self.known and not self.cited
+
+
+def _written(
+    read: list[_Unit], tables: Sequence[Table], citations: dict[int, set[int]], text: str
+) -> list[_WrittenTable]:
     title: _Unit | None = None
+    top = 0  # where the header of the next table stands
+    found = []
     for headings, block in groupby(read, key=lambda u: u.headings):
         units_in_block = list(block)
         if not headings:
+            top = units_in_block[-1].start
             # The non-table line immediately before a Markdown header may
             # identify the scope by a literal condition in the original ask.
             title = None
@@ -981,26 +1167,16 @@ def _written_tables(
         ]
         if not lines:
             continue
+        above = title if headings else None
+        caption = folded(above.said.strip("*# ")) if above else ""
+        named = _caption_sources(caption, tables)
         cited = citations.get(lines[0].start, set())
-        caption = _label(title.said.strip("*# ")) if title and headings else ""
-        named = (
-            _caption_sources(caption, tables) if headings and caption and len(tables) > 1 else set()
+        copied = bool(
+            caption
+            and len(cited) == 1
+            and _complete_copy(tables[next(iter(cited))], headings, units_in_block)
         )
-        allowed = named & cited if named and cited else named or cited
-        # A contradictory heading on an exact copy needs correction itself.
-        # Reviewing each of the correct rows cannot repair that heading.
-        copied = False
-        if title and caption and len(cited) == 1:
-            source = next(iter(cited))
-            table = tables[source]
-            copied = _complete_copy(table, headings, units_in_block)
-            if copied and (
-                (named and not allowed) or (not named and _opposed_caption(caption, source, tables))
-            ):
-                facts = {"candidates": [{"question": table.question[:300]}]}
-                yield Doubt(title.start, title.end, "paired", title.said, facts)
-                allowed = cited
-        literal = set(re.findall(r"\d+(?:\.\d+)?", caption)) if caption else set()
+        literal = set(re.findall(r"\d+(?:\.\d+)?", caption))
         # A number also occurs in captions about the length of a result,
         # or in a sentence explaining two totals. Only a competing table
         # with the same columns can supply the wrong version of these rows.
@@ -1009,30 +1185,120 @@ def _written_tables(
             not named
             and not copied
             and literal
-            and len(tables) > 1
             and any(
                 tables[i].columns == other.columns
                 and i != j
                 and literal.intersection(
-                    _scope_words(tables[i].question) + _scope_words(other.question)
+                    scope_words(tables[i].question) + scope_words(other.question)
                 )
                 for i in sources
                 for j, other in enumerate(tables)
             )
         )
-        # Reordering and rounding can settle a number only when the caption
-        # independently identifies the same source. A list number cannot.
-        if uncertain and lines[0].start in single:
-            source = next(iter(cited))
-            if _confirms_source(caption, source, tables) and _presented_rows(
-                tables[source], source, headings, units_in_block
-            ):
-                uncertain = False
-        conflict = (
-            uncertain
-            or (lines[0].start in citations and not cited)
-            or bool(named and cited and not allowed)
+        found.append(
+            _WrittenTable(
+                above,
+                caption,
+                _over(text[text.rfind("\x1e", 0, top) + 1 : top]) if headings else (),
+                headings,
+                units_in_block,
+                lines,
+                cited,
+                lines[0].start in citations,
+                named,
+                copied,
+                uncertain,
+            )
         )
+    return found
+
+
+def _over(before: str) -> tuple[str, ...]:
+    """The headings a table stands under, but for the line right above it: each ranks higher
+    than the ones below it. `before`: its section, up to its header."""
+    lines = [line for line in before.split("\n") if line.strip()]
+    found: list[str] = []
+    for line in reversed(lines):
+        if _rank(line) < _rank(found[-1] if found else lines[-1]):
+            found.append(line)
+    return tuple(found)
+
+
+def _rank(line: str) -> int:
+    """How high a line stands as a heading: by its marks, next a line in bold, last any."""
+    if marks := re.match(r"\s*(#{1,6})\s", line):
+        return len(marks[1])
+    return 7 if re.fullmatch(r"\s*\*\*[^*]+\*\*:?\s*", line) else 8
+
+
+def _source(
+    written: _WrittenTable, tables: Sequence[Table], shown: int, asked: str
+) -> Heading | None:
+    """The one result a table is of: the one its section or its caption leaves, and where
+    the caption could be another's too, the one it says itself."""
+    if written.uncertain or (written.named and re.search(r"\d", written.caption)):
+        said = heading_of(written.caption, tables, shown)
+        return said if said and said.source in (written.cited or {said.source}) else None
+    only = written.allowed or set(range(len(tables)))
+    if len(only) != 1:
+        return None
+    [source] = only
+    counted = rows_said(written.caption, written.headings, tables[source], tables, shown, asked)
+    return None if counted is None else Heading(source, counted)
+
+
+def _proved(
+    written: _WrittenTable, tables: Sequence[Table], doubted: set[int], asked: str
+) -> set[int]:
+    """Where the lines stand that are read back whole from the result the table is of. Rows
+    it does not show have to be told of, or it would be taken for all of them."""
+    lines = written.units[1:]
+    if (
+        written.uncited
+        or not table_rule(written.units[0].said)
+        or not doubted.intersection(u.start for u in lines)
+        or not (of := _source(written, tables, sum(any(u.rows) for u in lines), asked))
+        or any(of_others(each, tables[of.source], tables, asked) for each in written.over)
+        or _of_other_rows(written, of.source, tables[of.source])
+    ):
+        return set()
+    cells = [_cells(u.said) for u in lines]
+    back = read_back(tables[of.source], written.headings, cells, written.caption, of.counted)
+    return {lines[n].start for n in back.lines} if back.told else set()
+
+
+def _of_other_rows(written: _WrittenTable, source: int, table: Table) -> bool:
+    """Whether a heading above the lines says what the result holds and none of their rows
+    has, another region's name over a region's; or, where rows are left out, what several rows
+    have and not all of these."""
+    shown = {row for unit in written.lines for row in unit.rows[source]}
+    for heading in (*([written.title.said] if written.title else []), *written.over):
+        held = [table.rows_of[name] for *_, name in named(heading, table.words)]
+        others = shown.difference(*held)
+        a_part = len(shown) < len(table.rows) and any(len(rows) > 1 for rows in held)
+        if held and others and (a_part or others == shown):
+            return True
+    return False
+
+
+def _in_tables(found: list[_WrittenTable], tables: Sequence[Table]) -> Iterator[Doubt]:
+    """A number a table's line gives a row that it does not hold in the result the table is
+    of; every number of a line, when no result is said to be the one."""
+    for written in found:
+        title, headings, lines = written.title, written.headings, written.lines
+        cited, named, allowed = written.cited, written.named, written.allowed
+        # A contradictory heading on an exact copy needs correction itself.
+        # Reviewing each of the correct rows cannot repair that heading.
+        if title and written.copied:
+            source = next(iter(cited))
+            table = tables[source]
+            if (named and not allowed) or (
+                not named and _opposed_caption(written.caption, source, tables)
+            ):
+                facts = {"candidates": [{"question": table.question[:300]}]}
+                yield Doubt(title.start, title.end, "paired", title.said, facts)
+                allowed = cited
+        conflict = written.uncertain or written.uncited or bool(named and cited and not allowed)
         rows = [
             (u, _row_checks(u, tables))
             for u in lines
@@ -1064,7 +1330,7 @@ def _written_tables(
             if (
                 len(tables) > 1
                 and (allowed or conflict)
-                and not (unit.start in citations and not cited)
+                and not written.uncited
                 and any(c.matches for c in choices)
                 and (conflict or not any(c.source in allowed and c.matches for c in choices))
             ):
@@ -1240,13 +1506,12 @@ def _difference_in_context(
 
 
 # Only explicit, attached monetary units. Never assume an exchange rate between them.
-_CURRENCY = re.compile(r"\s*(USD|EUR|KRW|JPY|CNY|GBP|CAD|AUD|원|円|달러)(?![a-zA-Z])")
-_CODES = {"원": "KRW", "円": "JPY", "달러": "USD"}
+_CURRENCY = re.compile(rf"\s*({'|'.join(mark for mark in MONEY if mark.isalpha())})(?![a-zA-Z])")
 
 
 def _currency(unit: _Unit, number: Number) -> str | None:
     suffix = _CURRENCY.match(unit.said, number.end - unit.start)
-    return _CODES.get(suffix[1], suffix[1]) if suffix else None
+    return next(iter(MONEY[suffix[1]])) if suffix else None
 
 
 def _compatible(number: Number, near: list[Number], currencies: dict[int, str]) -> list[Number]:
@@ -1304,6 +1569,7 @@ def _held_by_nothing(
         Number(start=0, end=0, value=n, half=0.5, plain=n) for table in tables for n in table.totals
     ]
     borne = [[n for n in unit.numbers if _borne(n, tables, given)] for unit in read]
+    worked = _worked_out(read, borne, tables)
     for at, unit in enumerate(read):
         if unit.verbatim:
             continue
@@ -1315,8 +1581,10 @@ def _held_by_nothing(
         }
         near = [n for each in borne[max(0, at - 1) : at + 2] for n in each]
         rows = [(table, r) for table, each in zip(tables, unit.rows, strict=True) for r in each]
+        # Of a line that names its row _in_tables has asked already.
+        nobodys = frozenset() if rows else unit.nobodys
         for number in unit.numbers:
-            if not _wrong_subtraction(unit, number) and (
+            known = not _wrong_subtraction(unit, number) and (
                 number.small
                 or number in borne[at]
                 or _a_year(unit, number)
@@ -1324,10 +1592,60 @@ def _held_by_nothing(
                 or _computed(number, _compatible(number, near, currencies))
                 or _difference_in_context(read, at, number, pairs, text)
                 or (number.percent and (_computed(number, counts) or _a_share(number, rows)))
-            ):
-                continue
-            words = _words(unit, number)
-            yield Doubt(unit.start, unit.end, "unfounded", words, {"number": words})
+            )
+            if known and nobodys and _cell_at(unit, number) in nobodys:
+                known = (
+                    number.start in worked
+                    or _a_year(unit, number)
+                    or _comes_to(unit, number, tables)
+                )
+            if not known:
+                words = _words(unit, number)
+                yield Doubt(unit.start, unit.end, "unfounded", words, {"number": words})
+
+
+def _worked_out(read: list[_Unit], borne: list[list[Number]], tables: Sequence[Table]) -> set[int]:
+    """Where the numbers stand, of columns nobody has, that arithmetic gives in one way for
+    their whole column, or for five in six of it: from the same two cells of the line and
+    those beside it, as a share of a column's sum, a sum of the line's own, or one that grows
+    downwards. A few small numbers give another by chance, and most of a short column too."""
+    totals = [sum(column.values()) for t in tables if t.whole for column in t.values.values()]
+    columns: dict[tuple[int, int], list[tuple[int, Number]]] = {}
+    for at, unit in enumerate(read):
+        for n in unit.numbers if unit.nobodys else ():
+            if (cell := _cell_at(unit, n)) in unit.nobodys:
+                columns.setdefault((unit.top, cell), []).append((at, n))
+    found: set[int] = set()
+    for (_, cell), numbers_of in columns.items():
+        if all(any(read[at].rows) for at, _ in numbers_of):
+            continue
+        ways: dict[Any, set[int]] = {}
+        for at, n in numbers_of:
+            near = {
+                (k - at, _cell_at(read[k], m)): m
+                for k in range(at - 1, min(at + 2, len(read)))
+                for m in borne[k]
+                if _cell_at(read[k], m) not in read[k].nobodys
+            }
+            own = [(where, m) for where, m in near.items() if not where[0]]
+            above = sum(m.value for m in read[at - 1].numbers if _cell_at(read[at - 1], m) == cell)
+            said = [pair for pair in combinations(near, 2) if _computed(n, [near[k] for k in pair])]
+            said += [("down", where) for where, m in own if n.says(above + m.value)]
+            said += [
+                ("share", where, k)
+                for where, m in own
+                for k, total in enumerate(totals)
+                if total and n.says(m.value / total * 100)
+            ]
+            said += [
+                ("across", i, k)
+                for i, k in combinations(range(len(own)), 2)
+                if n.says(sum(m.value for _, m in own[i : k + 1]))
+            ]
+            for way in said:
+                ways.setdefault(way, set()).add(n.start)
+        found |= {n for each in ways.values() if len(each) * 6 >= len(numbers_of) * 5 for n in each}
+    return found
 
 
 def _known(number: Number, tables: Sequence[Table], given: list[float]) -> bool:

@@ -1,9 +1,14 @@
 """The numbers a text says and what it says together (core.query.text_figures)."""
 
+from decimal import Decimal
+
 import pytest
 
 from core.query.text_figures import (
+    amount,
     calendar_spans,
+    currency,
+    exactly,
     named,
     numbers,
     shown_number,
@@ -86,3 +91,116 @@ def test_a_cell_is_the_number_it_shows(cell, value):
 @pytest.mark.parametrize("cell", [None, "", "-", "$", "SP04", "2024-01-05", True, "3 days"])
 def test_a_cell_that_shows_other_text_is_no_number(cell):
     assert shown_number(cell) is None
+
+
+@pytest.mark.parametrize(
+    ("cell", "digits"),
+    [
+        ("$1,220.85", "1220.85"),
+        ("34.42%", "34.42"),
+        ("\u22123.10", "-3.10"),
+        ("- $3.10", "-3.10"),
+        ("9" * 80, "9" * 80),
+        ("1.2345E7", "12345000"),
+        (0.1, "0.1"),
+        ("1000000000000000.014", "1000000000000000.014"),
+    ],
+)
+def test_a_cell_s_number_is_read_to_its_last_digit(cell, digits):
+    assert exactly(cell) == Decimal(digits)
+
+
+@pytest.mark.parametrize("cell", [None, "-", "3 days", "9" * 81])
+def test_a_cell_with_no_number_to_read_exactly(cell):
+    assert exactly(cell) is None
+
+
+@pytest.mark.parametrize(
+    ("cell", "held", "shown"),
+    [
+        ("1,234.50", "1234.5", True),
+        ("1,235", "1234.5", True),
+        ("1,234", "1234.5", False),
+        ("1234.5", "1234.5", True),
+        ("-1,235", "-1234.5", True),
+        ("1,234.5", "-1234.5", False),
+        ("+3", "3", True),
+        ("+3", "-3", False),
+        ("-0.0", "-0.04", True),
+        ("0.0", "-0.04", False),
+        ("-0", "0", False),
+        ("1.2만", "12345", True),
+        ("1.3만", "12345", False),
+        ("1.2M", "1234567", True),
+        ("5천만 원", "50000000", True),
+        ("0.5", "0.45", True),
+        ("0.5", "1E+200", False),
+    ],
+)
+def test_an_amount_shows_what_rounds_to_its_digits(cell, held, shown):
+    assert amount(cell).shows(Decimal(held)) is shown
+
+
+@pytest.mark.parametrize(
+    ("cell", "unit", "percent"),
+    [
+        ("$5", "$", False),
+        ("-$5", "$", False),
+        ("$-5", "$", False),
+        ("US$5", "US$", False),
+        ("A$5", "A$", False),
+        ("\u20a95", "\u20a9", False),
+        ("\u20ac5", "\u20ac", False),
+        ("\u00a35", "\u00a3", False),
+        ("\u00a55", "\u00a5", False),
+        ("USD 5", "USD", False),
+        ("5 USD", "USD", False),
+        ("5원", "원", False),
+        ("5만 원", "원", False),
+        ("5건", "건", False),
+        ("5" * 110, "", False),
+        ("5 days", "days", False),
+        ("5%", "", True),
+        ("5\uff05", "", True),
+        ("5", "", False),
+    ],
+)
+def test_an_amount_keeps_the_unit_it_is_written_with(cell, unit, percent):
+    found = amount(cell)
+    assert (found.unit, found.percent) == (unit, percent)
+
+
+@pytest.mark.parametrize(
+    "cell",
+    [
+        *("", "-", "약 5", "5 (1)", "05", "01,235", "12,35", "1234,567", "$5 USD", "--5"),
+        *("-$-5", "1억 2,000만", "5/6", "3 days late", "abc 5", "AB 5", "ABCD 5", "5" * 111),
+    ],
+)
+def test_what_is_no_amount_alone_is_read_as_none(cell):
+    assert amount(cell) is None
+
+
+@pytest.mark.parametrize(
+    ("cell", "value"),
+    [
+        *(("-$5", -5), ("\u2212$5", -5), ("- $5", -5), ("+$5", 5), ("$5", 5), ("$ 5", 5)),
+        *(("$-5", -5), ("$\u22125", -5), ("$ -5", -5), ("$- 5", -5), ("$+5", 5), ("USD -5", -5)),
+    ],
+)
+def test_the_sign_of_an_amount_stands_before_its_currency_or_behind(cell, value):
+    assert amount(cell).value == value
+
+
+def test_a_name_says_a_currency_by_a_mark_of_its_own():
+    assert currency("금액(원)") == currency("Amount, KRW") == currency("\u20a9") == {"KRW"}
+    assert currency("Value ($)") == currency("Value US$") == currency("value (usd)") == {"USD"}
+    assert currency("\u00a5") == {"JPY", "CNY"}
+    # Another dollar is not the US one, nor any that a bare sign may stand for.
+    assert currency("Value (A$)") == currency("value (a$)") == {"A$"}
+    for none in ("회원 수", "Amount", "금액(원/달러)", "\u20a9 or $", ""):
+        assert currency(none) == set()
+    for code in ("USD", "EUR", "KRW", "JPY", "CNY", "GBP", "CAD", "AUD"):
+        assert currency(f"Value {code}") == {code}
+    marks = {"\u20ac": "EUR", "\u00a3": "GBP", "円": "JPY", "달러": "USD", "$": "USD"}
+    assert {mark: currency(f"({mark})") for mark in marks} == {m: {c} for m, c in marks.items()}
