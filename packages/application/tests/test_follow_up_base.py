@@ -25,9 +25,9 @@ from core.query.explored import Explored, Held, Learned, Premise
 from core.query.firewall import EVERYTHING
 from core.query.spec import (
     Clarification,
-    ColumnRef,
     Condition,
     Dimension,
+    GivenColumn,
     GivenIn,
     Measure,
     Option,
@@ -136,7 +136,7 @@ def test_a_month_presented_after_its_figure_is_edited_from_its_sql_too():
 def test_the_spec_it_edits_is_the_one_its_writer_wrote_in_whatever_unit_its_figures_were_given():
     """The code gave the takings in dollars by what a document says: its writer is shown none of
     that, and nothing of an edit is held to it; the number of cents it compares stays."""
-    till = ColumnRef(table="shop.till", column="taken")
+    till = GivenColumn(table="shop.till", column="taken")
     turn_ = GivenIn(columns=[till], op="/", by=100)
     taken = Measure(table="shop.till", aggregation="sum", column="taken", label="Taken")
     ranges = Dimension(table="shop.till", column="taken", label="Size", bins=[10])
