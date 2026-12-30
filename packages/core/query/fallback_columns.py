@@ -76,10 +76,11 @@ def _names(question: str, spec: QuerySpec | None) -> frozenset[str]:
 
 
 @contextmanager
-def clarified_outputs(question: str, spec: QuerySpec | None) -> Iterator[None]:
-    token = _clarified.set(_names(question, spec))
+def clarified_outputs(question: str, spec: QuerySpec | None) -> Iterator[frozenset[str]]:
+    names = _names(question, spec)
+    token = _clarified.set(names)
     try:
-        yield
+        yield names
     finally:
         _clarified.reset(token)
 

@@ -26,7 +26,7 @@ from core.query.spec import (
     QuerySpec,
     TermRef,
 )
-from core.query.words import contained_term, is_word_of
+from core.query.words import contained_term, in_another_number, is_word_of
 
 # A probe past this many distinct values is not read whole: the answer stands as compiled
 # (the term as a word), never a reading of part of the values.
@@ -162,13 +162,20 @@ def _probed(
     spec: QuerySpec, at: tuple[int | None, int], c: Condition, run: RunSpec
 ) -> list[list[str | None]] | None:
     """The distinct values of the condition's column over the answer's rows (the spec
-    without the condition, broken down by the column): their rows, None when not read."""
+    without the condition, broken down by the column): their rows, None when not read. A
+    condition read by a relationship from the rows counted (`via`) is read by it from them,
+    as the spec's others are: of its own table alone there is no such way."""
     m, i = at
     taken = _with(spec, (m, i), None)
+    counted = Measure(table=c.table, aggregation="count", label="n")
+    if c.via:
+        figures = taken.measures if m is None else [taken.measures[m]]
+        own = next((x for x in figures if x.derive is None), None)
+        counted = own.model_copy(update={"label": "n", "filters": []}) if own else counted
     probe = taken.model_copy(
         update={
-            "measures": [Measure(table=c.table, aggregation="count", label="n")],
-            "dimensions": [Dimension(table=c.table, column=c.column, label="v")],
+            "measures": [counted],
+            "dimensions": [Dimension(table=c.table, column=c.column, via=c.via, label="v")],
             "top": None,
             "offset": 0,
             "compare": [],
@@ -183,10 +190,14 @@ def _probed(
 
 def _held(rows: list[list[str | None]], term: str) -> tuple[list[str], list[str]]:
     """The values holding `term` (whatever its case), and those of them holding it as a
-    word."""
+    word. Where some do, a longer number with its digits in it is another one, never a reading
+    of it (bay 12, of a question of bay 2)."""
     values = sorted({str(r[0]) for r in rows if r and r[0] is not None})
     held = [v for v in values if term in v.lower()]
-    return held, [v for v in held if is_word_of(term, v)]
+    words = [v for v in held if is_word_of(term, v)]
+    if words:
+        held = [v for v in held if not in_another_number(term, v)]
+    return held, words
 
 
 def fragment_values(

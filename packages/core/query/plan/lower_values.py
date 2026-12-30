@@ -195,11 +195,11 @@ def compare(p: BoundPredicate, ref: exp.Expr) -> exp.Expr:
         # A text's containment whatever its letters' case: '%Diabetes%' read "... type 2
         # diabetes mellitus" too. One term contained (%term%) is that term as
         # a word (query/words.py): not "Prediabetes". An exact value (=, in) stays exact.
-        from core.query.words import bounded, contained_term, word_pattern
+        from core.query.words import by_pattern, contained_term, word_pattern
 
         text = exp.Lower(this=cast(ref, "VARCHAR"))
         term = contained_term(p.values[0])
-        if term is not None and bounded(term):
+        if term is not None and by_pattern(term):
             return exp.RegexpLike(this=text, expression=string(word_pattern(term)))
         return exp.Like(this=text, expression=exp.Lower(this=string(p.values[0])))
     if p.op == "in" or (p.op == "=" and len(p.values) > 1):

@@ -22,6 +22,7 @@ from core.knowledge.semantics import _norm
 from core.query.notes import Note, note
 from core.query.plan.periods import said_in
 from core.query.relative_days import stated_bound
+from core.query.sentences import without
 from core.query.spec import Condition, ConditionTree, QuerySpec, StatedKind
 
 _ORDER = (">", ">=", "<", "<=", "between")
@@ -172,9 +173,7 @@ def age_reference(
     notes = list({n.text: n for n in notes}.values())
     # The model's own words for the day it picked no longer hold: its sentences naming a
     # bound moved go, and so do its assumed terms' meanings naming one.
-    reason = " ".join(
-        s for s in re.split(r"(?<=[.!?。])\s+", spec.reason) if not any(w in s for w in written)
-    )
+    reason = without(spec.reason, lambda s: any(w in s for w in written))
     assumed = [
         a.model_copy(update={"meaning": notes[0].text})
         if any(w in a.meaning for w in written)

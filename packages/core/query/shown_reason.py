@@ -8,10 +8,12 @@ models (a new one is covered as it is added); the names the question is sent wit
 (intent.PAYLOAD_KEYS); and the keys of the catalog the model reads (newest_data). The text
 is rewritten from what the spec resolved:
 - a gloss in parentheses that is only such words (`집계(over)한`, `(after=1, grain=day)`)
-  is taken out: the words before it already say it;
+  is taken out: the words before it already say it. What a function is given is no gloss:
+  `max(1, tenure_days/365)` without its column is another formula;
 - `period_relative(…)` and a relative period's kind (last_n_days) are the days the spec
   resolved, `data_until` and `today` are said;
-- a table or column named as the catalog has it is its label;
+- a table or column named as the catalog has it is its label, and so is a name of several words
+  in another of the catalog's languages, whose words are never the spec's ("Invoice count");
 - a sentence that still names a field of the spec is dropped whole, so what is left is
   sentences as the model wrote them.
 Code values (GOOGLE_PLAY) are the data's own and stay.
@@ -30,6 +32,7 @@ import typing
 from functools import cache
 
 from pydantic import BaseModel
+from sqlglot.dialects.trino import Trino
 
 from core.knowledge.labels import table_label
 from core.knowledge.model import KnowledgeSnapshot, TermRef
@@ -37,6 +40,7 @@ from core.query.asked_words import READER
 from core.query.intent import PAYLOAD_KEYS, fitted_catalog
 from core.query.notes import plain
 from core.query.over_columns import INNER_NAME
+from core.query.sentences import without
 from core.query.spec import Clarification, Option, QuerySpec, RelativePeriod
 
 _IDENT = r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*"
@@ -48,12 +52,15 @@ _TOKEN = re.compile(rf"(?<![A-Za-z0-9_.\-]){_IDENT}(?![A-Za-z0-9_\-])")
 _LITERAL = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"|(?<![\w-])[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+(?![\w-])")
 _PAREN = re.compile(r"\(([^()]*)\)")
 _CALL = re.compile(rf"(?<![A-Za-z0-9_.])({_IDENT})\(([^()]*)\)")
+# The name a parenthesis is written against, as a call's is.
+_CALLED = re.compile(rf"(?<![A-Za-z0-9_.])({_IDENT})$")
 # What a gloss may hold besides names: values given to them, numbers, and the joints.
 _GLOSS_REST = re.compile(r"""=\s*('[^']*'|"[^"]*"|[^\s,)]+)|[\d\s,/·:~+\-'"=]|등|및|와|과""")
+# A value given to a name in a gloss.
+_VALUE_GIVEN = re.compile(r"""=\s*('[^']*'|"[^"]*"|[^\s,)]+)""")
 _KEY = re.compile(r"[a-z][a-z0-9_]*")
 # A question back is shown whole: past this many characters it is no question of a person's.
 MOST_ASKED = 4000
-_SENTENCE = re.compile(r"(?<=[.!?。])\s+|\n+")
 
 _SAID = {
     "ko": {"data_until": "데이터가 있는 마지막 날", "today": "오늘"},
@@ -80,6 +87,12 @@ def spec_words() -> frozenset[str]:
 
     walk(QuerySpec, frozenset({QuerySpec}))
     return frozenset(words)
+
+
+@cache
+def function_names() -> frozenset[str]:
+    """The names SQL calls functions by, as its grammar has them (MAX, ROUND)."""
+    return frozenset(name.upper() for name in Trino.Parser.FUNCTIONS)
 
 
 @cache
@@ -133,6 +146,11 @@ def _types(annotation: object) -> list[object]:
     if not args:
         return [annotation]
     return [t for a in args for t in _types(a)]
+
+
+def _as_code(token: str) -> bool:
+    """Whether a name is written as code is, and no word of an English sentence is."""
+    return "_" in token or "." in token
 
 
 def _language(text: str) -> str:
@@ -198,6 +216,25 @@ def _catalog_names(snapshot: KnowledgeSnapshot) -> set[str]:
     return names
 
 
+def _named_in_words(text: str, snapshot: KnowledgeSnapshot, language: str) -> list[tuple[str, str]]:
+    """The names of several words that the text calls something of the catalog by, in any of the
+    catalog's languages ("Invoice count"), the longest first, each with the reader's name for it.
+    One with none in the reader's language, or that names two things, is as it is written."""
+    folded = text.casefold()
+    called: dict[str, set[str]] = {}
+    columns = (c for t in snapshot.tables for c in t.columns)
+    for item in (*snapshot.metrics, *snapshot.tables, *columns):
+        labels = {snapshot.base_language: item.label}
+        labels |= {of: form.label for of, form in item.i18n.items()}
+        for name in labels.values():
+            if name and " " in name.strip() and name.casefold() in folded:
+                called.setdefault(name, set()).add(labels.get(language) or name)
+    return [
+        (name, next(iter(said)) if len(said) == 1 else name)
+        for name, said in sorted(called.items(), key=lambda x: (-len(x[0]), x[0]))
+    ]
+
+
 def _period(spec: QuerySpec) -> str:
     if spec.period is None:
         return ""
@@ -226,22 +263,50 @@ def shown_reason(reason: str, spec: QuerySpec, snapshot: KnowledgeSnapshot) -> s
         parts = token.split(".")
         if not any(p in words or p == "QuerySpec" for p in parts):
             return False
-        return lang != "en" or "_" in token or "." in token
+        return lang != "en" or _as_code(token)
+
+    def said_in_words(item: str) -> bool:
+        # An English gloss of words of its own, "minimum of 12 per lot", is no name of the table
+        # `lot`. One with a name as it is stored, which the reader has no other for, is code.
+        tokens = _TOKEN.findall(_VALUE_GIVEN.sub("", item))
+        return any(t not in labels and t not in words and not _as_code(t) for t in tokens) and all(
+            labels.get(t, t) != t for t in tokens if _as_code(t)
+        )
 
     def code(item: str) -> bool:
         # Only names of the spec's or the catalog's, the values given them and joints.
         tokens = _TOKEN.findall(item)
         if not any(is_word(t) or t in labels for t in tokens):
             return False
+        if lang == "en" and said_in_words(item):
+            return False
         return not _GLOSS_REST.sub("", _TOKEN.sub("", item))
 
     def gloss(match: re.Match[str]) -> str:
         # Of what the parentheses hold, the code goes; the words stay, in them.
         items = [i for i in re.split(r"\s*,\s*", match.group(1)) if i.strip()]
+        called = _CALLED.search(match.string, 0, match.start())
+        if (
+            called
+            and called.group(1).upper() in function_names()
+            and not any(is_word(t) for t in _TOKEN.findall(match.group(1)))
+        ):
+            return match.group(0)
         rest = [i for i in items if not code(i)]
         if len(rest) == len(items):
             return match.group(0)
         return f"({', '.join(rest)})" if rest else ""
+
+    # The words of a name are none of the spec's: "Invoice count" names a metric, not a count.
+    names: list[str] = []
+    for name, theirs in _named_in_words(text, snapshot, lang):
+
+        def keep(match: re.Match[str], theirs: str = theirs) -> str:
+            same = match.group(0).casefold() == theirs.casefold()
+            names.append(match.group(0) if same else theirs)
+            return f"\x00{len(names) - 1}\x00"
+
+        text = re.sub(rf"(?i)(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", keep, text)
 
     text = _PAREN.sub(gloss, text)
 
@@ -267,13 +332,16 @@ def shown_reason(reason: str, spec: QuerySpec, snapshot: KnowledgeSnapshot) -> s
 
     text = _TOKEN.sub(said_word, text)
     # What still names a field of the spec is not said: its sentence goes, whole.
-    kept = [
-        s.strip()
-        for s in _SENTENCE.split(text)
-        if s.strip() and not any(is_word(t) for t in _TOKEN.findall(s))
-    ]
+    kept = without(text, lambda s: any(is_word(t) for t in _TOKEN.findall(s)))
+
     # The catalog's names last, so a label is never read as a spec's word.
-    said = _TOKEN.sub(lambda m: labels.get(m.group(0), m.group(0)), " ".join(kept))
+    def called(match: re.Match[str]) -> str:
+        # In English a plain word is the sentence's own: "each sale", where a table is `sale`.
+        token = match.group(0)
+        return token if lang == "en" and not _as_code(token) else labels.get(token, token)
+
+    said = _TOKEN.sub(called, kept)
+    said = re.sub("\x00([0-9]+)\x00", lambda m: names[int(m.group(1))], said)
     # A label beside the gloss it was written with says it once: 매출액(매출액).
     said = re.sub(r"([^\s(]+(?: [^\s(]+)*)\(\1\)", r"\1", said)
     said = re.sub(r"\s{2,}", " ", said)

@@ -168,6 +168,22 @@ def unanswered_words() -> list[str]:
     return request.said if request else []
 
 
+def broken_down(previous: PreviousAnswer) -> bool:
+    """Whether the answer shows a figure for each of several things: a question that asks one
+    number of all of them ("how many of them are new?") was answered by each one's again, the
+    breakdown kept as an edit keeps it, and no row said the number asked."""
+    if previous.spec is not None:
+        first = previous.spec.top
+        return bool(previous.spec.dimensions and previous.spec.measures) and (
+            first is None or first.n > 1
+        )
+    try:
+        tree = sqlglot.parse_one(previous.sql, dialect="trino")
+    except sqlglot.errors.SqlglotError:
+        return False
+    return any(s.args.get("group") is not None for s in tree.find_all(exp.Select))
+
+
 def previous_answer() -> PreviousAnswer | None:
     return _previous.get()
 
@@ -215,6 +231,8 @@ def payload(
     if previous.columns:
         said["columns"] = list(previous.columns)
     said["rule"] = text(_RULES[reader])
+    if reader != "review" and broken_down(previous):
+        said["broken_down"] = text("query/follow-up/broken-down")
     return {"previous_answer": said, **since}
 
 

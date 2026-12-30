@@ -16,6 +16,7 @@ and a bracketed label of theirs ("(test-07)") are no words of the question here.
 import re
 
 from core.query.asker import _SAYING
+from core.query.sentences import sentences
 
 # Words opening a turn that reads on from the one before.
 _OPENING = re.compile(
@@ -96,7 +97,6 @@ def refers_back(text: str) -> bool:
     """Whether the turn reads on from the turns before it (the module's rule)."""
     words = own_words(text)
     # Every sentence of the turn: an opening one ("I am …. 그럼 EU는?") counts for each.
-    sentences = [s for s in re.split(r"(?<=[.!?。])\s+|\n", words) if s.strip()]
-    if any(_OPENING.match(s) for s in sentences) or _BACK.search(words):
+    if any(_OPENING.match(words[a:b]) for a, b in sentences(words)) or _BACK.search(words):
         return True
     return len(re.sub(r"[\W_]", "", words)) <= SHORT

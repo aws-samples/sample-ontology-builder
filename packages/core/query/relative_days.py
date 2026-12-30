@@ -38,6 +38,7 @@ from core.query.counted_days import day_written as _day
 from core.query.notes import Note, note
 from core.query.plan.errors import ResolveError
 from core.query.plan.periods import check_quote, clock_from, relative_days, said_in
+from core.query.sentences import without
 from core.query.spec import (
     Clarification,
     Condition,
@@ -653,7 +654,7 @@ def _lengths_unsaid(spec: QuerySpec, words: str | None, said: Note) -> QuerySpec
     def other(text: str) -> bool:
         return bool(told.search(re.sub(r"\s+", "", text)))
 
-    reason = " ".join(part for part in re.split(r"(?<=[.!?。])\s+", spec.reason) if not other(part))
+    reason = without(spec.reason, other)
     assumed = [
         a.model_copy(update={"meaning": said.text}) if other(a.meaning) else a
         for a in spec.assumed_terms

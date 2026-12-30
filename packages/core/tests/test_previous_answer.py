@@ -475,6 +475,44 @@ def test_each_reader_reads_the_answer_as_its_path_wrote_it():
     assert payload("sql") == {}
 
 
+def _counted(**more):
+    count = {"table": "db.orders", "aggregation": "count", "label": "orders"}
+    return QuerySpec.model_validate({"answerable": True, "measures": [count], **more})
+
+
+BY_SHOP = [{"table": "db.orders", "column": "shop", "label": "Shop"}]
+
+
+@pytest.mark.parametrize(
+    "spec, sql, told",
+    [
+        (_counted(dimensions=BY_SHOP), "", True),
+        (_counted(dimensions=BY_SHOP, top={"n": 3}), "", True),
+        (_counted(dimensions=BY_SHOP, top={"n": 1}), "", False),  # the first of them alone
+        (_counted(), "", False),
+        (_counted(dimensions=BY_SHOP, measures=[]), "", False),  # a list of shops, no figure
+        (None, "SELECT shop, COUNT(*) FROM db.orders GROUP BY shop", True),
+        (
+            None,
+            "WITH a AS (SELECT shop, COUNT(*) n FROM db.orders GROUP BY 1) SELECT * FROM a",
+            True,
+        ),
+        (None, "SELECT COUNT(*) FROM db.orders", False),
+        (None, "not sql at all (", False),
+    ],
+)
+def test_an_answer_broken_down_says_how_one_number_of_all_of_it_is_answered(spec, sql, told):
+    """ "How many of them are new?", after the sites of each type: each type's was shown again,
+    and no row said how many. A request after any other answer is as it was, to the byte."""
+    before = PreviousAnswer(
+        question="q", engine="direct" if sql else "queryspec", sql=sql, spec=spec
+    )
+    with following(before):
+        for reader in ("spec", "sql", "sparql"):
+            assert ("broken_down" in payload(reader)["previous_answer"]) == told
+        assert "broken_down" not in payload("review")["previous_answer"]
+
+
 def test_the_path_that_wrote_it_is_asked_first():
     paths = [Path("ontop", lambda *_: None), Path("direct", lambda *_: None)]
     assert [p.engine for p in preferred(paths)] == ["ontop", "direct"]
@@ -541,7 +579,8 @@ def _asked_of_an_edit(question="What counts as a big order?", **more):
 
 def _edited(*inputs, look_again=False, answered=None):
     """An edit of SQL's answer, its writer giving each of `inputs`, and what the path that wrote
-    that answer was asked."""
+    that answer was asked (begun beside that writer, it is asked whatever that writer says:
+    test_early_paths.py)."""
     model, asked = Model(*inputs), []
 
     def run(question, known, periods):
@@ -566,8 +605,8 @@ def _edited(*inputs, look_again=False, answered=None):
 
 def test_what_an_edit_of_sql_leaves_open_is_asked_before_the_path_that_wrote_it_edits_it():
     # That path can ask the person nothing: it would answer by a reading of its own.
-    found, asked, _ = _edited(_asked_of_an_edit())
-    assert found.status == "needs_clarification" and not asked
+    found, *_ = _edited(_asked_of_an_edit())
+    assert found.status == "needs_clarification" and not found.rows
     assert found.clarification.question == "What counts as a big order?"
     assert found.clarification.term == "big"
 
@@ -604,8 +643,8 @@ def test_what_they_have_said_is_not_asked_of_them_again(answered):
 
 @pytest.mark.parametrize("asking", [_asking("recent"), _asking("big", "recent")])
 def test_a_word_they_have_not_answered_is_asked_of_them(asking):
-    found, asked, _ = _edited(asking, answered=[BIG_SAID])
-    assert found.status == "needs_clarification" and not asked
+    found, *_ = _edited(asking, answered=[BIG_SAID])
+    assert found.status == "needs_clarification" and not found.rows
 
 
 @pytest.mark.parametrize("clarify", [None, {}, {"term": "big", "question": ""}])
@@ -631,8 +670,8 @@ def test_an_edit_seen_again_with_nothing_open_goes_to_the_path_that_wrote_it():
 
 def test_an_edit_seen_again_is_asked_as_its_writer_asks_it_then():
     whole = "What counts as a big order? The list would have one row per order. Is that right?"
-    found, asked, _ = _edited(_asked_of_an_edit(), _asked_of_an_edit(whole), look_again=True)
-    assert found.status == "needs_clarification" and not asked
+    found, *_ = _edited(_asked_of_an_edit(), _asked_of_an_edit(whole), look_again=True)
+    assert found.status == "needs_clarification" and not found.rows
     assert found.clarification.question == whole
 
 

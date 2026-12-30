@@ -395,8 +395,9 @@ _DAY, _COMPACT = re.compile(r"\d{4}-\d{2}-\d{2}"), re.compile(r"(\d{4})(\d{2})(\
 _TRUTHS = {"true": Decimal(1), "false": Decimal(0)}
 _COMPARES = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
 # A text no condition calls, after every one of them; what follows a text at once; and, that no
-# condition calls either, a sign where a pattern takes any one and a letter of a longer word.
-_OTHER, _NEXT, _ANY, _BESIDE = "\U0010ffff", "\x00", "\ue000", "\u3400"
+# condition calls either, a sign where a pattern takes any one and a letter of a longer word (of
+# a script that parts its words: beside any other a word stands by itself, query/words.py).
+_OTHER, _NEXT, _ANY, _BESIDE = "\U0010ffff", "\x00", "\ue000", "\u31a0"
 
 
 @dataclass(frozen=True)

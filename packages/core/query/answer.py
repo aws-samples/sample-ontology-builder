@@ -214,6 +214,7 @@ from core.query.scope_selection import (
     ScopeSelection,
     scope_selection,
 )
+from core.query.sentences import without
 from core.query.service_choice import (
     SERVICE_OPTIONS,
     empty_elsewhere,
@@ -5690,6 +5691,54 @@ def _cascade(
     question: str,
     snapshot: KnowledgeSnapshot,
     *,
+    later: Sequence[Path] = (),
+    on_step: Callable[[str], None] | None = None,
+    start_by: float | None = None,
+    spec_aside: bool = False,
+    lean: bool = False,
+    **options: Any,
+) -> Answer:
+    """The paths' answer, each asked in its turn (_in_turn).
+
+    A question that follows an answer one of the later paths wrote is most often an edit of it,
+    and the QuerySpec hands it to the path that wrote it: 96 of 100 such questions measured
+    (2026-12-29), the path waiting for a word that told it nothing (5 s at the median, 8 on
+    average). So its later paths are begun beside the QuerySpec, and read after it as they are.
+    What it answers or asks back itself is the answer, and they are told they are wanted no
+    longer; what it read in the question that they were not begun with (a period, other paths)
+    has them begun again."""
+    asked = partial(
+        _in_turn,
+        question,
+        snapshot,
+        later=later,
+        on_step=on_step,
+        start_by=start_by,
+        spec_aside=spec_aside,
+        lean=lean,
+        **options,
+    )
+    if spec_aside or not _wrote_the_last(later):
+        return asked()
+    with _Begun(
+        later, question, snapshot, (), start_by, lean=lean, observer=on_step, early=True
+    ) as early:
+        found = asked(early=early)
+        return found if early.taken else early.unread(found)
+
+
+def _wrote_the_last(later: Sequence[Path]) -> bool:
+    """Whether one of these paths wrote the answer shown before this question."""
+    from core.query.previous_answer import previous_answer
+
+    previous = previous_answer()
+    return previous is not None and previous.engine in {path.engine for path in later}
+
+
+def _in_turn(
+    question: str,
+    snapshot: KnowledgeSnapshot,
+    *,
     client: Any,
     model_id: str,
     run_sql: Callable[[str, str], QueryResult],
@@ -5710,6 +5759,7 @@ def _cascade(
     spec_aside: bool = False,
     lean: bool = False,
     look_again: bool = False,
+    early: _Begun | None = None,
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
     what the user already said about this question's words when it asked back.
@@ -5738,6 +5788,7 @@ def _cascade(
     `lean`: a later path with no value of a form the QuerySpec read the question as asking
     for is not asked, and why is said (lean.askable). `look_again`: a question back the
     QuerySpec's writer asks is read once more by it before the person is asked (second_look).
+    `early`: the later paths, begun before the QuerySpec was asked (_cascade).
     """
     step = on_step or (lambda _: None)
     check_stopped(stopped)
@@ -5931,12 +5982,16 @@ def _cascade(
     periods, stated = _periods_on(snapshot, first, question, today)
     from core.query.fallback_columns import clarified_outputs
 
+    def runs(clarified: frozenset[str]) -> _Begun:
+        """The later paths' runs: those begun beside the QuerySpec, where what it said of the
+        question gives them nothing else to read."""
+        if early is not None and early.take(later, seen, periods, clarified):
+            return early
+        return _Begun(later, question, seen, periods, start_by, lean=lean, observer=on_step)
+
     # What every path begun spent is billed to the question it ran for: one the answer did
     # not wait for once it ended, all of them before a stopped or failed question is kept.
-    with (
-        clarified_outputs(question, first.spec),
-        _Begun(later, question, seen, periods, start_by, lean=lean, observer=on_step) as begun,
-    ):
+    with clarified_outputs(question, first.spec) as clarified, runs(clarified) as begun:
         for i, path in enumerate(asking):
             check_stopped(stopped)
             once_more = i >= len(later)
@@ -6798,7 +6853,11 @@ class _Begun:
 
     `lean`: the first is told when one begun beside it has answered (stopping.heeding). It
     is read first all the same, and what it has begun ends; what it wrote is not written
-    over again while an answer is in hand."""
+    over again while an answer is in hand.
+
+    `early`: all of them are begun, the first too, before the QuerySpec has said whether it
+    answers (_cascade). They are read where it goes on to them with what they were begun with
+    (`take`); where it does not, they are wanted no longer (`unread`)."""
 
     def __init__(
         self,
@@ -6810,7 +6869,10 @@ class _Begun:
         *,
         lean: bool = False,
         observer: path_progress.Observer | None = None,
+        early: bool = False,
     ) -> None:
+        self.taken = False
+        self._begun_with = [*later], seen, periods
         self._read: set[int] = set()
         self._engines = [path.engine for path in later]
         self._looked: dict[str, Explored] = {}
@@ -6834,22 +6896,54 @@ class _Begun:
                 answered.set()
             return ran
 
-        def ahead(path: Path) -> tuple[PathAnswer, str, int]:
+        def ahead(
+            path: Path, tell: path_progress.Observer | None = observer
+        ) -> tuple[PathAnswer, str, int]:
             with heeding(answered) if lean else nullcontext():
-                return run(path)
+                return run(path, tell)
+
+        def ahead_beside(path: Path, tell: path_progress.Observer) -> tuple[PathAnswer, str, int]:
+            with unless_unwanted(self._unwanted):
+                return ahead(path, tell)
 
         self._run = run
         in_time = start_by is None or time.monotonic() <= start_by
-        if len(later) < 2 or not in_time:
+        threads = len(later) if early else len(later) - 1
+        if threads < 1 or not in_time:
             self._runs = [partial(run, path) for path in later]
             return
-        pool = ThreadPoolExecutor(max_workers=len(later) - 1, thread_name_prefix="later-path")
-        self._runs = [partial(ahead, later[0])]
-        for i, path in enumerate(later[1:], start=1):
+        pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="later-path")
+        for i, path in enumerate(later):
+            if i == 0 and not early:
+                self._runs.append(partial(ahead, path))
+                continue
             events = path_progress.Beside(observer)
-            self._begun[i] = pool.submit(copy_context().run, beside, path, events.record)
+            begin = beside if i else ahead_beside
+            self._begun[i] = pool.submit(copy_context().run, begin, path, events.record)
             self._runs.append(partial(events.wait, self._begun[i]))
         pool.shutdown(wait=False)
+
+    def take(
+        self,
+        later: Sequence[Path],
+        seen: KnowledgeSnapshot,
+        periods: tuple[StatedPeriod, ...],
+        clarified: frozenset[str],
+    ) -> bool:
+        """Whether these runs, begun early, are of the question as the QuerySpec went on with
+        it: the same paths over the same knowledge, told no period of its reading and no output
+        its asker made clear. Else they are wanted no longer: each is begun again."""
+        paths, known, told = self._begun_with
+        self.taken = (
+            not clarified
+            and paths == [*later]
+            and told == periods
+            and (known is seen or known == seen)
+        )
+        if not self.taken:
+            self._unwanted.set()
+        mark("paths.early", taken=self.taken)
+        return self.taken
 
     def add(self, path: Path) -> None:
         """A path asked after these, for what one of them said: run when it is read."""
@@ -6893,16 +6987,28 @@ class _Begun:
         unread. One still running is told it is wanted no longer and set aside; with
         nobody to bill it once it ends (stopping.setting_aside), it is waited for."""
         self._unwanted.set()
-        aside = set_aside()
-        answer = _with_looks(answer, self._looked)
-        tokens = dict(answer.tokens)
-        running = [i for i, b in self._begun.items() if i not in self._read and not b.done()]
+        running = self._running()
         mark(
             "answer.chosen",
             path=answer.engine,
             outcome=answer.status,
             running=[self._engines[i] for i in running],
         )
+        return self._billed(_with_looks(answer, self._looked), running)
+
+    def unread(self, answer: Answer) -> Answer:
+        """`answer`, given with none of these runs read: begun early, of a question the
+        QuerySpec ended itself or went on with otherwise. Billed as those a path's answer did
+        not wait for are."""
+        self._unwanted.set()
+        return self._billed(answer, self._running())
+
+    def _running(self) -> list[int]:
+        return [i for i, b in self._begun.items() if i not in self._read and not b.done()]
+
+    def _billed(self, answer: Answer, running: Sequence[int]) -> Answer:
+        aside = set_aside()
+        tokens = dict(answer.tokens)
         for i, begun in self._begun.items():
             if i in self._read:
                 continue
@@ -7391,7 +7497,6 @@ def _pretty(sql: str) -> str:
 
 
 _ISO_DAY = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)")
-_SENTENCE = re.compile(r"(?<=[.!?。])\s+|(?<=다\.)\s*")
 
 
 def _off_the_days(text: str, said: Sequence[Said], counted: _Recount) -> str:
@@ -7401,18 +7506,18 @@ def _off_the_days(text: str, said: Sequence[Said], counted: _Recount) -> str:
     a figure that may be 0): claims the rows it shows do not hold."""
     first = [s for s in quoted_in(text, said) if s.kind == "first_reading"]
     text = without_sentences(text, first) if first else text
-    kept = []
-    for sentence in (p for p in _SENTENCE.split(text) if p.strip()):
-        days = []
+
+    def of_another_day(sentence: str) -> bool:
         for found in _ISO_DAY.findall(sentence):
             try:
-                days.append(date.fromisoformat(found))
+                day = date.fromisoformat(found)
             except ValueError:
                 continue
-        if any(not counted.start <= d <= counted.end for d in days):
-            continue
-        kept.append(sentence.strip())
-    return " ".join(kept)
+            if not counted.start <= day <= counted.end:
+                return True
+        return False
+
+    return without(text, of_another_day)
 
 
 def _off_the_recount(notes: list[Note], said: Sequence[Said], counted: _Recount) -> list[Note]:

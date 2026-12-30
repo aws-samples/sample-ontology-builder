@@ -89,6 +89,29 @@ def test_the_catalog_s_names_are_their_labels_and_a_gloss_of_code_goes():
     )
 
 
+@pytest.mark.parametrize(
+    ("reason", "said"),
+    [
+        # What a function is given is the formula itself, its columns by their labels.
+        (
+            "환불률은 환불 건수 / max(1, net_revenue/365)입니다.",
+            "환불률은 환불 건수 / max(1, VAT 제외 매출액/365)입니다.",
+        ),
+        (
+            "환불 건수를 MAX(1, net_revenue)로 나눴습니다.",
+            "환불 건수를 MAX(1, VAT 제외 매출액)로 나눴습니다.",
+        ),
+        ("sum(net_revenue)를 셌습니다.", "sum(VAT 제외 매출액)를 셌습니다."),
+        # A name in letters of its own with its column beside it, or a spec's word in one.
+        ("NR(net_revenue)을 더했습니다.", "NR을 더했습니다."),
+        ("게임별 round(over)한 값입니다.", "게임별 round한 값입니다."),
+        ("max (net_revenue) 기준입니다.", "max 기준입니다."),
+    ],
+)
+def test_what_a_function_is_given_is_no_gloss(reason, said):
+    assert shown_reason(reason, spec(), SNAPSHOT) == said
+
+
 def test_a_relative_period_is_its_days_and_the_data_s_last_day_is_said():
     period = {"start": "2026-07-28", "end": "2026-07-28"}
     assert (
@@ -117,6 +140,78 @@ def test_a_sentence_still_naming_the_spec_s_fields_goes_whole():
     assert shown("'첫 게임'는 game_id=GAME_A로 보았습니다.") == (
         "'첫 게임'는 게임=GAME_A로 보았습니다."
     )
+
+
+def test_only_the_sentence_goes_where_none_has_a_space_after_it():
+    """Japanese and Chinese write none: the whole explanation went for one word of the spec."""
+    said = "売上は日ごとに集計しました。順位は offset=2 で表しました。期間は全体です。"
+    assert shown(said) == "売上は日ごとに集計しました。期間は全体です。"
+    assert shown("매출을 셌습니다.누적은 derive로 구했습니다.") == "매출을 셌습니다."
+
+
+def test_a_name_of_several_words_is_the_catalog_s_and_none_of_the_spec_s():
+    """ "Invoice count" is a metric's name, though count is one of the spec's words."""
+    from core.knowledge.model import TextForm
+
+    def form(label):
+        return TextForm(label=label, origin="generated", basis="b")
+
+    sums = {"ja": form("請求書の件数"), "ko": form("청구서 수")}
+    column = SALES.columns[1].model_copy(update={"label": "Filters used", "i18n": {}})
+    table = SALES.model_copy(update={"label": "Orders", "columns": [column], "i18n": {}})
+    metric = REVENUE.model_copy(update={"label": "Invoice count", "i18n": sums})
+    known = SNAPSHOT.model_copy(
+        update={"base_language": "en", "tables": [table], "metrics": [metric]}
+    )
+    for text, wanted in (
+        (
+            "指標「Invoice count」を使いました。CRN は含めていません。",
+            "指標「請求書の件数」を使いました。CRN は含めていません。",
+        ),
+        ("청구서 수(invoice count)를 셌습니다.", "청구서 수를 셌습니다."),
+        ("The invoice count of July.", "The invoice count of July."),
+        # One of no name in the reader's language is said as it is written, not as it is stored.
+        ("Filters used로 나눴습니다. count로 셌습니다.", "Filters used로 나눴습니다."),
+        # Other words that hold the name's are not the name.
+        ("Invoice counts로 셌습니다. 끝입니다.", "Invoice counts로 셌습니다. 끝입니다."),
+    ):
+        assert shown_reason(text, spec(), known) == wanted
+    # A name that two things have says neither of them by its own.
+    other = metric.model_copy(update={"id": "m2", "name": "docs", "i18n": {"ko": form("문서 수")}})
+    both = known.model_copy(update={"metrics": [metric, other]})
+    assert shown_reason("Invoice count를 셌습니다.", spec(), both) == "Invoice count를 셌습니다."
+
+
+@pytest.mark.parametrize(
+    "text, wanted",
+    [
+        # A table `lot` and a column `sold` are plain words of English too.
+        ("Each lot is sold once.", "Each lot is sold once."),
+        ("A fee (minimum of 12 per lot) is due.", "A fee (minimum of 12 per lot) is due."),
+        ("A fee (due by lot.day of 9:00) is due.", "A fee (due by Sale day of 9:00) is due."),
+        ("Placed by day (lot.day).", "Placed by day."),
+        ("Placed by day (the day a lot is sold).", "Placed by day (the day a lot is sold)."),
+        # A name as it is stored, which this reader has no other for, is not shown in a gloss.
+        ("Sold lots (a lot with sold_cd Y) count.", "Sold lots count."),
+        ("Counted by lot.day (grain=day).", "Counted by Sale day."),
+        ("It is grouped (over=lot) by day.", "It is grouped by day."),
+    ],
+)
+def test_the_plain_words_of_an_english_sentence_are_its_own(text, wanted):
+    lot = SALES.model_copy(
+        update={
+            "id": "dw.lot",
+            "name": "lot",
+            "label": "Auction lots",
+            "columns": [
+                ColumnKnowledge(name="day", type="date", label="Sale day"),
+                ColumnKnowledge(name="sold", type="string", label="Sold flag"),
+                ColumnKnowledge(name="sold_cd", type="string", label="sold_cd"),
+            ],
+        }
+    )
+    known = SNAPSHOT.model_copy(update={"base_language": "en", "tables": [lot], "metrics": []})
+    assert shown_reason(text, spec(), known) == wanted
 
 
 @pytest.mark.parametrize("word", sorted(spec_words()))
@@ -265,7 +360,7 @@ def test_english_reason_does_not_reinsert_korean_catalog_labels():
     )
     assert (
         shown_reason("Counted revenue using net_revenue.", spec(), snapshot)
-        == "Counted Revenue using Net revenue."
+        == "Counted revenue using Net revenue."  # a plain word is the sentence's own
     )
     assert SNAPSHOT.metrics[0].label == "총 매출액"
 
