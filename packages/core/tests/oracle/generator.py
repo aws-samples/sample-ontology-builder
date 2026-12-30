@@ -698,6 +698,27 @@ def ratio_draws(n: int, seed: int = 0) -> Iterator[tuple[int, Example]]:
         )
 
 
+def ratio_of_a_sum_draws(n: int, seed: int = 0) -> Iterator[tuple[int, Example]]:
+    """What was left over of what was carried: a ratio as ratio_draws draws it, divided by the sum
+    of another number of each row, which now and then it does not hold either."""
+    cases = [*product(RATIO_SCOPES, RATIO_NUMERATORS, (False, True))]
+    for i in range(n):
+        at, (scope, numerator, whole) = seed * 1_000_003 + i, cases[i % len(cases)]
+        c = RandomChooser(at)
+        ex = ratio_example(
+            c, scope=scope, numerator=numerator, denominator="rows", identity=False, whole=whole
+        )
+        w, (above, below) = ex.world, ex.world.snapshot.metrics
+        [table] = w.snapshot.tables
+        carried = _col("carried", c.pick(["bigint", "double"]), "measure")
+        table = table.model_copy(update={"columns": [*table.columns, carried]})
+        below = below.model_copy(update={"aggregation": "sum", "target_column": "carried"})
+        snapshot = w.snapshot.model_copy(update={"tables": [table], "metrics": [above, below]})
+        rows = [(*r, c.pick([None, 0, 1, 2, 5, 40])) for r in w.rows[RATIO]]
+        features = ex.features - {"ratio.denominator.rows"} | {"ratio.denominator.sum"}
+        yield at, Example(World(snapshot, {RATIO: rows}, features), ex.spec, features)
+
+
 def unsupported_ratio_example(c: Chooser, kind: str) -> Example:
     """Well-formed declarations whose explicit population is not supported."""
     if kind not in RATIO_UNSUPPORTED:
@@ -711,7 +732,7 @@ def unsupported_ratio_example(c: Chooser, kind: str) -> Example:
         above = above.model_copy(update={"divide_by": None})
         measure = measure.model_copy(update={"divide_by": None})
     elif kind == "non_count_denominator":
-        below = below.model_copy(update={"aggregation": "sum", "target_column": "amount"})
+        below = below.model_copy(update={"aggregation": "max", "target_column": "amount"})
     elif kind == "different_table":
         table = ex.world.snapshot.tables[0].model_copy(
             update={"id": "o.other_ratio", "name": "other_ratio"}

@@ -12,6 +12,7 @@ from oracle.generator import (
     RATIO,
     RandomChooser,
     ratio_draws,
+    ratio_of_a_sum_draws,
     unsupported_ratio_example,
 )
 
@@ -98,6 +99,34 @@ def test_balanced_generated_ratios_cover_every_population_and_match_sql(seed):
     assert len(contents) > len(expected) // 2  # These are different generated data sets.
     assert declarations == filters == groupings == {False, True}
     assert types == {"bigint", "double"}
+
+
+@pytest.mark.parametrize("seed", [0, 17])
+def test_generated_ratios_of_a_sum_divide_by_the_rows_they_say(seed):
+    """Of all rows, or of none said, what every row carried; of defined rows, what those did that
+    hold a value of the numerator's."""
+    seen, apart = set(), 0
+    for at, ex in ratio_of_a_sum_draws(96, seed):
+        measure = ex.spec.measures[0]
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        assert out.kind == "match", (at, out.kind, out.detail, out.sql)
+        numerator = next(f for f in ex.features if f.startswith("ratio.numerator."))
+        seen.add((measure.denominator_scope, numerator))
+        said = "ratio.defined_rows" in out.notes
+        assert said == (measure.denominator_scope == "defined_rows"), (at, out.notes)
+        others = [
+            differ(
+                ex.world.snapshot,
+                ex.spec.model_copy(
+                    update={"measures": [measure.model_copy(update={"denominator_scope": scope})]}
+                ),
+                ex.world.rows,
+            ).actual
+            for scope in (None, "all_rows", "defined_rows")
+        ]
+        assert others[0] == others[1]
+        apart += others[1] != others[2]
+    assert len(seen) == 12 and apart >= 24, (seen, apart)
 
 
 @pytest.mark.parametrize(

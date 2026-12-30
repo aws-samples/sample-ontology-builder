@@ -9,7 +9,7 @@ import pytest
 
 from core.analysis.interpret import Filter
 from core.knowledge.model import MetricKnowledge
-from core.query.plan import compile_plan
+from core.query.plan import PlanRefusal, compile_plan
 from core.query.spec import Condition, Measure, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -71,6 +71,68 @@ def test_a_share_of_a_compared_measure_counts_the_rows_it_holds_a_value_on():
         value, notes = share(known, measure)
         assert round(value, 4) == round(1 / 3, 4), measure
         assert "ratio.defined_rows" in notes
+
+
+def total(column, over=None):
+    return MetricKnowledge(
+        id=f"d.trips.{column}_sum",
+        name=f"{column}_sum",
+        label=column,
+        table="d.trips",
+        aggregation="sum",
+        target_column=column,
+        filters=[],
+        time_column=None,
+        divide_by=f"d.trips.{over}_sum" if over else None,
+    )
+
+
+@pytest.mark.parametrize("inherited", [False, True])
+def test_a_ratio_of_two_sums_is_of_the_rows_the_question_says(inherited):
+    """What was left of what was carried, "leaving out the trips whose leftover nobody wrote":
+    trip d carried 4 of the 10. Said so it was past the first path, as a ratio of no counts."""
+    known = snapshot([TRIPS], metrics=[total("seats"), total("late", over="seats")])
+    if not inherited:
+        known = snapshot([TRIPS], metrics=[total("seats"), total("late")])
+    over = {} if inherited else {"divide_by": "d.trips.seats_sum"}
+    for scope, expected in ((None, 2 / 10), ("all_rows", 2 / 10), ("defined_rows", 2 / 6)):
+        measure = Measure(
+            metric="d.trips.late_sum", label="left over", denominator_scope=scope, **over
+        )
+        value, notes = share(known, measure)
+        assert round(value, 6) == round(expected, 6), scope
+        assert ("ratio.defined_rows" in notes) == (scope == "defined_rows")
+
+
+def test_a_ratio_of_a_sum_compared_is_of_the_rows_it_compares():
+    """The seats of the trips that were late, of the seats of those known to be late or not."""
+    known = snapshot([TRIPS], metrics=[total("seats")])
+    late = [Condition(table="d.trips", column="late", op=">", value="0")]
+    for scope, expected in ((None, 1 / 10), ("defined_rows", 1 / 6)):
+        measure = Measure(
+            metric="d.trips.seats_sum",
+            label="late",
+            filters=late,
+            divide_by="d.trips.seats_sum",
+            denominator_scope=scope,
+        )
+        assert round(share(known, measure)[0], 6) == round(expected, 6), scope
+
+
+@pytest.mark.parametrize("scope", ["all_rows", "defined_rows"])
+def test_the_rows_of_the_highest_value_are_none_to_say(scope):
+    highest = total("seats").model_copy(update={"aggregation": "max"})
+    known = snapshot([TRIPS], metrics=[highest, total("late")])
+    measure = Measure(
+        metric="d.trips.late_sum",
+        label="x",
+        divide_by=highest.id,
+        denominator_scope=scope,
+    )
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(known, QuerySpec(answerable=True, measures=[measure]))
+    assert refused.value.code == "plan.unplanned"
+    assert refused.value.params == {"field": "measures[0].denominator_scope"}
 
 
 def test_a_condition_on_no_measure_or_a_denominator_of_its_own_is_left_as_written():

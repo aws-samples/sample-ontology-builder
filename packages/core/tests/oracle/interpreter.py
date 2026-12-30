@@ -4752,11 +4752,14 @@ def _defined(
     counted table counts only the rows where that column holds a value, unless it holds
     the column to a condition itself. An explicit population takes precedence over the
     registered definition (the knowledge's denominator_scope, as the analysis read it). The
-    question's prose is not a compiler input."""
+    question's prose is not a compiler input. A sum divides by what every row holds of it, and is
+    the same of all rows said; of defined rows said, it is what those hold that have a value for
+    the numerator to compare or to add."""
     if other.aggregation not in ("count", "count_distinct"):
-        if scope is not None:
-            raise Undefined("denominator_scope.unsupported", "the denominator is not a count")
-        return []
+        if scope is not None and other.aggregation != "sum":
+            raise Undefined("denominator_scope.unsupported", "neither a count nor a sum")
+        if scope != "defined_rows":
+            return []
     if scope == "all_rows":
         return []
     if scope is None and other.denominator_scope == "all_rows":
