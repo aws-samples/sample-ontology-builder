@@ -1114,6 +1114,7 @@ SAID_NOTES = frozenset(
         "figure.document_definition_used",
         "figure.document_rules_unfound",  # what a document rules of the word, in its words
         "figure.document_example_apart",  # the numbers a document works the word out in
+        "figure.document_left_open",  # what a document's owner is asked of the word
         "figure.definition_value_unseen",
         # A document's average, by the labels of the rows that repeat its subject.
         "figure.repeated_once",

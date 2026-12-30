@@ -22,6 +22,7 @@ test.each<[NoteGroup, string[]]>([
       'word.read_as',
       'figure.document_definition_used',
       'figure.document_example_apart',
+      'figure.document_left_open',
       'document.route',
       'period.recent_default',
       // Left out though the question did not name it.

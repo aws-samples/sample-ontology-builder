@@ -17,7 +17,8 @@ and a 0 alone does not say why.
 
 And when it is of a word that a document rules of one way and works out in numbers another
 (`apart_notes`): what the document's own case comes to by either, for whoever reads the answer
-to know that its document does not settle what the word is."""
+to know that its document does not settle what the word is. So of a word that is computed while its
+owner is still asked something of it (`open_notes`): the figure may be another once that is said."""
 
 from collections.abc import Collection, Iterator
 
@@ -39,6 +40,9 @@ from core.query.plan.held import _walk, case_mapping, decimal_of, referenced
 from core.query.ratios import outputs
 from core.query.read import Read
 from core.query.spec import Case, Condition, ConditionTree, QuerySpec, RowsIn
+
+# Of what a definition leaves open, the most questions an answer says, and of each.
+MOST_ASKED, MOST_SAID = 3, 300
 
 
 def _apart(snapshot: KnowledgeSnapshot) -> list[DefinitionPair]:
@@ -140,6 +144,24 @@ def apart_notes(snapshot: KnowledgeSnapshot, words: Collection[str]) -> list[Not
         told = note("figure.document_example_apart", word=d.word, **figures)
         if told not in said:
             said.append(told)
+    return said
+
+
+def open_notes(snapshot: KnowledgeSnapshot, words: Collection[str]) -> list[Note]:
+    """What the documents leave open of each of `words` (as of apart_notes) that is computed all
+    the same (ReadCalculation.still_asks), as their owner is asked it."""
+    from core.query.document_held import document_id
+
+    said: list[Note] = []
+    for d in snapshot._document_definitions:
+        read = d.calculation
+        if read is None or document_id(d.document_id, d.word) not in words:
+            continue
+        asks = dict.fromkeys(ask[:MOST_SAID] for q in read.still_asks if (ask := q.asks.strip()))
+        if asks:
+            left = " / ".join([*asks][:MOST_ASKED])
+            told = note("figure.document_left_open", word=d.word, asks=left)
+            said += [told] if told not in said else []  # two documents may leave the same open
     return said
 
 

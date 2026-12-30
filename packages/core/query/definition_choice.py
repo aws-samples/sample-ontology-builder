@@ -1592,8 +1592,9 @@ def used_definition_notes(
     the answer before was counted by ("and with 500 or more?"), is said to be that
     (held.otherwise), not the document's. Of a word whose document rules of it one way and works
     it out in numbers another, what either comes to (definition_notes.apart_notes), whether or not
-    the question was given what it says: passages that are not one are given by none of them. And
-    where one asks for a value no row holds (definition_notes.unseen_notes)."""
+    the question was given what it says: passages that are not one are given by none of them. Of
+    one computed while its owner is asked something of it, what that is (definition_notes.
+    open_notes). And where one asks for a value no row holds (definition_notes.unseen_notes)."""
     asked_for = formula_question(snapshot, question, spec)
     said = [
         *_usable(snapshot, question),
@@ -1603,7 +1604,7 @@ def used_definition_notes(
     for d in [*referred(snapshot, spec), *_said_used(snapshot, spec)]:
         if (d.document_id, d.word) not in {(o.document_id, o.word) for o in said}:
             said.append(d)
-    from core.query.definition_notes import apart_notes, unseen_notes
+    from core.query.definition_notes import apart_notes, open_notes, unseen_notes
     from core.query.document_held import document_id
     from core.query.document_pairs import repeat_notes
     from core.query.own_limits import of_documents
@@ -1628,6 +1629,7 @@ def used_definition_notes(
             for d in documented
         ),
         *apart_notes(snapshot, asked_of),
+        *open_notes(snapshot, asked_of),
         *repeat_notes(snapshot, spec),
         *unseen_notes(snapshot, spec),
     ]

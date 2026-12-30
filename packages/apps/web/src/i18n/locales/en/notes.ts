@@ -571,6 +571,8 @@ export default {
       "It could not be confirmed that this answer follows these rules the document states for '{{word}}': {{rules}}",
     document_example_apart:
       "The document's rule and its worked example compute '{{word}}' differently: with the example's numbers the rule gives {{by_rule}}, and the example says {{written}}. Which one is right is not decided yet.",
+    document_left_open:
+      "The document leaves something open about '{{word}}', and this figure may change once it is settled: {{asks}}",
     definition_value_unseen:
       "The definition of '{{word}}' looks at rows whose {{column}} is {{values}}. The analysed data has no such row, so nothing meets this condition.",
     values_unnumbered:

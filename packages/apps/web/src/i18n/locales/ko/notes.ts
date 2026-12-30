@@ -552,6 +552,8 @@ export default {
       "'{{word}}'에 대해 문서가 정한 다음 규칙이 이 답에 적용됐는지 확인하지 못했습니다: {{rules}}",
     document_example_apart:
       "문서의 규칙과 계산 보기가 '{{word}}'을(를) 다르게 셈합니다. 보기의 수로 규칙은 {{by_rule}}, 보기에 적힌 결과는 {{written}}입니다. 어느 쪽이 맞는지 아직 정해지지 않았습니다.",
+    document_left_open:
+      "문서가 '{{word}}'에 대해 정하지 않은 것이 있어, 정해지면 이 수치가 달라질 수 있습니다: {{asks}}",
     definition_value_unseen:
       "'{{word}}'의 정의는 {{column}}이(가) {{values}}인 행을 봅니다. 분석한 데이터에는 그런 행이 없어서, 이 조건에 맞는 것이 없습니다.",
     values_unnumbered:
