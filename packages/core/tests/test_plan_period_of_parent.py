@@ -970,16 +970,115 @@ def test_a_table_of_no_date_is_counted_by_that_of_the_order_it_belongs_to():
     assert refused(spec(orders, fees, on=None)).code in {"time.ambiguous", "period.no_time"}
 
 
-def test_a_table_of_no_date_is_not_laid_on_the_months_of_the_one_beside_it():
-    """The period is one order's date; each month of a breakdown is the orders' own axis, and
-    the fees have none (period.no_time). By themselves they are grouped by their order's date."""
-    month = by("d.heads", "paid_on", "월", time_grain="month")
-    fees = total("d.fees", "fee", label="수수료")
-    wide = {"start": "2026-06-01", "end": "2026-08-31"}
-    beside = refused(spec(counted("주문 수", "d.heads"), fees, period=wide, dimensions=[month]))
-    assert (beside.code, beside.params["table"]) == ("period.no_time", "수수료")
-    alone = answered(spec(fees, period=wide, dimensions=[month]))
-    assert sorted(alone) == [(day("06-01"), 5), (day("07-01"), 2)]
+MONTH = by("d.heads", "paid_on", "월", time_grain="month")
+FEE = total("d.fees", "fee", label="수수료")
+SUMMER = {"start": "2026-06-01", "end": "2026-08-31"}
+
+
+@pytest.mark.parametrize("period", [None, SUMMER])
+def test_a_table_of_no_date_is_laid_on_the_months_of_the_row_it_belongs_to(period):
+    """Definition table across.of_parent: the orders of each month, and their fees, which have no
+    date: each by the month its order was paid in, as where the fees are asked by themselves. A fee
+    of no order is of no month."""
+    orders = counted("주문 수", "d.heads")
+    each = {"period": period, "dimensions": [MONTH]}
+    june, july, none = (day("06-01"), 2, 5), (day("07-01"), 1, 2), (None, 1, 8)
+    asked = [june, july, *([none] if period is None else [])]
+    turned = [(m, fee, n) for m, n, fee in asked]
+    for figures, rows in (((orders, FEE), asked), ((FEE, orders), turned)):
+        both = spec(*figures, **each)
+        assert answered(both) == rows
+        assert differ(KNOWN, both, ROWS).kind == "match"
+        for at, figure in enumerate(figures, start=1):
+            assert sorted(answered(spec(figure, **each)), key=str) == sorted(
+                [(r[0], r[at]) for r in rows], key=str
+            )
+    # A month of orders none of which has a fee: nothing, not a month left out.
+    few = ROWS | {"d.fees": [(1, 1, 1)]}
+    assert answered(spec(orders, FEE, **each), rows=few)[:2] == [(june[0], 2, 1), (july[0], 1, 0)]
+
+
+def test_a_date_of_the_order_that_the_period_is_not_of_groups_its_fees_too():
+    """The orders paid in the summer, and their fees, by the month they were placed in."""
+    placed = by("d.heads", "placed_on", "월", time_grain="month")
+    asked = spec(counted("주문 수", "d.heads"), FEE, period=SUMMER, dimensions=[placed])
+    assert answered(asked) == [(day("05-01"), 1, 1), (day("06-01"), 2, 6)]
+    assert differ(KNOWN, asked, ROWS).kind == "match"
+
+
+def test_rows_that_have_a_date_keep_it_beside_those_that_have_none():
+    asked = spec(counted("주문 수", "d.heads"), total(), FEE, period=None, dimensions=[MONTH])
+    assert answered(asked)[:2] == [(day("06-01"), 2, 1090, 5), (day("07-01"), 1, 180, 2)]
+    assert differ(KNOWN, asked, ROWS).kind == "match"
+
+
+def _by_month(known, *figures):
+    return refused(spec(*figures, period=None, dimensions=[MONTH]), known)
+
+
+def test_a_table_is_laid_on_the_months_of_none_it_does_not_belong_to_in_one_way():
+    orders = counted("주문 수", "d.heads")
+    # The months of the lines: a fee is of an order, and of no line of it.
+    of_lines = by("d.lines", "shipped_on", "월", time_grain="month")
+    said = refused(spec(total(), FEE, period=None, dimensions=[of_lines]))
+    assert (said.code, said.params["table"]) == ("period.no_time", "수수료")
+    # Two orders a fee names: which one's month is meant is not said, unless they are one.
+    own = FEES.model_copy(update={"columns": [*FEES.columns, column("swap_id", "bigint", "code")]})
+    swap = join("d.fees", "d.heads", ("swap_id", "id")).model_copy(update={"id": "swap"})
+    known = snapshot([heads(), own], [OF_HEAD[1], swap])
+    assert _by_month(known, orders, FEE).code == "period.no_time"
+    rows = {"d.heads": ROWS["d.heads"], "d.fees": [(*row, row[1]) for row in ROWS["d.fees"]]}
+    asked = spec(orders, FEE, period=None, dimensions=[MONTH])
+    one = answered(asked, told_one(known, OF_HEAD[1], swap), rows)
+    assert one == [(day("06-01"), 2, 5), (day("07-01"), 1, 2), (None, 1, 8)]
+    # Several dates and none said: which is meant is asked, as where it is alone.
+    several = [column("billed_on", "date", "time"), column("waived_on", "date", "time")]
+    dated = FEES.model_copy(update={"columns": [*FEES.columns, *several]})
+    known = snapshot([heads(), dated], [OF_HEAD[1]])
+    assert _by_month(known, orders, FEE).code == "time.ambiguous"
+
+
+def test_a_table_is_laid_on_no_months_by_way_of_one_kept_by_the_day():
+    """A table kept by the day is met on its newest day alone: the fees of the other days' orders
+    would be of no month."""
+    kept = {
+        "temporal_partition_keys": ["cut_on"],
+        "latest_partition": {"cut_on": "2026-07-31"},
+    }
+    daily = heads(**kept)
+    daily = daily.model_copy(update={"columns": [*daily.columns, column("cut_on", "date", "time")]})
+    orders = counted("주문 수", "d.heads")
+    assert _by_month(snapshot([daily, FEES], [OF_HEAD[1]]), orders, FEE).code == "period.no_time"
+    # Nor by way of a bill that is kept so, between a fee and its order.
+    bills = table(
+        "d.bills",
+        [
+            column("bill_no", "bigint", "identifier"),
+            column("order_id", "bigint", "identifier"),
+            column("cut_on", "date", "time"),
+        ],
+        role="dimension",
+        key_columns=["bill_no"],
+        key_verified=True,
+        label="청구서",
+        **kept,
+    )
+    ways = [
+        join("d.fees", "d.bills", ("head_id", "bill_no")),
+        join("d.bills", "d.heads", ("order_id", "id")),
+    ]
+    assert _by_month(snapshot([heads(), FEES, bills], ways), orders, FEE).code == "period.no_time"
+
+
+def test_a_calendar_of_the_orders_is_not_walked_for_rows_that_have_no_date():
+    orders = counted("주문 수", "d.heads")
+    filled = MONTH | {"fill": True}
+    running = {"derive": {"op": "running_total", "of": 1}, "label": "누적"}
+    for asked in (
+        spec(orders, FEE, period=SUMMER, dimensions=[filled]),
+        spec(orders, FEE, running, period=SUMMER, dimensions=[MONTH]),
+    ):
+        assert refused(asked).code == "plan.unplanned"
 
 
 def test_a_table_of_no_date_with_two_ways_to_the_order_is_counted_by_neither():

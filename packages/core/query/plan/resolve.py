@@ -804,7 +804,9 @@ def _part_of(
     """Where a figure is aggregated: its table, and along a trend the date it is bucketed
     by: its metric's own date, else the trend's when of its table, else its own time. None of its
     table's where its rows are dated by those they belong to (_counted_by): they are bucketed by
-    that date too, where the trend is of it."""
+    that date too, where the trend is of it. None either of a table that has no date, whose rows
+    belong to those the trend is of (_of_its_rows): by the date of the row each belongs to, as
+    where the figure is asked by itself."""
     if axis is None:
         return table_id, None
     if metric_time:
@@ -826,8 +828,21 @@ def _part_of(
                 table_label=table.label or table.id,
                 candidates=", ".join(candidates),
             )
+        if _of_its_rows(snapshot, table_id, axis.table or ""):
+            return table_id, None
         raise ResolveError("period.no_time", measure="-", table=table.label or table.id)
     return table_id, time
+
+
+def _of_its_rows(snapshot: KnowledgeSnapshot, table_id: str, parent: str) -> bool:
+    """Whether each row of a table belongs to one row of `parent`, in one way, and that row is
+    found whatever its day: a table kept by the day is met on its newest day alone."""
+    ways = relationships(snapshot, table_id, parent)
+    return len(ways) == 1 and not any(
+        _table(snapshot, join.parent_table).temporal_partition_keys
+        for chain in ways[0]
+        for join in chain
+    )
 
 
 def _placed(
