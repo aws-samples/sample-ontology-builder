@@ -692,9 +692,9 @@ class BoundRowsIn:
     # Of the counted rows and of the other table's, those that several relationships tie to
     # the subject, one followed for them (path.same_rows).
     followed: tuple[OneOf, ...] = ()
-    # Definition table rows_in.naming: the other rows are those of the counted table that name the
-    # counted row itself, by their column (`theirs`); and that such a row is another one, as one
-    # that names itself is not.
+    # Definition table rows_in.naming: the other rows are those that name, by their column
+    # (`theirs`), the counted row itself, one of their own table, or the row of it that the counted
+    # one belongs to; and that such a row is another one, as one that names itself is not.
     naming: BoundCompared | None = None
 
     @property

@@ -33,7 +33,7 @@ from core.query.spec import (
 )
 from core.query.subjects import names_another, whose_own
 
-SLIPS, YARDS = "dw.slips", "dw.yards"
+SLIPS, YARDS, LINES = "dw.slips", "dw.yards", "dw.lines"
 KEYED = {"key_columns": ["slip_no"], "key_verified": True}
 
 
@@ -68,6 +68,25 @@ OF_A_YARD = join(SLIPS, YARDS, ("yard", "yard"))
 KNOWN = snapshot([slips(), YARD], [ITSELF, OF_A_YARD])
 
 
+# What a slip lists, each line of one slip.
+LINE = table(
+    LINES,
+    [
+        column("line_no", "string", "identifier", label="Line number"),
+        column("slip_no", "string", "identifier", label="Slip"),
+        column("asked_no", "string", "identifier", label="Slip it was first of"),
+        column("weight", "bigint", "measure", label="Weight"),
+        column("checked", "date", "time", label="Checked on"),
+    ],
+    role="event",
+    label="Lines",
+    key_columns=["line_no"],
+    key_verified=True,
+)
+OF_A_SLIP = join(LINES, SLIPS, ("slip_no", "slip_no"))
+LISTED = snapshot([slips(), YARD, LINE], [ITSELF, OF_A_YARD, OF_A_SLIP])
+
+
 def on(month, day):
     return date(2026, month, day)
 
@@ -86,6 +105,20 @@ ROWS = {
     ],
     YARDS: [("a", "n"), ("b", "n")],
 }
+# l4 is of the slip that names itself, l5 says no slip, l6 one nobody knows, and l7 the one that is
+# not there but that s6 took the place of.
+WITH_LINES = ROWS | {
+    LINES: [
+        ("l1", "s1", "s1", 1, on(5, 1)),
+        ("l2", "s2", "s1", 2, on(5, 2)),
+        ("l3", "s4", "s1", 4, on(6, 2)),
+        ("l4", "s3", None, 8, on(5, 3)),
+        ("l5", None, None, 16, on(5, 4)),
+        ("l6", "s9", None, 32, on(5, 5)),
+        ("l7", "s0", None, 64, on(5, 6)),
+    ]
+}
+WEIGHT = Measure(table=LINES, aggregation="sum", column="weight", label="weight")
 LOADS = Measure(table=SLIPS, aggregation="sum", column="load", label="load")
 MAY = Period(start=on(5, 1), end=on(5, 31), quote="May 2026")
 LAST = RowsIn(table=SLIPS, subject=SLIPS, present=False)
@@ -175,6 +208,125 @@ def test_among_other_conditions_of_a_slip():
     assert rows == [(str(1 + 2 + 8 + 16 + 32 + 64),)]
     [tree] = [n for n in compiled.notes if n.code == "filter.tree"]
     assert tree.params["condition"].params["right"].code == "thing.naming"
+
+
+def test_the_lines_of_a_slip_written_again_go_with_it():
+    """Read as whether the slip of a line is there, every line was left out: a table of empty
+    figures, answered as any other."""
+    rows, compiled = counted(asked(measures=[WEIGHT], rows_in=[LAST]), LISTED, WITH_LINES)
+    assert rows == [(str(4 + 8 + 32),)]  # of s4, s3 and s9; l5 is of no slip at all
+    [semi] = [n for n in walk(compiled.plan) if isinstance(n, SemiJoin)]
+    assert [(c.table.id, c.name) for c in semi.mine] == [(LINES, "slip_no")]
+    assert [(c.table.id, c.name) for c in semi.theirs] == [(SLIPS, "first_no")]
+    assert [(n.code, n.params) for n in compiled.notes] == [
+        ("rows_in.unnamed_of", {"table": "Slips", "column": "Earlier slip"}),
+        ("rows_in.no_subject", {"other": "Slips", "column": "Lines.Slip"}),
+    ]
+    rows, compiled = counted(asked(measures=[WEIGHT], rows_in=[REPLACED]), LISTED, WITH_LINES)
+    assert rows == [(str(1 + 2 + 64),)]
+    assert compiled.notes[0].code == "rows_in.named_of"
+
+
+def test_the_lines_checked_in_a_period_are_of_slips_replaced_whenever():
+    """l2 was checked in May, and the slip that took the place of its own is of June."""
+    spec = asked(measures=[WEIGHT], rows_in=[LAST], period=MAY)
+    rows, compiled = counted(spec, LISTED, WITH_LINES)
+    assert rows == [(str(8 + 32),)]
+    assert "rows_in.naming_ever" in [n.code for n in compiled.notes]
+
+
+def test_the_slips_and_their_lines_are_left_out_together():
+    """Two tables' figures beside each other, one condition for both."""
+    figures = [LOADS, WEIGHT.model_copy(update={"label": "listed"})]
+    rows, compiled = counted(asked(measures=figures, rows_in=[LAST]), LISTED, WITH_LINES)
+    assert rows == [(str(4 + 8 + 16 + 32), str(4 + 8 + 32))]
+    assert {"rows_in.unnamed", "rows_in.unnamed_of"} <= {n.code for n in compiled.notes}
+
+
+def test_the_lines_of_a_slip_replaced_by_one_that_stands():
+    """The condition is of the slip that takes the place: s4 is void, so s2 stands."""
+    standing = [Condition(table=SLIPS, column="state", op="=", value="ok")]
+    last = LAST.model_copy(update={"filters": standing})
+    rows, _ = counted(asked(measures=[WEIGHT], rows_in=[last]), LISTED, WITH_LINES)
+    assert rows == [(str(2 + 4 + 8 + 32),)]
+
+
+def test_the_lines_of_replaced_slips_in_one_figure_a_breakdown_or_a_condition():
+    of_those = WEIGHT.model_copy(update={"rows_in": [REPLACED], "label": "written again"})
+    but_those = WEIGHT.model_copy(update={"rows_in": [LAST], "label": "standing"})
+    rows, compiled = counted(asked(measures=[of_those, but_those]), LISTED, WITH_LINES)
+    assert rows == [("67", "44")]
+    assert {(n.code, n.params["measure"]) for n in compiled.notes if "measure" in n.params} == {
+        ("presence.named_of", "written again"),
+        ("presence.unnamed_of", "standing"),
+    }
+    split = Dimension(table=SLIPS, rows_in=REPLACED, label="replaced")
+    rows, compiled = counted(asked(measures=[WEIGHT], dimensions=[split]), LISTED, WITH_LINES)
+    assert sorted(rows) == [("없음", "44"), ("있음", "67")]
+    assert compiled.notes[0].code == "groups.named_of"
+    heavy = Condition(table=LINES, column="weight", op=">=", value="32")
+    either = ConditionTree(any_of=[heavy, ConditionTree(thing_rows=REPLACED)])
+    rows, compiled = counted(asked(measures=[WEIGHT], filters=[either]), LISTED, WITH_LINES)
+    assert rows == [(str(1 + 2 + 32 + 64),)]
+    [tree] = [n for n in compiled.notes if n.code == "filter.tree"]
+    assert tree.params["condition"].params["right"].code == "thing.naming_of"
+
+
+def test_of_nobody_said_the_lines_are_asked_whether_their_slip_is_there():
+    """Where the spec does not state the slips as whom it asks of, as before: l6 and l7."""
+    unknown = RowsIn(table=SLIPS, present=False)
+    rows, compiled = counted(asked(measures=[WEIGHT], rows_in=[unknown]), LISTED, WITH_LINES)
+    assert rows == [(str(32 + 64),)]
+    assert compiled.notes[0].code == "membership.lacks"
+
+
+def test_where_no_slip_names_another_the_lines_are_asked_whether_their_slip_is_there():
+    known = snapshot([slips(), YARD, LINE], [OF_A_YARD, OF_A_SLIP])
+    rows, compiled = counted(asked(measures=[WEIGHT], rows_in=[LAST]), known, WITH_LINES)
+    assert rows == [(str(32 + 64),)]
+    assert compiled.notes[0].code == "membership.lacks"
+
+
+def test_a_slip_s_own_days_or_figures_are_asked_of_a_line_as_before():
+    """What the slip of a line is on the days said, or comes to, is no question of its being
+    named."""
+    in_may = RowsIn(table=SLIPS, subject=SLIPS, period=MAY)
+    rows, _ = counted(asked(measures=[WEIGHT], rows_in=[in_may]), LISTED, WITH_LINES)
+    assert rows == [(str(1 + 2 + 8),)]
+
+
+@pytest.mark.parametrize("last", [LAST, REPLACED])
+def test_the_lines_of_slips_that_name_others_by_no_one_relation_are_refused(last):
+    """The slip it replaces, or the one it was copied from? As the slips themselves are."""
+    for joins in (
+        [ITSELF, COPIED, OF_A_SLIP],
+        [
+            ITSELF.model_copy(update={"pairs": [("first_no", "slip_no"), ("yard", "yard")]}),
+            OF_A_SLIP,
+        ],
+    ):
+        known = snapshot([slips(), YARD, LINE], joins)
+        assert refused(asked(measures=[WEIGHT], rows_in=[last]), known) == "rows_in.tie"
+
+
+def test_lines_tied_to_a_slip_by_another_of_its_columns_are_refused():
+    """A line that says its yard says no slip, whichever of the yard's was replaced."""
+    of_a_yard = join(LINES, SLIPS, ("asked_no", "copied_no"))
+    known = snapshot([slips(), YARD, LINE], [ITSELF, of_a_yard])
+    assert refused(asked(measures=[WEIGHT], rows_in=[LAST]), known) == "rows_in.tie"
+    # Of two ways to a slip, the one to its own number (D8).
+    both = snapshot([slips(), YARD, LINE], [ITSELF, of_a_yard, OF_A_SLIP])
+    assert counted(asked(measures=[WEIGHT], rows_in=[LAST]), both, WITH_LINES)[0] == [("44",)]
+    # Two that each hold a slip's number are two roles of it, and neither is chosen.
+    first = join(LINES, SLIPS, ("asked_no", "slip_no")).model_copy(update={"id": "first of"})
+    two = snapshot([slips(), YARD, LINE], [ITSELF, OF_A_SLIP, first])
+    assert refused(asked(measures=[WEIGHT], rows_in=[LAST]), two) == "rows_in.tie"
+
+
+def test_the_lines_of_slips_some_of_which_are_never_counted_go_to_the_next_path():
+    test_run = slips(column("trial", "string", "code", excludes_rows_when="Y"))
+    known = snapshot([test_run, YARD, LINE], [ITSELF, OF_A_SLIP])
+    assert refused(asked(measures=[WEIGHT], rows_in=[LAST]), known) == "plan.unplanned"
 
 
 def test_of_nobody_said_the_rows_that_name_it_are_all_that_can_be_meant():

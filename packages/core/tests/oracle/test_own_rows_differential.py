@@ -18,10 +18,13 @@ from oracle.own_rows_generator import (
     DATED,
     KNOWN_OF,
     NAMES,
+    NOTED,
     NUMBERED,
+    ONE_EACH,
     PLACES,
     THREE_DATES,
     of_a_named_date_draws,
+    of_a_note_draws,
     of_two_dates_draws,
     own_rows_draws,
 )
@@ -127,5 +130,39 @@ def test_stays_of_several_dates_in_a_period_of_one_answer_as_the_interpreter_cou
         *(f"own.{x}.{on}" for on in THREE_DATES for x in ("read.period", "read.month")),
         *(f"own.{x}.{on}" for on in THREE_DATES for x in ("days", "period")),
         *(f"own.dates.{n}" for n in (2, 3)),
+    ):
+        assert features[name] > 0, name
+
+
+def test_notes_asked_whether_another_stay_took_the_place_of_theirs_answer_as_the_interpreter():
+    """Rows of another table that belong to a stay are asked it of the stay each is of (definition
+    table rows_in.naming). Read as whether that stay is there, every note was left out."""
+    kinds: Counter = Counter()
+    codes: Counter = Counter()
+    features: Counter = Counter()
+    wrong = []
+    for seed, numbered, ex in of_a_note_draws(4 * OWN_DRAWS, SEED):
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[(numbered, out.kind)] += 1
+        if out.kind == "match":
+            features.update(ex.features)
+        # Of nobody said, and known to be of nobody: no reading of the definitions' to answer.
+        elif out.kind == "refused_both" or (out.kind == "uncovered" and out.refusal):
+            codes[out.refusal.split(":")[0]] += 1
+        else:
+            wrong.append((numbered, seed, out.kind, out.detail[:200], out.refusal[:200]))
+    print("of a note:", dict(kinds))
+    print("of a note, refused:", dict(codes))
+    print("of a note, features:", dict(sorted(features.items())))
+    assert not wrong, wrong[:5]
+    for numbered in ONE_EACH:
+        assert kinds[(numbered, "match")] >= 2 * OWN_DRAWS, numbered
+    assert codes["rows_in.tie"] > 0
+    for name in (
+        *(f"note.of.{'+'.join(x)}" for x in NOTED),
+        *(f"note.in.{x}" for x in PLACES),
+        *(f"note.states.{x}" for x in ("no one", "itself")),
+        "note.of the one moved",
+        "note.beside the stays",
     ):
         assert features[name] > 0, name

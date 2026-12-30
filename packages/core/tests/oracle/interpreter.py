@@ -978,7 +978,10 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # every day, whatever is said of the question's period (`within`), and by the conditions asked of
 # them. Two such relations, or one of several columns, do not say by which: refused, as where there
 # is none. A table some of whose rows are never counted (D3) is not covered: whether one of those
-# still says that another was replaced, its rule does not say.
+# still says that another was replaced, its rule does not say. Asked so (the table stated) of rows
+# of another table, each of which belongs to one of it (D8: the lines of a slip), it is of the row
+# each belongs to: the lines of the slips a later one took the place of. A line that says no slip
+# is of neither (D8). Where no row of the table names another, it is whether that slip is there.
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -5188,9 +5191,9 @@ class Presence:
         # D66: the columns of a row that say whose it is, and whether by who a row is in them (D22);
         # None where a relation says so (D8).
         self.told_by: tuple[list[str], bool] | None = None
-        naming = self.naming = self._naming() if counted == other else None
+        naming = self.naming = self._naming()
         if naming is not None:
-            subject = counted
+            subject = other
             rows_in = self.rows_in = rows_in.model_copy(update={"within": "ever"})
         elif counted == other and rows_in.subject in (None, counted):
             subject = self._whose_own(bool(rows_in.subject))
@@ -5209,6 +5212,14 @@ class Presence:
         if naming is not None:
             column, key = naming
             self.mine, theirs = (lambda r: (r.get(key),)), (lambda r: (r.get(column),))
+            if counted != other:
+                joined = self._joined(counted, other)
+                if named_by(joined) != [key] and (
+                    len(joined.pairs) > 1
+                    or known_apart(data, (counted, joined.pairs[0][0]), (other, column))
+                ):
+                    raise Undefined("rows_in.tie", f"{counted} -> {other}: not by {key}")
+                self.mine = self._tie(counted, other)
         elif by is not None:
             self.mine, theirs = self._told_by(by, subject)
         else:
@@ -5242,7 +5253,7 @@ class Presence:
             and all(_holds_picked_last(data, other, r, c) for c in self.asked)
         ]
         if naming is not None:
-            kept = [r for r in kept if theirs(r) != self.mine(r)]
+            kept = [r for r in kept if r.get(naming[0]) != r.get(naming[1])]
         if "h1_alias" in data.readings and _any_parent_excluded(data, other):
             kept = []
         if rows_in.having is not None:
@@ -5520,7 +5531,7 @@ class Presence:
     def asked_of(self, end: str) -> list[Ref]:
         """D60: the columns a row of the counted table, or of the other, is tied by."""
         r = self.rows_in
-        if self.naming is not None:
+        if self.naming is not None and end == r.table:
             return [(end, name, ()) for name in self.naming]
         by = r.having.by if r.having is not None else None
         dated = r.of is not None and end == self.counted
@@ -5606,19 +5617,20 @@ class Presence:
     def _naming(self) -> tuple[str, str] | None:
         """D76: (the column the rows name another of their table by, the key they name it by)
         where that is what is asked of them; None where it is not, or is not said."""
-        r, t = self.rows_in, self.data.table(self.counted)
+        r, t = self.rows_in, self.data.table(self.rows_in.table)
         of_days = r.date or r.start_days is not None or r.end_days is not None
         if r.subject not in (None, t.id) or of_days or r.period or r.having:
             return None
-        if r.subject is None and (r.filters or r.kept):
+        if r.subject is None and (self.counted != t.id or r.filters or r.kept):
             return None
-        itself = [j for j in self.data.parents(t.id) if j.parent_table == t.id]
-        itself = [j for j in itself if not j.parent_conditions]
-        if len(itself) != 1 or len(itself[0].pairs) != 1:
+        every = [j for j in self.data.parents(t.id) if j.parent_table == t.id]
+        by = {tuple((c, k) for c, k in j.pairs) for j in every if not j.parent_conditions}
+        pairs = [*by.pop()] if len(by) == 1 else []
+        if len(pairs) != 1 or pairs[0][1] not in names_one_row(t):
+            if every and self.counted != t.id:
+                raise Undefined("rows_in.tie", f"{t.id}: its rows name others by no one relation")
             return None
-        [(column, key)] = itself[0].pairs
-        if key not in names_one_row(t):
-            return None
+        [(column, key)] = pairs
         if any(c.excludes_rows_when is not None for c in t.columns) or _inherits_a_rule(
             self.data, t.id
         ):

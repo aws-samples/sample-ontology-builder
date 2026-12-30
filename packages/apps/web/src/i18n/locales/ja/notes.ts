@@ -51,6 +51,7 @@ export default {
   thing: {
     comes_to: '同じ{{subject}}の{{when}}{{other}}で{{figure}} {{op}} {{value}}',
     naming: '{{column}}でこの行を指す{{other}}で{{figure}} {{op}} {{value}}',
+    naming_of: '{{column}}でこの行の属する行を指す{{other}}で{{figure}} {{op}} {{value}}',
     same_day: '同じ日の',
     same_week: '同じ週の',
     same_month: '同じ月の',
@@ -101,6 +102,8 @@ export default {
     date_part: '{{dimension}}: {{column}}の値で分けました。',
     elsewhere: '{{label}}: {{other}}に行がある対象とない対象に分けました。',
     named: '{{label}}: 別の{{table}}の行が{{column}}で指している行と、そうでない行に分けました。',
+    named_of:
+      '{{label}}: 属する{{table}}の行を別の行が{{column}}で指しているかどうかで分けました。',
     other_identifier:
       '{{label}}: {{other}}で区別される行はこの識別子の名前が見つからず、空にしました。',
     lookback_only:
@@ -139,6 +142,9 @@ export default {
     lacks: '{{measure}}: {{other}}に{{later}}行がない対象だけを数えました。',
     named: '{{measure}}: 別の{{table}}の行が{{column}}で指している行だけを数えました。',
     unnamed: '{{measure}}: 別の{{table}}の行が{{column}}で指している行は除きました。',
+    named_of:
+      '{{measure}}: 別の行が{{column}}で指している{{table}}の行に属する行だけを数えました。',
+    unnamed_of: '{{measure}}: 別の行が{{column}}で指している{{table}}の行に属する行は除きました。',
   },
   measure: {
     when_missing:
@@ -266,6 +272,8 @@ export default {
     ever: '{{other}}の行は期間に関係なくすべて見ました。',
     named: '別の行が{{column}}で指している{{table}}の行だけを数えました。',
     unnamed: '別の行が{{column}}で指している{{table}}の行は除きました。',
+    named_of: '別の行が{{column}}で指している{{table}}の行に属する行だけを数えました。',
+    unnamed_of: '別の行が{{column}}で指している{{table}}の行に属する行は除きました。',
     naming_ever: '行を指している{{other}}の行は、期間に関係なくすべて見ました。',
     own_days:
       '{{other}}の行は質問の期間では絞らず、別に指定された{{dates}}の条件に合うものだけを見ました。',

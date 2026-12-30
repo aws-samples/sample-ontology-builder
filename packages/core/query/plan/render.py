@@ -615,7 +615,8 @@ def _thing_said(r: BoundRowsIn, cases: list[Apart] | None) -> Note:
     if r.naming:
         column = ", ".join(c.label or c.name for c in r.theirs)
         table = r.other.label or r.other.name
-        return note("thing.naming", column=column, other=table, figure=figure, op=op, value=value)
+        said_of = f"thing.naming{_of_its_own(r.mine, r.other)}"
+        return note(said_of, column=column, other=table, figure=figure, op=op, value=value)
     said = note(
         "thing.comes_to",
         subject=r.subject.label or r.subject.name,
@@ -936,13 +937,20 @@ def _population_notes(s: SemiJoin, cases: list[Apart], period: BoundPeriod | Non
     return said
 
 
+def _of_its_own(mine: tuple[BoundColumn, ...], other: BoundTable) -> str:
+    """How a code says of what a row's being named by another is asked (definition table
+    rows_in.naming): of the counted row, one of that table's own, or of the one it belongs to."""
+    return "" if mine[0].table.id == other.id else "_of"
+
+
 def _naming_note(s: SemiJoin, table: str) -> Note:
-    """Which rows are counted by whether another row of their table names them (definition table
-    rows_in.naming), and by which column of it."""
+    """Which rows are counted by whether another row of their table names them, or the row of it
+    each belongs to (definition table rows_in.naming), and by which column of it."""
     by = {"table": table, "column": ", ".join(c.label or c.name for c in s.theirs)}
+    of = _of_its_own(s.mine, s.table)
     if s.use == "breakdown":
-        return note("groups.named", label=s.label, **by)
-    code = "named" if s.present else "unnamed"
+        return note(f"groups.named{of}", label=s.label, **by)
+    code = f"named{of}" if s.present else f"unnamed{of}"
     if s.use == "measure":
         return note(f"presence.{code}", measure=s.label, **by)
     return note(f"rows_in.{code}", **by)

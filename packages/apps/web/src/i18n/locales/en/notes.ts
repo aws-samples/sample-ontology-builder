@@ -58,6 +58,8 @@ export default {
   thing: {
     comes_to: '{{figure}} {{op}} {{value}} in {{other}} of the same {{subject}}{{when}}',
     naming: '{{figure}} {{op}} {{value}} in {{other}} whose {{column}} names this row',
+    naming_of:
+      '{{figure}} {{op}} {{value}} in {{other}} whose {{column}} names the row this one belongs to',
     same_day: ' on the same day',
     same_week: ' in the same week',
     same_month: ' in the same month',
@@ -110,6 +112,8 @@ export default {
     elsewhere: '{{label}}: split into subjects with rows in {{other}} and those without.',
     named:
       '{{label}}: split into the rows another row of {{table}} names in {{column}} and the others.',
+    named_of:
+      '{{label}}: split by whether another row names, in {{column}}, the row of {{table}} each belongs to.',
     other_identifier:
       '{{label}}: rows told apart by {{other}} have no name of this identifier, left empty.',
     lookback_only:
@@ -148,6 +152,10 @@ export default {
     lacks: '{{measure}}: counted only subjects without rows in {{other}}{{later}}.',
     named: '{{measure}}: counted only the rows another row of {{table}} names in {{column}}.',
     unnamed: '{{measure}}: left out the rows another row of {{table}} names in {{column}}.',
+    named_of:
+      '{{measure}}: counted only what belongs to a row of {{table}} that another row names in {{column}}.',
+    unnamed_of:
+      '{{measure}}: left out what belongs to a row of {{table}} that another row names in {{column}}.',
   },
   measure: {
     when_missing: '{{measure}}: left empty, as unknown, where any row it counts has no value.',
@@ -279,6 +287,9 @@ export default {
     ever: 'Rows of {{other}} are read whatever their period.',
     named: 'Counted only the rows of {{table}} that another row names in {{column}}.',
     unnamed: 'Left out the rows of {{table}} that another row names in {{column}}.',
+    named_of:
+      'Counted only what belongs to a row of {{table}} that another row names in {{column}}.',
+    unnamed_of: 'Left out what belongs to a row of {{table}} that another row names in {{column}}.',
     naming_ever: 'The rows of {{other}} that name one are read whatever their period.',
     own_days:
       "Rows of {{other}} are read by the days asked of {{dates}}, not by the question's period.",

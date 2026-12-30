@@ -1973,20 +1973,19 @@ def rows_in(
     # Its own rows of days of their own, or of what they come to, ask something of each
     # subject (definition table rows_in.own): those on that day, those whose rows come to so much.
     asks = dated or r.period is not None or r.having is not None
-    among_its_own = naming = None
-    if counted == other.id and (subject is None or subject.id == counted):
-        stated = subject is not None
-        naming = None if asks else _naming(snapshot, other, r)
-        if naming is None:
-            among_its_own = _whose_own(snapshot, other, figures, broken_down_by, stated=stated)
+    among_its_own = None
+    of_itself = subject is None or subject.id == other.id
+    naming = _naming(snapshot, other, counted, r) if of_itself and not asks else None
     if naming is not None:
-        subject_id = counted
+        subject_id = other.id
         # Whether a row was ever named is asked of every row that may name it.
         r = r.model_copy(update={"within": "ever"})
+    elif counted == other.id and of_itself:
+        stated = subject is not None
+        among_its_own = _whose_own(snapshot, other, figures, broken_down_by, stated=stated)
+        subject_id = among_its_own.entity
     elif subject is not None:
         subject_id = subject.id
-    elif among_its_own is not None:
-        subject_id = among_its_own.entity
     else:
         subject_id = _subject_of(snapshot, counted, other.id, figures | broken_down_by)
     if naming is None and own_rows_ask_nothing(counted, other.id, subject_id, asks):
@@ -2007,8 +2006,9 @@ def rows_in(
         return [own], [key]
 
     if naming is not None:
-        theirs, mine = ([column] for column in naming)
-        keys = its = mine
+        theirs, its = ([column] for column in naming)
+        # The counted row, or the row of that table it belongs to: the slip a line is of.
+        mine, keys = (its, its) if counted == other.id else tied(counted)
     elif among_its_own is not None and among_its_own.columns:
         # Its own rows, one of a later period (a retention) or what they come to, by who each is
         # of (definition table rows_in.own).
@@ -2099,18 +2099,23 @@ def rows_in(
 
 
 def _naming(
-    snapshot: KnowledgeSnapshot, table: TableKnowledge, r: RowsIn
+    snapshot: KnowledgeSnapshot, table: TableKnowledge, counted: str, r: RowsIn
 ) -> tuple[str, str] | None:
-    """The column by which rows of the counted table name the counted row, and the key they name
-    it by (definition table rows_in.naming), where that is what `r` asks of its own rows: said to
-    be asked of the row itself, or of nobody and nothing of them, which every row's own would
-    answer. A table some of whose rows are never counted is not answered: whether one left out
-    still says that another is replaced, its rule does not."""
-    if r.subject is None and (r.filters or r.kept):
+    """The column by which rows of a table name others of it, and the key they name them by
+    (definition table rows_in.naming), where `r` asks which of them name the counted row, or the
+    row of that table it belongs to: said to be asked of the row itself; or, of the counted table's
+    own, of nobody and nothing of them, which every row's own would answer. A table some of whose
+    rows are never counted is not answered: whether one left out still says that another is
+    replaced, its rule does not. Nor is a row that belongs to one of a table whose rows name others
+    by no one relation: read as whether that one is there, every row would be left out."""
+    if r.subject is None and (counted != table.id or r.filters or r.kept):
         return None
     found = names_another(snapshot, table)
     if found is not None and table_rules(snapshot, table):
         raise Unsupported("plan.unplanned", field="rows_in")
+    itself = any(j.child_table == j.parent_table == table.id for j in snapshot.joins)
+    if found is None and itself and counted != table.id:
+        raise ResolveError("rows_in.tie", table=table.id, subject=table.id)
     return found
 
 
