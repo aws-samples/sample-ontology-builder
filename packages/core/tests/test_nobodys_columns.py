@@ -10,7 +10,7 @@ import pytest
 
 from core.query.said_figures import Results, Table
 from core.query.text_figures import numbers
-from core.query.written_tables import read_back
+from core.query.written_tables import place, read_back, says_places
 
 SAY = {
     "ko": {
@@ -226,6 +226,65 @@ def test_what_a_column_of_places_is_called(heading):
         assert not read_back(table, [more, *columns], lines, "", False).lines, more
 
 
+@pytest.mark.parametrize(
+    ("cell", "number"),
+    [
+        *((cell, 1) for cell in ("1", "1.", "(1)", "#1", "# 1", "No. 1", "no 1", "NO.1")),
+        *((cell, 1) for cell in ("TOP 1", "top1", "1위", "1 위", "제1위", "제 1 위", "1등", "1번")),
+        *((cell, 1) for cell in ("1번째", "1位", "第1位", "1番", "1番目", "1st", "\uff11\u4f4d")),
+        *((cell, 2) for cell in ("2nd", "공동 2위", "동률 2위", "2위 동점", "同率2位", "2位タイ")),
+        *((cell, 2) for cell in ("2 (tie)", "2 (tied)", "Tied 2nd", "\U0001f948 2", "02")),
+        ("\U0001f947 1위", 1),
+        ("\U0001f949 3", 3),
+        ("123456", 123_456),
+        *(
+            (cell, None)
+            for cell in ("1234567", "-1", "+1", "1%", "$1", "1.0", "1,000", "A1", "1건")
+        ),
+        *(
+            (cell, None)
+            for cell in ("1 (untied)", "1 ties", "\U0001f949 33", "\U0001f947", "", "-")
+        ),
+    ],
+)
+def test_what_a_place_is_written_as(cell, number):
+    found = place(cell)
+    assert (found and found.number) == number
+    if number == 2:
+        assert found.shared == (cell not in {"2nd", "\U0001f948 2", "02"})
+
+
+def test_what_a_heading_of_places_may_have_beside_its_name():
+    for heading in (
+        "",
+        " ",
+        "#",
+        "No.",
+        "no:",
+        "# 순위",
+        "순위:",
+        "(Rank)",
+        "Rank  (#)",
+        "10월 순위",
+    ):
+        assert says_places(heading), heading
+    for heading in ("할인율", "-", "%", "Franking", "Ranked", "Store no", "No. of orders"):
+        assert not says_places(heading), heading
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Value ($)", "Value (\u20a9)", "Value (\u20ac)", "Value (\u00a3)", "Value (\u00a5)",
+     "Damage (%)", "Avg. value", "Value, net", "Value: net", "Net-value"],
+)  # fmt: skip
+def test_places_go_by_a_figure_whatever_signs_its_name_has(name):
+    table = Table(["Depot", name, "Visits"], VALUES, question=f"{name} and Visits by Depot")
+    for heading in (f"{name} rank", f"Rank by {name}"):
+        for places, read in (("1234", {0, 1, 2, 3}), ("3142", set())):
+            lines = [[at, *row] for at, row in zip(places, VALUES, strict=True)]
+            assert read_back(table, [heading, *table.columns], lines, "", False).lines == read
+
+
 def test_a_medal_before_its_own_number_is_a_part_of_the_place():
     head = ["Rank", "Depot", "Value", "Visits"]
     table = Table(head[1:], VALUES)
@@ -398,6 +457,10 @@ def test_a_run_of_a_line_s_own_numbers_is_their_sum():
     table = Table(["Order", "January", "February", "March"], rows, question="Items by month")
     assert not beside("All", [sum(map(int, row[1:])) for row in rows], table)
     assert beside("All", [6, 9, 8, 10, 1, 2, 7], table) == every(rows)
+    # Of the first three, the fourth is none of it.
+    more = [[*row, str(k)] for k, row in enumerate(rows, 1)]
+    table = Table([*table.columns, "April"], more, question="Items by month")
+    assert not beside("First three", [sum(map(int, row[1:4])) for row in more], table)
 
 
 @pytest.mark.parametrize(
@@ -408,17 +471,18 @@ def test_a_run_of_a_line_s_own_numbers_is_their_sum():
         # All four of a line, and then the last three; the first three, and then all four.
         ("1210 3110 1111 3010 2110 3332 2122 3311", (4, 5, 4, 4, 2, 8, 5, 5)),
         ("2322 0031 1022 1021 0021 1121 1203 0121", (7, 3, 3, 3, 3, 5, 6, 4)),
-        # What a line and the second below it differ by.
-        ("2 9 7 1 4 7 4 5", (5, 8, 3, 6, 0, 2, 0, 1)),
+        # What a line and the second below it, or above it, differ by.
+        ("4 6 7 3 4 1 2 3", (3, 3, 3, 2, 2, 2, "-", "-")),
+        ("4 9 4 7 1 8 8 8", ("-", "-", 0, 2, 3, 1, 7, 0)),
     ],
 )
 def test_numbers_worked_out_in_two_ways_are_nobody_s(figures, cells):
-    """Each way gives half of them: they come to it by chance."""
+    """Each way gives half of them, or it is none that is looked for: it may be chance."""
     ids = (1001, 1009, 1013, 1022, 1024, 1037, 1050, 1063)
     rows = [[str(one), *each] for one, each in zip(ids, figures.split(), strict=True)]
     columns = ["Order", *"ABCD"[: len(rows[0]) - 1]]
     table = Table(columns, rows, question="The counts by Order")
-    assert beside("Of them", cells, table) == every(cells)
+    assert beside("Of them", cells, table) == {k for k, cell in enumerate(cells) if cell != "-"}
 
 
 def test_two_columns_worked_out_and_one_from_another():
@@ -459,6 +523,14 @@ def test_a_small_number_the_person_gave_is_known_by_its_heading():
     assert beside("Goal", goal, asked=asked.replace("goal of 5", "goal for every order of 5"))
     # At the very start of what was said, and one of the two times that it was.
     assert not beside("Goal", goal, asked="5 is the goal of Value by Order")
+    assert not beside("Goal", [12] * 7, asked="12 is the goal of Value by Order")
+    assert not beside("Goal (each)", goal, asked="Value by Order. Goal (each): 5")
+    # Not where another number is nearer, or more is said between them.
+    for asked in (
+        "Value by Order: 5 late, 8 the goal",
+        "Value by Order: 5 of the late ones, the goal",
+    ):
+        assert beside("Goal", goal, asked=asked) == every(goal), asked
     for each in (4, 5):
         told = "The goal was 4 in the whole of the year before. The goal is 5."
         assert not beside("Goal", [each] * 7, told=told)
@@ -483,6 +555,7 @@ MONTHS = Table(
     ("heading", "doubts"),
     [
         *((each, False) for each in ("월", "연도", "분기", "주차", "일", "月", "週目", "四半期")),
+        *((each, False) for each in ("년", "년도", "시", "年", "年度", "日", "時", "週", "월차")),
         *((each, False) for each in ("Month", "week", "Quarter", "Year", "DAY", "hour")),
         *((each, True) for each in ("개월", "월세", "Months", "Weekly", "Fee", "Holiday")),
     ],
@@ -502,6 +575,12 @@ def test_a_date_taken_apart_is_in_the_row_s_own_text():
     rows = [[str(k), row[2]] for k, row in enumerate(MONTHS.rows, 4)]
     assert not doubted(head, rows, [table])
     assert doubted(head, [[str(int(k) + 3), v] for k, v in rows], [table]) >= {0, 1, 2, 3}
+    # A number of the text, not one of its digits.
+    lots = [[f"lot-{k}2", row[2]] for k, row in zip((1, 3, 4, 5, 7, 8), MONTHS.rows, strict=True)]
+    table = Table(["Lot", "Value"], lots, question="Value by Lot")
+    for digit in (0, 1):
+        cells = [[lot[4:][digit], v] for lot, v in lots]
+        assert doubted(["Which", "Value"], cells, [table]) == every(lots), digit
 
 
 def test_a_heading_that_is_a_part_of_a_column_s_name_is_that_column_s():
@@ -779,6 +858,8 @@ HELD = Table(["Depot", "Value", "Visits"], VALUES, question="Value and Visits by
         # Beside a figure or a name, the nearest on each side.
         (["Depot", "Value (Rank)", "Visits"], ("{0}", "{1}({k})", "{2}"), False),
         (["Depot", "Value (Fee)", "Visits"], ("{0}", "{1}({k})", "{2}"), True),
+        (["Depot", "Value\uff08Rank\uff09", "Visits"], ("{0}", "{1}\uff08{k}\uff09", "{2}"), False),
+        (["Depot", "Value\uff08Fee\uff09", "Visits"], ("{0}", "{1}\uff08{k}\uff09", "{2}"), True),
         (["Depot, Value (Rank)", "Visits"], ("{0} {1} ({k})", "{2}"), False),
         (["Depot, Value (Rank)", "Visits"], ("{k}) {0} {1}", "{2}"), False),
         (["Value, Depot (Rank)", "Visits"], ("{1}: {k}. {0}", "{2}"), False),
@@ -827,6 +908,16 @@ def test_a_place_that_is_the_number_beside_it_too(language):
         wrong = [[*row] for row in turned]
         wrong[1][order.index(2)] = "7"
         assert doubted([head[i] for i in order], wrong, [table]) == {1}
+
+
+def test_the_figures_of_a_line_are_matched_by_name_and_then_the_more_exact_first():
+    rows = [["Cedar", "12.3", "11.8"], ["Birch", "9.4", "9.2"], ["Willow", "7.3", "6.9"]]
+    table = Table(["Depot", "Value", "Visits"], rows, question="Value and Visits by Depot")
+    # 12 may be either of them, 12.3 only the one.
+    turned = [["Cedar", "12", "12.3"], ["Birch", "9", "9.4"], ["Willow", "7", "7.3"]]
+    assert not doubted(["Depot", "Outcome", "Result"], turned, [table])
+    named = [["Cedar", "12", "12"], ["Birch", "9", "9"], ["Willow", "7", "7"]]
+    assert not doubted(["Depot", "Outcome", "Value"], named, [table])
 
 
 def test_the_values_of_a_column_set_side_by_side_are_the_result_s():
@@ -885,6 +976,9 @@ def test_a_number_behind_the_same_letters_in_every_line_is_said_of_the_rows():
     # A quarter is a date, letters that differ or a number that does not are a word's.
     assert not lettered(["Q1", "Q2", "Q3", "Q4"])
     assert not lettered(["W1", "W2", "W3", "W14"])
+    assert not lettered(["H1", "H2", "H1", "H2"])
+    # A code of two numbers is a word.
+    assert not lettered(["A1B2", "A2B3", "A3B1", "A4B9", "A5B7"])
     assert not lettered(["A1", "B2", "C3", "D4", "E5"])
     assert not lettered(["B2B", "B2B", "B2B", "B2B", "B2B"])
     assert not lettered(["A1", "-", "-", "A2", "-"])
@@ -896,6 +990,9 @@ def test_a_number_behind_the_same_letters_in_every_line_is_said_of_the_rows():
         ["USD1,200", "USD2,200", "USD900", "USD1,150", "USD3,000"],
         ["USD1.50", "USD2.25", "USD0.75", "USD1.10", "USD3.00"],
         ["Q11", "Q12", "Q13", "Q14", "Q15"],
+        ["H1", "H2", "H3", "H4", "H5"],
+        ["usd3", "usd4", "usd9", "usd2", "usd5"],
+        ["no_3", "no_4", "no_9", "no_2", "no_5"],
     ):
         assert lettered(cells) == {0, 1, 2, 3, 4}, cells
     # Nor is one the person or a definition says.
