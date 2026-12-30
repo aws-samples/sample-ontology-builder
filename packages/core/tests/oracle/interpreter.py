@@ -250,7 +250,8 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # a note). A bucket none of whose days the question's conditions on that date keep is no
 # bucket (spine.kept_days: no row can be of it; a day left out by `!=` was a 0 no row
 # was counted for); a condition on a time, or on a text date compared in another form,
-# keeps every bucket.
+# keeps every bucket. That date is the one the rows are bucketed by, a metric's own where
+# the bucket names another (D12), and with several of them every bucket stays.
 READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # D43: the places (Derived.op), read by name here.
 RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"})
@@ -9223,6 +9224,12 @@ def aggregated_answer(ctx: Context) -> Answer:
         else None
     )
     calendar_cover = ""
+    laid_on = _calendar_date(data, dims[t_i], groups_of) if t_i is not None else None
+
+    def left_in(b: date) -> bool:
+        """D9 (spine.kept_days): a row of the question can be of the bucket."""
+        return laid_on is None or _bucket_kept(data, spec, laid_on, b, grain)
+
     # The groups the rows make (D9, §2.3 rule 1), before the calendar adds its buckets.
     observed = set(keys)
     if spine:
@@ -9248,7 +9255,7 @@ def aggregated_answer(ctx: Context) -> Answer:
             for w in wider:
                 if w not in calendar and len(dims) == 1 and (w,) not in keys:
                     keys[(w,)] = False
-        calendar = [w for w in calendar if _bucket_kept(data, spec, dims[t_i].dim, w, grain)]
+        calendar = [w for w in calendar if left_in(w)]
         # Every group of the other dimensions has every bucket (one dimension: none).
         # With other dimensions and no group in the period there is no row (§2.3 rule
         # 1). A bucket is as required as its group: one a figure has rows of in any
@@ -9381,6 +9388,7 @@ def aggregated_answer(ctx: Context) -> Answer:
                     zero,
                     begins,
                     added,
+                    left_in,
                 )
                 for zero in (True, False)
             ]
@@ -9475,6 +9483,19 @@ def _own_time_column(data: Data, dr: DimRead, f: Figure) -> str | None:
     if on is not None and "axis_ignores_period_column" in data.readings:
         return time_columns(data.table(f.table))[0]
     return on
+
+
+def _calendar_date(data: Data, dr: DimRead, figures: Iterable[Figure]) -> Dimension | None:
+    """D9 (spine.kept_days): the bucket as of the one date the figures' rows are bucketed by,
+    whatever date it names (a metric's own, D12). None of several: a day a condition leaves out
+    of one is a day of the other's rows still."""
+    if dr.kind != "own_time":
+        return dr.dim
+    on = {_bucketed_by(data, dr, f)[:2] for f in figures}
+    if len(on) != 1:
+        return None
+    table, column = on.pop()
+    return dr.dim.model_copy(update={"table": table, "column": column})
 
 
 def _bucket_kept(data: Data, spec: QuerySpec, dim: Dimension, b: date, grain: str) -> bool:
@@ -9846,10 +9867,23 @@ def _of_its_row(d: contract.Derived, figure: Callable[[int], float | None]) -> f
 
 
 def _derived_value(
-    d, values, key, required, t_i, grain, series, covers, ctx, zero: bool, begins=None, added=()
+    d,
+    values,
+    key,
+    required,
+    t_i,
+    grain,
+    series,
+    covers,
+    ctx,
+    zero: bool,
+    begins=None,
+    added=(),
+    left_in=None,
 ):
     """A derived figure in one group, with an empty cell read as 0 (zero) or NULL; along time,
-    of the buckets from `begins` on, a running total of the groups `added`."""
+    of the buckets from `begins` on that rows can be of (`left_in`), a running total of the
+    groups `added`."""
     op, of = d.derive.op, d.derive.of
 
     def num(v):
@@ -9895,10 +9929,9 @@ def _derived_value(
         over (D9, D59: the public QuerySpec defines previous as the row before in time, and
         periods as a count of rows; a day left out is no row, and no 0). Fewer where
         the buckets to read begin."""
-        dim = ctx.spec.dimensions[t_i]
         found, at = [], b
         while len(found) < n and at >= begins:
-            if _bucket_kept(ctx.data, ctx.spec, dim, at, grain):
+            if left_in(at):
                 found.append(at)
             at = shift(at, grain, -1)
         return found
