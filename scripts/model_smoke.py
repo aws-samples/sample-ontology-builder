@@ -108,6 +108,7 @@ from core.query import (
     document_calculation,
     document_repeats,
     document_uncounted,
+    document_units,
     intent,
     linking,
     measurement_source,
@@ -1645,6 +1646,55 @@ def uncounted_said(value: Any) -> None:
         raise ValueError("the rule it was asked of is not answered")
 
 
+def of_a_unit() -> list[DocumentStatement]:
+    """What a handbook says of the unit its orders are kept in, and of the one they are given
+    in."""
+    words = ["Order amounts are kept in cents.", "Amounts are shown in dollars in every report."]
+    return [
+        DocumentStatement(
+            id=f"unit{n}",
+            kind="rule",
+            text=said,
+            evidence=Evidence(segment=0, start=0, end=len(said), quote=said),
+        )
+        for n, said in enumerate(words)
+    ]
+
+
+def ordered_amounts() -> KnowledgeSnapshot:
+    catalog = vendor_catalog()
+    [vendor, orders] = catalog.tables
+    amount = ColumnKnowledge(name="amount", type="bigint", role="measure")
+    orders = orders.model_copy(update={"columns": [*orders.columns, amount]})
+    return catalog.model_copy(update={"tables": [vendor, orders]})
+
+
+def find_units(client: Recorder, model: str) -> Any:
+    ask = document_units.finding(client, model)
+    return document_units.find(of_a_unit(), {0: "Orders"}, [0, 1], ask)
+
+
+def units_found(value: Any) -> None:
+    """An answer of the tool's form that finds the statement of the unit the orders are kept in."""
+    if 1 not in document_units.Found.model_validate(decoded(value)).kept:
+        raise ValueError("the statement of the unit they are kept in is not found")
+
+
+def read_units(client: Recorder, model: str) -> Any:
+    catalog = ordered_amounts()
+    ask = document_units.asking(client, model, document_units.amounts_text(catalog))
+    return document_units.read(of_a_unit(), {0: "Orders"}, [0, 1], catalog, ask)
+
+
+def units_said(value: Any) -> None:
+    """An answer of the tool's form that says what turns the one unit into the other."""
+    said = document_units.Answer.model_validate(decoded(value)).units
+    if not any(
+        one.given is not None and (one.given.op, one.given.by) == ("/", 100) for one in said
+    ):
+        raise ValueError("cents given in dollars are not divided by a hundred")
+
+
 def read_calculation(client: Recorder, model: str) -> Any:
     catalog = vendor_catalog()
     words = "Orders placed is the number of purchase orders whose status is not 3."
@@ -2191,6 +2241,17 @@ def paths(model: str) -> list[Path]:
             "document_uncounted.read",
             read_uncounted,
             tool_input(uncounted_said, name=document_uncounted.TOOL),
+        ),
+        # Which statements of a document speak of a unit, and which columns those are of.
+        Path(
+            "document_units.find",
+            find_units,
+            tool_input(units_found, name=document_units.FOUND),
+        ),
+        Path(
+            "document_units.read",
+            read_units,
+            tool_input(units_said, name=document_units.TOOL),
         ),
         Path(
             "page_tools.read_region",
