@@ -13,8 +13,8 @@ is, and the inner conditions as its own.
 
 The table that registers them may register others beside: every member of the staff, of whom
 some drive. The kinds a breakdown leaves unlisted (Dimension.unlisted, set by the code:
-query/roster_kinds.py) are kept off these rows alone, never off the counted ones, so that no
-figure can change by it: a delivery an office worker made is counted, and that worker shown.
+query/roster_kinds.py) are kept off these rows alone, never off the counted ones, so that
+nothing counted changes by it: a delivery an office worker made is, and that worker shown.
 
 A code no table registers (a repair's kind) is every value the counted table holds at any
 time. That list is the counted rows' own, so it is read only where nothing but the breakdown's

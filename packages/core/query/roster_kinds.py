@@ -23,10 +23,10 @@ What is left out is a mark on the breakdown (Dimension.unlisted), held on the ro
 the things and never on the counted ones, not a condition of the question's. A condition would
 be shown to whoever writes a follow-up, and be held there to figures that are of no table by
 driver; and an answer run again, once an office worker has made a delivery, would leave it out of
-the count unsaid. By the mark no figure can change, and the code checks that none did: the rows
-of the second query are the first's less some with nothing in them, or the answer stands
-(only_fewer). It is not kept for a follow-up, which may ask for the rest of the staff: that one is
-read with its own words.
+the count unsaid. By the mark nothing counted can change, only a figure of how many rows there are
+(a percentile among them), and the code checks that none did: the rows of the second query are the
+first's less some with nothing in them, or the answer stands (only_fewer). It is not kept for a
+follow-up, which may ask for the rest of the staff: that one is read with its own words.
 
 The answer says what the word was read as, how many were left out and of which kinds
 (roster.never_named). It stands as it was where no such kind is found or none is left out, where
