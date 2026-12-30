@@ -148,9 +148,13 @@ class InMemoryConversationDeletions:
 
 
 def _running(question: Question) -> bool:
-    return question.status == "running" or (
-        question.ontop is not None and question.ontop.status == "running"
-    )
+    """Whether a run may still write for the question: its answer, its comparison, or the file
+    of its whole result (left behind, were the question gone before it)."""
+    return "running" in {
+        question.status,
+        question.ontop.status if question.ontop is not None else "",
+        question.full_result.status if question.full_result is not None else "",
+    }
 
 
 def _turn_running(turn: AgentTurn, now: datetime) -> bool:

@@ -1,5 +1,6 @@
 """Work started in another Lambda: a question's answer (the worker, or inline locally),
-its comparison through Ontop, the graph a knowledge version is loaded into.
+its comparison through Ontop, the file of its whole result, the graph a knowledge version is
+loaded into.
 """
 
 import logging
@@ -9,6 +10,7 @@ from threading import BoundedSemaphore
 from typing import Any, Protocol
 
 from application.questions.agent_store import TurnRepository
+from application.questions.full_result import FullResults
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import OntopRun, Question, update
 
@@ -20,8 +22,21 @@ class QuestionStarter(Protocol):
     def compare(self, question: Question) -> None:
         """Answer the question through Ontop too, beside the answer it has."""
 
+    def full_result(self, question: Question) -> None:
+        """Make the file of its answer's whole result (full_result.ask recorded it)."""
+
     def wake(self, project_id: str) -> None:
         """What answers the project's questions started before one is asked."""
+
+
+def full_result_event(question: Question) -> dict[str, str]:
+    """What the run of a whole result is told (full_result.FullResults.run): which of them."""
+    asked = question.full_result
+    return {
+        "project_id": question.project_id,
+        "question_id": question.id,
+        "run": asked.id if asked is not None else "",
+    }
 
 
 def comparing(question: Question) -> bool:
@@ -32,8 +47,9 @@ def comparing(question: Question) -> bool:
 class InlineQuestionStarter:
     """Answers before returning. Local development and tests."""
 
-    def __init__(self, runner: QuestionRunner) -> None:
+    def __init__(self, runner: QuestionRunner, *, full_results: FullResults | None = None) -> None:
         self._runner = runner
+        self._full_results = full_results
 
     def start(self, question: Question) -> None:
         # A synchronous caller cannot observe a preview before this returns.
@@ -56,6 +72,11 @@ class InlineQuestionStarter:
             lambda q: q.model_copy(update={"ontop": none}),
         )
 
+    def full_result(self, question: Question) -> None:
+        if self._full_results is None:
+            raise LookupError("nowhere to keep the file of a whole result")
+        self._full_results.run(full_result_event(question))
+
     def wake(self, project_id: str) -> None:
         """Nothing sleeps here: questions are answered in this process."""
 
@@ -63,8 +84,14 @@ class InlineQuestionStarter:
 class BackgroundQuestionStarter(InlineQuestionStarter):
     """Local development: keep a slow query run outside the MCP request timeout."""
 
-    def __init__(self, runner: QuestionRunner, *, turns: TurnRepository | None = None) -> None:
-        super().__init__(runner)
+    def __init__(
+        self,
+        runner: QuestionRunner,
+        *,
+        turns: TurnRepository | None = None,
+        full_results: FullResults | None = None,
+    ) -> None:
+        super().__init__(runner, full_results=full_results)
         self._turns = turns
         # Never queue speculative work behind earlier turns or occupy the workers a
         # split needs for its own calculations. A busy worker means a regular ask.
@@ -106,8 +133,13 @@ class BackgroundQuestionStarter(InlineQuestionStarter):
             future = self._pool.submit(copy_context().run, ask, self._runner, event)
         future.add_done_callback(self._finished)
 
+    def full_result(self, question: Question) -> None:
+        # A query of the whole result outlasts the request that asked for it.
+        future = self._pool.submit(copy_context().run, super().full_result, question)
+        future.add_done_callback(self._finished)
+
     @staticmethod
-    def _finished(future: Future[dict[str, Any]]) -> None:
+    def _finished(future: Future[Any]) -> None:
         if not future.cancelled() and (error := future.exception()) is not None:
             logging.getLogger(__name__).error(
                 "local.question_failed error=%s", type(error).__name__

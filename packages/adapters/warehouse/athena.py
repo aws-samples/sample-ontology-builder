@@ -1,10 +1,15 @@
 """A query run in Athena, polled to its end, stopped at its cap or its time
 (core.analysis.athena's QueryResult and QueryFailed)."""
 
+import csv
+import io
 import json
 import threading
 import time
 import weakref
+from collections.abc import Iterator
+from contextlib import closing
+from dataclasses import dataclass
 from typing import Any
 
 import boto3
@@ -20,6 +25,9 @@ from core.analysis.athena import (
     AthenaTarget,
     QueryFailed,
     QueryResult,
+    QueryTimedOut,
+    RowsRefused,
+    RowTaker,
     ScanStopped,
     cut,
     log,
@@ -30,7 +38,10 @@ from core.stopping import Cancelled, Stopped
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
-    "run_query": ("api", "customer", "worker"),
+    "hand_over": ("customer", "worker"),
+    "_pages": ("api", "customer", "worker"),
+    "_result_file": ("customer", "worker"),
+    "_succeeded": ("api", "customer", "worker"),
     "_billed_once_stopped": ("api", "customer", "worker"),
 }
 
@@ -121,26 +132,46 @@ def athena_client(session: boto3.Session) -> Any:
         return found
 
 
-@traced("sql.engine")
-def run_query(
+@dataclass(frozen=True)
+class _Succeeded:
+    """A query that ended with a result: how it is read, and what it scanned."""
+
+    athena: Any
+    execution_id: str
+    execution: dict
+    scanned: int
+    billing_known: bool
+
+    def result(
+        self,
+        columns: list[str],
+        types: tuple[str, ...],
+        rows: list[list[str | None]],
+        *,
+        truncated: bool = False,
+    ) -> QueryResult:
+        return QueryResult(
+            columns,
+            rows,
+            self.scanned,
+            truncated=truncated,
+            types=types,
+            billing_known=self.billing_known,
+        )
+
+
+def _succeeded(
     session: boto3.Session,
     target: AthenaTarget,
     sql: str,
     *,
-    max_rows: int = 5000,
-    timeout_s: float = QUERY_TIMEOUT_S,
-    poll_s: float = 1.0,
-    max_scanned_bytes: int | None = None,
-    whole: bool = False,
-    stopped: Stopped | None = None,
-) -> QueryResult:
-    """Looked at while it runs as POLL_FIRST_S says, up to every `poll_s`.
-    `max_scanned_bytes`: a query that scans more is stopped while it runs (the
-    customer's workgroup may set no cutoff of its own). A result of more than `max_rows`
-    rows keeps the first of them and says so (truncated); with `whole`, it raises
-    QueryTruncated instead. `stopped`: whether the question it runs for was stopped,
-    asked every STOP_LOOK_S while it runs; stopped, the query is stopped in Athena and
-    Cancelled raised with what it scanned once it ended (billed)."""
+    timeout_s: float,
+    poll_s: float,
+    max_scanned_bytes: int | None,
+    stopped: Stopped | None,
+) -> _Succeeded:
+    """The query run to its end (run_query says how it is looked at and stopped); one that
+    did not succeed is raised as why."""
     athena = athena_client(session)
     submitted = time.monotonic()
     try:
@@ -185,7 +216,7 @@ def run_query(
                 # Its time spent turned away by the account's quota: not the query's.
                 athena.stop_query_execution(QueryExecutionId=execution_id)
                 billed, known = _billed_once_stopped(athena, execution_id, 0, poll_s)
-                raise QueryFailed(
+                raise QueryTimedOut(
                     f"query timed out after {timeout_s:.0f}s",
                     transient=True,
                     asked_again=True,
@@ -216,7 +247,7 @@ def run_query(
             athena.stop_query_execution(QueryExecutionId=execution_id)
             seen = int(execution.get("Statistics", {}).get("DataScannedInBytes", 0))
             billed, known = _billed_once_stopped(athena, execution_id, seen, poll_s)
-            raise QueryFailed(
+            raise QueryTimedOut(
                 f"query timed out after {timeout_s:.0f}s",
                 transient=_queued_mostly(execution),
                 asked_again=True,
@@ -247,37 +278,167 @@ def run_query(
             billing_known=billing_known,
         )
 
+    return _Succeeded(athena, execution_id, execution, scanned, billing_known)
+
+
+@traced("sql.engine")
+def run_query(
+    session: boto3.Session,
+    target: AthenaTarget,
+    sql: str,
+    *,
+    max_rows: int = 5000,
+    timeout_s: float = QUERY_TIMEOUT_S,
+    poll_s: float = 1.0,
+    max_scanned_bytes: int | None = None,
+    whole: bool = False,
+    stopped: Stopped | None = None,
+) -> QueryResult:
+    """Looked at while it runs as POLL_FIRST_S says, up to every `poll_s`.
+    `max_scanned_bytes`: a query that scans more is stopped while it runs (the
+    customer's workgroup may set no cutoff of its own). A result of more than `max_rows`
+    rows keeps the first of them and says so (truncated); with `whole`, it raises
+    QueryTruncated instead. `stopped`: whether the question it runs for was stopped,
+    asked every STOP_LOOK_S while it runs; stopped, the query is stopped in Athena and
+    Cancelled raised with what it scanned once it ended (billed)."""
+    ended = _succeeded(
+        session,
+        target,
+        sql,
+        timeout_s=timeout_s,
+        poll_s=poll_s,
+        max_scanned_bytes=max_scanned_bytes,
+        stopped=stopped,
+    )
     columns: list[str] = []
     types: tuple[str, ...] = ()
     rows: list[list[str | None]] = []
     floats: list[int] = []
-    pages = athena.get_paginator("get_query_results").paginate(QueryExecutionId=execution_id)
-    for number, page in enumerate(pages):
+    for number, page in enumerate(_pages(ended)):
         if number == 0:
-            info = page["ResultSet"]["ResultSetMetadata"]["ColumnInfo"]
-            columns = [c["Name"] for c in info]
-            types = tuple(_type(c) for c in info)
+            columns, types = _columns(page)
             floats = [i for i, kind in enumerate(types) if kind in _FLOATS]
-        # For SELECT results the first row of the first page repeats the column names.
-        for row in page["ResultSet"]["Rows"][1 if number == 0 else 0 :]:
+        for values in _values(page, first=number == 0):
             if len(rows) >= max_rows:
-                return cut(
-                    QueryResult(
-                        columns,
-                        rows,
-                        scanned,
-                        truncated=True,
-                        types=types,
-                        billing_known=billing_known,
-                    ),
-                    sql,
-                    whole,
-                )
-            values = [cell.get("VarCharValue") for cell in row["Data"]]
+                return cut(ended.result(columns, types, rows, truncated=True), sql, whole)
             for i in floats:
                 values[i] = plain_number(values[i])
             rows.append(values)
-    return QueryResult(columns, rows, scanned, types=types, billing_known=billing_known)
+    return ended.result(columns, types, rows)
+
+
+# The longest cell read of a result's file: past the 32 MB a cell of Athena's may hold.
+_CELL_CHARACTERS = 64 * 1024 * 1024
+
+
+@traced("sql.engine")
+def hand_over(
+    session: boto3.Session,
+    target: AthenaTarget,
+    sql: str,
+    rows: RowTaker,
+    *,
+    timeout_s: float = QUERY_TIMEOUT_S,
+    poll_s: float = 1.0,
+    max_scanned_bytes: int | None = None,
+    stopped: Stopped | None = None,
+) -> QueryResult:
+    """run_query, each row given to `rows` as it is read and none of them held: every row of a
+    result of any size. They are read from the file Athena left the result in, by the session
+    that ran the query (GetQueryResults needs the same read of it), else a thousand a call: a
+    workgroup may keep its results itself, or leave them encrypted. The result returned has the
+    columns and what was scanned, and no rows. `stopped` is asked while they are read too."""
+    ended = _succeeded(
+        session,
+        target,
+        sql,
+        timeout_s=timeout_s,
+        poll_s=poll_s,
+        max_scanned_bytes=max_scanned_bytes,
+        stopped=stopped,
+    )
+    try:
+        first = ended.athena.get_query_results(QueryExecutionId=ended.execution_id, MaxResults=1)
+        columns, types = _columns(first)
+        floats = [i for i, kind in enumerate(types) if kind in _FLOATS]
+        file = _result_file(session, ended.execution)
+        rows.begin(columns, types)
+        looked = _now()
+        with closing(_paged(ended) if file is None else _lines(file, len(columns))) as read:
+            for values in read:
+                for i in floats:
+                    values[i] = plain_number(values[i])
+                rows.take(values)
+                if stopped is not None and _now() - looked >= STOP_LOOK_S:
+                    looked = _now()
+                    if stopped():
+                        raise Cancelled(ended.scanned, billing_known=ended.billing_known)
+    except RowsRefused as error:
+        raise error.billed(ended.scanned, ended.billing_known) from None
+    except (ClientError, BotoCoreError, csv.Error, UnicodeDecodeError) as error:
+        # Read in part: no answer, though it was billed.
+        raise QueryFailed(
+            f"query result could not be read: {error}",
+            transient=isinstance(error, BotoCoreError | ClientError),
+            asked_again=True,
+            scanned_bytes=ended.scanned,
+            billing_known=ended.billing_known,
+        ) from error
+    return ended.result(columns, types, [])
+
+
+def _result_file(session: boto3.Session, execution: dict) -> Any | None:
+    """The body of the CSV file the query's result was left in; None where there is none this
+    session can read as it is."""
+    kept = execution.get("ResultConfiguration", {})
+    bucket, _, key = kept.get("OutputLocation", "").removeprefix("s3://").partition("/")
+    encrypted = kept.get("EncryptionConfiguration", {}).get("EncryptionOption") == "CSE_KMS"
+    if not key.endswith(".csv") or encrypted:
+        return None
+    try:
+        return session.client("s3").get_object(Bucket=bucket, Key=key)["Body"]
+    except ClientError as error:
+        code = error.response.get("Error", {}).get("Code")
+        log.info("athena.result_file_unread code=%s", code)
+        return None
+
+
+def _lines(file: Any, width: int) -> Iterator[list[str | None]]:
+    """The rows of a result's file: every value in quotes, none at all where it is NULL."""
+    limit = csv.field_size_limit(_CELL_CHARACTERS)
+    try:
+        with closing(file):
+            text = io.TextIOWrapper(io.BufferedReader(file, 1 << 20), "utf-8", newline="")
+            read = csv.reader(text, quoting=csv.QUOTE_NOTNULL)
+            next(read, None)  # the columns' names
+            for row in read:
+                # A row of one NULL is an empty line.
+                yield row if row else [None] * width
+    finally:
+        csv.field_size_limit(limit)
+
+
+def _pages(ended: _Succeeded) -> Iterator[dict]:
+    """The result a thousand rows a call, as the engine gives it."""
+    yield from ended.athena.get_paginator("get_query_results").paginate(
+        QueryExecutionId=ended.execution_id
+    )
+
+
+def _paged(ended: _Succeeded) -> Iterator[list[str | None]]:
+    for number, page in enumerate(_pages(ended)):
+        yield from _values(page, first=number == 0)
+
+
+def _columns(page: dict) -> tuple[list[str], tuple[str, ...]]:
+    info = page["ResultSet"]["ResultSetMetadata"]["ColumnInfo"]
+    return [c["Name"] for c in info], tuple(_type(c) for c in info)
+
+
+def _values(page: dict, *, first: bool) -> Iterator[list[str | None]]:
+    # For SELECT results the first row of the first page repeats the column names.
+    for row in page["ResultSet"]["Rows"][1 if first else 0 :]:
+        yield [cell.get("VarCharValue") for cell in row["Data"]]
 
 
 # The engine's float types: written with an exponent past seven digits, read plain

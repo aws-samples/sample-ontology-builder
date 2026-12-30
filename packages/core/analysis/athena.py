@@ -5,7 +5,8 @@ import random
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Protocol
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
@@ -85,6 +86,23 @@ class ScanStopped(QueryFailed):
         )
 
 
+class QueryTimedOut(QueryFailed):
+    """A query stopped at its time (run_query's timeout_s): no answer, and what it scanned."""
+
+
+class RowsRefused(QueryFailed):
+    """Whoever is handed a result's rows takes no more of them (RowTaker), and why: no answer,
+    though the query ran to its end and is billed."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, transient=False)
+
+    def billed(self, scanned_bytes: int, billing_known: bool) -> RowsRefused:
+        """The same, with what the query had scanned: whoever refuses its rows cannot know it."""
+        self.scanned_bytes, self.billing_known = scanned_bytes, billing_known
+        return self
+
+
 @dataclass(frozen=True)
 class QueryResult:
     columns: list[str]
@@ -98,6 +116,34 @@ class QueryResult:
     # Explicit, measured results default to known. Live adapters must distinguish a
     # missing statistic from an engine-reported zero, even when the query succeeded.
     billing_known: bool = True
+
+
+class RowTaker(Protocol):
+    """Who is given the rows of a result one at a time, however many they are, none of them
+    held (adapters.warehouse.athena.hand_over). Raises RowsRefused to be given no more."""
+
+    def begin(self, columns: list[str], types: tuple[str, ...]) -> None:
+        """The query has ended: the columns of the rows that follow, and their types where the
+        engine said them."""
+
+    def take(self, row: list[str | None]) -> None: ...
+
+
+def handing(query: Callable[[str], QueryResult], rows: RowTaker) -> Callable[[str], QueryResult]:
+    """`query`, which holds its rows, handing each of them over as one that does not would. A
+    result cut at what it may hold is no whole result (QueryTruncated)."""
+
+    def ask(sql: str) -> QueryResult:
+        found = cut(query(sql), sql, True)
+        try:
+            rows.begin(found.columns, found.types)
+            for row in found.rows:
+                rows.take(row)
+        except RowsRefused as error:
+            raise error.billed(found.scanned_bytes, found.billing_known) from None
+        return replace(found, rows=[])
+
+    return ask
 
 
 _TABLES = re.compile(r'FROM\s+"?([\w$]+)"?\."?([\w$]+)"?', re.IGNORECASE)

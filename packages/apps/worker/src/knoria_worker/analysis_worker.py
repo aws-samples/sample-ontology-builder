@@ -49,6 +49,7 @@ from adapters.persistence.document_store import (
     S3DocumentFiles,
 )
 from adapters.persistence.expansion_store import DynamoExpansionRepository
+from adapters.persistence.full_result_files import S3FullResultFiles
 from adapters.persistence.identifier_store import DynamoIdentifierRepository
 from adapters.persistence.import_spend import DynamoImportSpend
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
@@ -125,6 +126,7 @@ from application.questions import ahead
 from application.questions.comparison import compare_reports
 from application.questions.evaluation import EvalCase, evaluate, metered_engine
 from application.questions.evaluation import read_stored as read_stored_report
+from application.questions.full_result import FullResults
 from application.questions.local_time import LOCAL_ZONE, today_here
 from application.questions.paths import sparql_path
 from application.questions.probe import probe
@@ -1224,6 +1226,18 @@ def _compare(event: dict[str, Any]) -> dict[str, Any]:
     return {"status": run.status}
 
 
+def _full_result(event: dict[str, Any]) -> dict[str, Any]:
+    """The file of every row of an answer the screen cut (application.questions.full_result),
+    each row written as the engine's result is read: none of them is held."""
+    settings = get_settings()
+    limit = settings.question_scan_limit_bytes
+    return FullResults(
+        _questions(),
+        S3FullResultFiles(settings.artifact_bucket),
+        lambda rows: (capped_query(limit, rows), scoped_query(limit, rows)),
+    ).run(event)
+
+
 def _probe(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only (scripts/knoria_ops.py probe): the report is also kept in S3.
     `version`: as for `evaluate`."""
@@ -1847,6 +1861,7 @@ ACTIONS = {
     "measure": lambda: _measure,
     "delete_project": lambda: _delete_project,
     "compare": lambda: _compare,
+    "full_result": lambda: _full_result,
     "evaluate_registered": lambda: _evaluate_registered,
     "athena_glue": lambda: _athena_glue,
     "source_query": lambda: _source_query,

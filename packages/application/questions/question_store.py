@@ -226,6 +226,33 @@ class OntopRun(BaseModel):
         return result
 
 
+class FullResult(BaseModel):
+    """Every row of an answer the screen cut, read again and left in a file for its asker
+    (application.questions.full_result): one run of it at a time, and what it made, kept for a
+    while. Never served, as the question's lease is not: its reader is told its state by a
+    route of its own, once they are seen to read the answer still."""
+
+    # The run's own name: its file's too, and the one its writes hold the record by.
+    id: str
+    # cancelled: stopped by its asker. A run finds so at its next look, and stops its query.
+    status: Literal["running", "ready", "failed", "cancelled"] = "running"
+    # When it was asked for, then when its run began: its deadline counts from here.
+    started_at: datetime
+    begun: bool = False
+    ended_at: datetime | None = None
+    # What it is of: the SQL stored with the answer, the titles its columns are given, and the
+    # data scope it is read within. Asked for again alike, it is given again.
+    sql_sha256: str
+    titles: list[str] = []
+    within: AnsweredScope
+    rows: int = 0
+    size_bytes: int = 0
+    # What its queries were billed, whether it was made or not.
+    billed_bytes: int = 0
+    # Why it was not made, as a job's error is kept: "[code] words".
+    error: str = ""
+
+
 class RunLease(BaseModel):
     """The one run answering a question now: claimed by it (claim), named by a token of
     its own that each of its writes names (holds), and held until `until`, past which
@@ -365,6 +392,8 @@ class Question(BaseModel):
     # Assumptions of the answer (by index) the user confirmed into terms.
     remembered: list[int] = []
     ontop: OntopRun | None = None
+    # Its answer's whole result, made or being made into a file (FullResult). Never served.
+    full_result: FullResult | None = Field(default=None, exclude=True)
     # The scope its answer was made within (AnsweredScope); None: answered before it was
     # kept, or not answered yet. Never served (it names tables its reader may not see):
     # the question store writes it (stored_json), as its lease.
@@ -686,6 +715,12 @@ def unwithheld(question: Question) -> None:
         raise ValueError(f"question {question.id} as served to one reader is not written")
 
 
+def question_folder(project_id: str, question_id: str) -> str:
+    """Where a question's files are kept: its bodies too large for the table (each write's under
+    its digest), and its answer's whole result. Its conversation's deletion erases it."""
+    return f"projects/{project_id}/questions/{question_id}/"
+
+
 def _as_kept(body: str) -> Question:
     return Question.model_validate_json(body, context=STORED)
 
@@ -704,10 +739,10 @@ def read_stored(body: str) -> Question:
 def stored_json(question: Question) -> str:
     """The question as it is stored: as served to a reader of all of its data, and what
     its served body leaves out: its run's lease, its progress (read by a route of its
-    own), the scope its answer was made within and the one its comparison was asked
-    within, its answer's plan_crash record (operators read the crash: knoria_ops
-    fallthroughs), the spec as its writer wrote it, its conversation's definitions in
-    hand and the documents' it was read with (a confirmed answer's reuse,
+    own), the file of its whole result, the scope its answer was made within and the one
+    its comparison was asked within, its answer's plan_crash record (operators read the
+    crash: knoria_ops fallthroughs), the spec as its writer wrote it, its conversation's
+    definitions in hand and the documents' it was read with (a confirmed answer's reuse,
     verified_examples). A question as one reader is
     served it (answer_scope.within_scope: withheld, or with some of it left out) is never
     written (unwithheld): it is not the question, only what that reader may see of it.
@@ -736,6 +771,7 @@ def stored_json(question: Question) -> str:
         and documented is None
         and question.lease is None
         and question.answered_within is None
+        and question.full_result is None
         and compared is None
         and not question.progress
         and question.pending_calculation is None
@@ -764,6 +800,8 @@ def stored_json(question: Question) -> str:
         data["lease"] = json.loads(question.lease.model_dump_json())
     if question.answered_within is not None:
         data["answered_within"] = json.loads(question.answered_within.model_dump_json())
+    if question.full_result is not None:
+        data["full_result"] = json.loads(question.full_result.model_dump_json())
     if question.progress:
         data["progress"] = [step.model_dump(mode="json") for step in question.progress]
     if question.pending_calculation is not None:

@@ -245,11 +245,16 @@
       "adapters.warehouse.athena_glue:assume": [
         "sts AssumeRole"
       ],
-      "adapters.warehouse.athena:run_query": [
+      "adapters.warehouse.athena:_succeeded": [
         "athena GetQueryExecution",
-        "athena GetQueryResults",
         "athena StartQueryExecution",
         "athena StopQueryExecution"
+      ],
+      "adapters.warehouse.athena:_pages": [
+        "athena GetQueryResults"
+      ],
+      "adapters.warehouse.athena:hand_over": [
+        "athena GetQueryResults"
       ],
       "adapters.warehouse.athena:_billed_once_stopped": [
         "athena GetQueryExecution"

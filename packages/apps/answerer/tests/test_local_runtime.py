@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 
+from application.questions.full_result import InMemoryFullResultFiles
 from application.settings import Settings
 from knoria_answerer import local, main
 
@@ -78,6 +79,7 @@ def test_local_split_uses_the_configured_limit(monkeypatch, workers):
 
     runner = SimpleNamespace(parts_at_once=2, run=run)
     app.state.question_runner = runner
+    app.state.full_result_files = InMemoryFullResultFiles()
     monkeypatch.setattr(local, "create_app", lambda settings: app)
     backend = local.backend(settings)
     try:

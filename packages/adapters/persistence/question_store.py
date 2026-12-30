@@ -23,6 +23,7 @@ from application.questions.question_store import (
     Question,
     QuestionChanged,
     log,
+    question_folder,
     read_stored,
     settle_if_unchanged,
     stored_json,
@@ -78,11 +79,6 @@ def _log_transaction_failure(error: ClientError, attempts: int) -> None:
         ",".join(reasons) or "NotProvided",
         attempts,
     )
-
-
-def question_folder(project_id: str, question_id: str) -> str:
-    """Where a question's bodies are kept (each write's under its digest)."""
-    return f"projects/{project_id}/questions/{question_id}/"
 
 
 def _as_read(question: Question, *, without_membership: bool = False) -> dict[str, Any]:

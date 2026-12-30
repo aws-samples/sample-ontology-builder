@@ -1369,11 +1369,46 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Question */
+        /**
+         * Get Question
+         * @description The question as its asker may see it now: everything of its answer that is given to them
+         *     is given by this reading (its whole result's file too: full_results.py).
+         */
         get: operations["get_question_projects__project_id__questions__question_id__get"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/questions/{question_id}/full-result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Full Result State
+         * @description How the file is coming along, and once it is made, an address that downloads it for a few
+         *     minutes. `none`: not asked for, or no longer given.
+         */
+        get: operations["full_result_state_projects__project_id__questions__question_id__full_result_get"];
+        put?: never;
+        /**
+         * Ask Full Result
+         * @description Make the file of every row of an answer the screen cut, or give the one made within the
+         *     hour: asked for twice, it is made once. Refused (409, why) where nothing proves that the
+         *     answer's SQL gives them all.
+         */
+        post: operations["ask_full_result_projects__project_id__questions__question_id__full_result_post"];
+        /**
+         * Stop Full Result
+         * @description Stop making it: its query is stopped with it. One made already is left as it is.
+         */
+        delete: operations["stop_full_result_projects__project_id__questions__question_id__full_result_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -9452,6 +9487,101 @@ export interface components {
             description?: string | null;
             /** Synonyms */
             synonyms?: string[] | null;
+        };
+        /**
+         * FullResult
+         * @description Every row of an answer the screen cut, read again and left in a file for its asker
+         *     (application.questions.full_result): one run of it at a time, and what it made, kept for a
+         *     while. Never served, as the question's lease is not: its reader is told its state by a
+         *     route of its own, once they are seen to read the answer still.
+         */
+        FullResult: {
+            /** Id */
+            id: string;
+            /**
+             * Status
+             * @default running
+             * @enum {string}
+             */
+            status: "running" | "ready" | "failed" | "cancelled";
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Begun
+             * @default false
+             */
+            begun: boolean;
+            /** Ended At */
+            ended_at?: string | null;
+            /** Sql Sha256 */
+            sql_sha256: string;
+            /**
+             * Titles
+             * @default []
+             */
+            titles: string[];
+            within: components["schemas"]["AnsweredScope"];
+            /**
+             * Rows
+             * @default 0
+             */
+            rows: number;
+            /**
+             * Size Bytes
+             * @default 0
+             */
+            size_bytes: number;
+            /**
+             * Billed Bytes
+             * @default 0
+             */
+            billed_bytes: number;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
+        /** FullResultInput */
+        FullResultInput: {
+            /**
+             * Columns
+             * @default []
+             */
+            columns: string[];
+        };
+        /**
+         * FullResultState
+         * @description What the one who asked is told of an answer's whole result.
+         */
+        FullResultState: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "none" | "running" | "ready" | "failed" | "cancelled";
+            /** Rows */
+            rows?: number | null;
+            /** Size Bytes */
+            size_bytes?: number | null;
+            /**
+             * Url
+             * @default
+             */
+            url: string;
+            /**
+             * Filename
+             * @default
+             */
+            filename: string;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
         };
         /**
          * Funnel
@@ -20524,6 +20654,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["application__questions__question_store__Question"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    full_result_state_projects__project_id__questions__question_id__full_result_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FullResultState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_full_result_projects__project_id__questions__question_id__full_result_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FullResultInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FullResultState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_full_result_projects__project_id__questions__question_id__full_result_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FullResultState"];
                 };
             };
             /** @description Validation Error */

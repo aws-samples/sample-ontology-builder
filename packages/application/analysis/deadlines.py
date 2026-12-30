@@ -93,7 +93,8 @@ def _past(since: datetime, deadline: timedelta, now: datetime) -> bool:
 
 
 def question(found: Question, now: datetime) -> Question:
-    """The question, and its comparison through the other engine, failed when past."""
+    """The question, its comparison through the other engine and the file of its whole result,
+    each failed when past."""
     since = found.started_at or found.asked_at
     waiting = found.parent_id and found.started_at is None  # a part not yet handed on
     deadline = PART_WAITING_DEADLINE if waiting else QUESTION_DEADLINE
@@ -125,6 +126,11 @@ def question(found: Question, now: datetime) -> Question:
                     )
                 }
             )
+    whole = found.full_result
+    making = whole is not None and whole.status == "running"
+    if whole is not None and making and _past(whole.started_at, QUESTION_DEADLINE, now):
+        ended = {"status": "failed", "error": DEADLINE_PASSED, "ended_at": now}
+        found = found.model_copy(update={"full_result": whole.model_copy(update=ended)})
     return found
 
 

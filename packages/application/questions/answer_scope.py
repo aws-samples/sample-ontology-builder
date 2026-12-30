@@ -707,6 +707,7 @@ COMPUTED_QUESTION = frozenset(
         "answer",  # its computed fields alone (COMPUTED_ANSWER)
         "ontop",  # its computed fields alone (COMPUTED_ONTOP)
         "answered_within",  # never served at all (Question: exclude)
+        "full_result",  # never served at all (Question: exclude): a route of its own asks again
         "verified_id",
         "feedback",  # that a reader found it unhelpful: no data
         "feedback_reason",  # the reader's own words, as `question`

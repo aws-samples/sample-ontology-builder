@@ -38,6 +38,7 @@ SHOWN = {
     "ExpansionConflict",
     "McpCallError",
     "TurnLimit",
+    "NotGiven",
     "PolicyRefused",
     "IntentError",
     "DirectError",
@@ -343,3 +344,18 @@ def test_words_said_in_the_reader_s_language_are_the_web_s_keys_in_korean():
         "retry_same_tables_within",
     ):
         assert keyed(asked_words._SAID[kind]["ko"]) in keys, kind
+
+
+def test_every_reason_a_whole_result_is_not_given_has_a_ui_message():
+    # Kept on the question by the run that ends for it (application/questions/full_result.py),
+    # chosen among named words by none of the SHOWN calls: each is read by its name here.
+    from application.questions import full_result
+
+    said = {
+        name: words
+        for name, words in vars(full_result).items()
+        if isinstance(words, str) and words.startswith("[full_result.")
+    }
+    assert len(said) == 9
+    keys = _keys(CATALOG)
+    assert not [name for name, words in said.items() if not _known(words, keys)]
