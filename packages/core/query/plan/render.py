@@ -131,7 +131,7 @@ from core.query.plan.nodes import (
 )
 from core.query.plan.periods import bucket_start, shifted_bucket
 from core.query.plan.qualifying import counted_once
-from core.query.plan.resolve_tables import _is_time
+from core.query.plan.resolve_tables import _is_time, known_column
 from core.query.spec import COUNTED_BY_DATE
 
 
@@ -270,6 +270,22 @@ def _null_kept(said: Said, node: Part, p: BoundPredicate) -> None:
                 "filter.null_kept", column=_column_label(p.column), op=p.op, value=_value(p.values)
             ),
         )
+
+
+def _unlisted_note(p: BoundPredicate) -> Note:
+    """The kinds of registered things a table has no row of, each by its label where it has one."""
+    known = known_column(p.column)
+    labels = known.value_labels if known is not None else {}
+    shown = [
+        (label.display or label.meaning or v) if (label := labels.get(v)) is not None else v
+        for v in p.values
+    ]
+    return note(
+        "roster.unlisted",
+        table=_table_label(p.column),
+        column=p.column.label,
+        left=", ".join(shown),
+    )
 
 
 def _in_words(c: BoundCondition) -> bool:
@@ -1188,6 +1204,11 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             # A window not over yet for the latest rows counts what has passed of it.
             code = "window.rows_partial" if n.predicate.end_days > 0 else "window.rows"
             said.add(n, note(code, window=_window_phrase(said, n.predicate)))
+            continue
+        if isinstance(n, Filter) and any(at.endswith(".unlisted") for at in n.source):
+            # Of the rows that register the things, not of those counted (roster.unlisted).
+            assert isinstance(n.predicate, BoundPredicate)
+            said.add(n, _unlisted_note(n.predicate))
             continue
         if isinstance(n, GrainKey) and n.unless is not None:
             # Definition table id.per_group: a name of this identifier's, empty on the other's rows.

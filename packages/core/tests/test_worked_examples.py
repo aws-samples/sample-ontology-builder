@@ -8,7 +8,16 @@ from datetime import UTC, date, datetime
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge, TermKnowledge
 from core.query.answer import _spec_unsaid
 from core.query.intent import to_spec
-from core.query.spec import Condition, Measure, Period, QuerySpec, RelativePeriod, Top
+from core.query.spec import (
+    Condition,
+    Dimension,
+    Measure,
+    Period,
+    QuerySpec,
+    RelativePeriod,
+    Top,
+    Unlisted,
+)
 from core.query.worked_examples import (
     UNSHOWN,
     conversation_definitions,
@@ -90,6 +99,15 @@ def test_the_spec_shown_is_its_computation_alone_and_its_parameters_its_question
     )
     # A metric's own numbers (its formula) are the knowledge's: never a parameter.
     assert all(p["at"] != "measures" for p in parameters(placed))
+
+
+def test_what_the_code_marks_of_a_table_listing_every_one_is_none_of_what_its_writer_wrote():
+    every = Dimension(table="db.shops", column="name", label="매장", fill=True)
+    marks = {"blank": True, "unlisted": Unlisted(column="kind", values=["warehouse"])}
+    spec = shown(OF_A.model_copy(update={"dimensions": [every.model_copy(update=marks)]}))
+    assert spec["dimensions"] == [
+        {"table": "db.shops", "column": "name", "label": "매장", "fill": True}
+    ]
 
 
 def test_a_relative_period_is_shown_as_its_kind_never_the_days_it_was_found_to_be():

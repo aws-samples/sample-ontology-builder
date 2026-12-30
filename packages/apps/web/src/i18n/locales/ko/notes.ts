@@ -365,6 +365,11 @@ export default {
       '{{table}}에 있는 {{breakdown}} 항목은 맞는 행이 없어도 빠뜨리지 않고 계산했습니다. 이런 항목의 건수와 합계는 0이고, 평균이나 비율처럼 계산할 수 없는 값은 비어 있습니다.',
     every_blank:
       '{{table}}에 있는 {{breakdown}} 항목은 맞는 행이 없어도 빠뜨리지 않고 계산했습니다. 이런 항목의 수치는 0으로 적지 않고 비워 두었습니다.',
+    never_named:
+      "'{{called}}'은(는) {{table}} 가운데 {{column}}이(가) {{kinds}}인 항목으로 보았습니다. 기간과 상관없이 {{counted}}의 {{reference}}에서 찾을 수 없는 나머지 {{n}}개({{left}})는 표에 싣지 않았습니다.",
+    or_empty: '{{kinds}} 또는 빈칸',
+    unlisted:
+      '{{table}} 가운데 {{column}}이(가) {{left}}인 항목은 맞는 행이 없으면 표에 싣지 않았습니다.',
   },
   empty: {
     snapshot:

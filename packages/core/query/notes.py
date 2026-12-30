@@ -453,6 +453,17 @@ KO = {
         "{table}에 있는 {breakdown} 항목은 맞는 행이 없어도 빠뜨리지 않고 계산했습니다. 이런 "
         "항목의 수치는 0으로 적지 않고 비워 두었습니다."
     ),
+    # The kinds of registered things no table of these is of (query/roster_kinds.py): why, where
+    # the answer that left them out was made, and what its SQL does, where that is run again.
+    "roster.never_named": (
+        "'{called}'은(는) {table} 가운데 {column}이(가) {kinds}인 항목으로 보았습니다. 기간과 "
+        "상관없이 {counted}의 {reference}에서 찾을 수 없는 나머지 {n}개({left})는 표에 싣지 "
+        "않았습니다."
+    ),
+    "roster.or_empty": "{kinds} 또는 빈칸",
+    "roster.unlisted": (
+        "{table} 가운데 {column}이(가) {left}인 항목은 맞는 행이 없으면 표에 싣지 않았습니다."
+    ),
     "across.figures_unmet": (
         "{figures}은(는) 계산하지 못했습니다: {start}의 행이 이 질문에서 {goal}의 행과 "
         "이어지지 않는다고 측정됐습니다. 나머지 수치는 각각 집계해 답했습니다."

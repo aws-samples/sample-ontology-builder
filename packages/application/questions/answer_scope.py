@@ -991,6 +991,8 @@ COMPUTED_NOTES = frozenset(
         "across.met_along",
         "roster.every",  # the table whose rows its SQL lists every one of
         "roster.every_blank",
+        "roster.unlisted",  # and the kinds of those rows it leaves out
+        "roster.or_empty",  # a phrase said inside roster.never_named
         "empty.snapshot",
         "empty.snapshot_days",
         "empty.snapshot_average",
@@ -1104,6 +1106,8 @@ SAID_NOTES = frozenset(
         "document.route_conflict",  # the documents' names whose rules disagree
         "document.route_partial",  # the documents' names whose rules are of other rows too
         "document.whole_list",  # the name of the document whose rule has every one listed
+        # The question's word, and how many of a kind the rows its asker may read never name.
+        "roster.never_named",
         # The name of the document whose rule counts a row written twice once.
         "document.rows_once",
         "document.copies_out",

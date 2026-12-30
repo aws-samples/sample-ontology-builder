@@ -113,6 +113,7 @@ from oracle.generator import (
     rostered_example,
     rostered_over_two_example,
     rostered_role_example,
+    rostered_unlisted_example,
     rounded_example,
     row_pick_example,
     same_rows_example,
@@ -433,6 +434,26 @@ def test_every_one_left_empty_where_it_has_no_row_answers_as_the_interpreter_cou
     assert kinds["match"] >= n * 2 // 5, dict(kinds)
     ways = ("blank", "over", "over.two", "role.named", "tree")
     assert all(features[f"roster.{f}"] for f in ways), dict(features)
+
+
+def test_every_one_but_a_kind_left_unlisted_answers_as_the_interpreter_counts():
+    """Definition table roster.unlisted: none of the counted rows with it."""
+    kinds: Counter = Counter()
+    features: Counter = Counter()
+    wrong = []
+    n = max(300, N // 4)
+    for i in range(n):
+        ex = rostered_unlisted_example(RandomChooser(SEED * 1_000_003 + i))
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind == "match":
+            features.update(f for f in ex.features if f.startswith("roster."))
+        if out.kind in ("mismatch", "compiled_undefined", "crash"):
+            wrong.append((i, out.kind, out.detail[:300]))
+    print("every one, a kind unlisted:", dict(kinds), dict(sorted(features.items())))
+    assert not wrong, wrong[:5]
+    assert kinds["match"] >= n * 2 // 5, dict(kinds)
+    assert all(features[f"roster.{f}"] for f in ("unlisted", "over", "over.two")), dict(features)
 
 
 def test_a_population_picked_first_answers_as_the_interpreter_counts():

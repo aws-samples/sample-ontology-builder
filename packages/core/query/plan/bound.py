@@ -1081,8 +1081,11 @@ class BoundRoster:
     """The things a breakdown asks every one of (definition table roster.every): the rows of
     `table`, which registers them, read by its rules and the question's conditions on them
     (`filters`). `keys`: each dimension's index, its column and the name shown beside it, as
-    a row of `table` holds them. `blank`: the breakdowns that ask for the figures of a thing
-    no row is counted for to be left empty (Dimension.blank); none: a count or a sum is 0."""
+    a row of `table` holds them. `filters` hold beside those the kinds of things it is not to
+    list (Dimension.unlisted), kept off its rows alone. `blank`: the breakdowns that ask for the
+    figures of a thing no row is counted for to be left empty (Dimension.blank); none: a count
+    or a sum is 0. `named_by`: how the rows of each table counted name one of them, the joins
+    followed; none where those rows are the ones of `table` themselves."""
 
     table: BoundTable
     keys: tuple[tuple[int, BoundColumn, BoundColumn | None], ...]
@@ -1090,6 +1093,7 @@ class BoundRoster:
     rules: tuple[BoundRule, ...]
     source: frozenset[SpecPath]
     blank: frozenset[SpecPath] = frozenset()
+    named_by: tuple[tuple[BoundJoin, ...], ...] = ()
 
 
 @dataclass(frozen=True)

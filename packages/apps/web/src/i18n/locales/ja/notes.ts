@@ -354,6 +354,11 @@ export default {
       '{{table}}にある{{breakdown}}の項目は、該当する行がないものも除かずに計算しました。そのような項目の件数と合計は0で、平均や比率のように計算できない値は空欄です。',
     every_blank:
       '{{table}}にある{{breakdown}}の項目は、該当する行がないものも除かずに計算しました。そのような項目の数値は0と書かず、空欄にしています。',
+    never_named:
+      '「{{called}}」は、{{table}}のうち{{column}}が{{kinds}}の項目と読みました。期間にかかわらず{{counted}}の{{reference}}に見つからない残り{{n}}件（{{left}}）は表に載せていません。',
+    or_empty: '{{kinds}}または空欄',
+    unlisted:
+      '{{table}}のうち{{column}}が{{left}}の項目は、該当する行がなければ表に載せていません。',
   },
   empty: {
     snapshot:

@@ -44,6 +44,7 @@ export const NOTE_GROUPS: readonly (readonly [NoteGroup, readonly RegExp[]])[] =
       /^measure\.(last_activity_past|namesake_period)$/,
       /^condition\.(entries|holders)$/,
       /^rows\.(excluded|inherited|hidden_rule)$/,
+      /^roster\.(never_named|unlisted)$/,
       /^join\.parent_repeats$/,
       /^defined\.(empty|data_ends|unlisted|undated|unplaced)$/,
       /^rows_in\.(range_partial|partial|period_partial|latest|undated|no_subject)$/,

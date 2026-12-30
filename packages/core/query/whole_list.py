@@ -269,8 +269,10 @@ def kept_empty(spec: QuerySpec, previous: QuerySpec | None) -> QuerySpec:
 
 
 def as_written(spec: QuerySpec) -> QuerySpec:
-    """`spec` as its writer is shown it: without the marks that are the code's."""
-    if not any(d.blank for d in spec.dimensions):
+    """`spec` as its writer is shown it: without the marks that are the code's, this one and that
+    of what is left out of the list (query/roster_kinds.py)."""
+    if not any(d.blank or d.unlisted for d in spec.dimensions):
         return spec
-    shown = [d.model_copy(update={"blank": False}) if d.blank else d for d in spec.dimensions]
+    plain = {"blank": False, "unlisted": None}
+    shown = [d.model_copy(update=plain) if d.blank or d.unlisted else d for d in spec.dimensions]
     return spec.model_copy(update={"dimensions": shown})

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from core.knowledge.model import MetricKnowledge, TermKnowledge, TermRef
+from core.knowledge.model import MetricKnowledge, TermKnowledge, TermRef, ValueLabel
 from core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
 from core.query.plan.bound import BoundTree
 from core.query.plan.check import check_i10, check_plan
@@ -36,6 +36,7 @@ from core.query.spec import (
     RowsIn,
     Top,
     TopPerGroup,
+    Unlisted,
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -434,6 +435,69 @@ def test_a_figure_is_left_empty_by_the_code_alone():
         compiled(spec([COUNT], [alone]))
     assert error.value.code == "bug.unconsumed"
     assert error.value.params == {"fields": "dimensions[0].blank"}
+
+
+def leaving(*regions, of=NAMED, column_="region") -> Dimension:
+    return of.model_copy(update={"unlisted": Unlisted(column=column_, values=[*regions])})
+
+
+def test_a_kind_left_unlisted_has_no_row_of_its_own_and_every_row_is_counted():
+    """Definition table roster.unlisted: which of the registered ones are rows, never which of
+    the counted ones are counted."""
+    asked = spec([COUNT, FEES, HOURS], [NAMED])
+    rest = [r for r in answer(asked) if r[0] not in ("Cedar", "Dogwood")]
+    assert answer(spec([COUNT, FEES, HOURS], [leaving("south", "east")])) == rest
+    assert (None, 2, 9.0, 3.0) in rest  # the rows of no registered shop
+    # A repair at a shop of such a kind is counted, and the shop shown.
+    assert answer(spec([COUNT], [leaving("north", "east")])) == [
+        ("Alder", 2),
+        ("Birch", 1),
+        ("Cedar", 0),
+        (None, 2),
+    ]
+    # One that says no kind is of none of them.
+    elm = {**ROWS, "x.shops": [*ROWS["x.shops"], ("s5", "Elm", None, date(2024, 1, 1), "N")]}
+    assert ("Elm", 0) in answer(spec([COUNT], [leaving("south", "east")]), elm)
+    # By the key the counted rows name them by, beside a condition on them, and left empty.
+    keyed = answer(spec([COUNT], [leaving("east", of=shop())]))
+    assert [r[0] for r in keyed] == ["s1", "s2", "s3", "s7", None]
+    either = where("x.shops", "region", ["north", "east"], op="in")
+    assert answer(spec([COUNT], [leaving("east", of=EMPTY)], filters=[either])) == [
+        ("Alder", 2),
+        ("Birch", 1),
+    ]
+    # Of two tables' figures: a row of either is one.
+    assert ("Cedar", 0, 2) in answer(spec([COUNT, SEEN], [leaving("south", "east")]))
+
+
+def test_what_a_table_leaves_unlisted_is_said_and_is_the_code_s_alone():
+    asked = leaving("south", "east")
+    notes = compiled(spec([COUNT], [asked])).notes
+    [told] = [n for n in notes if n.code == "roster.unlisted"]
+    assert told.params == {"table": "shops", "column": "region", "left": "south, east"}
+    assert "filter.null_kept" not in {n.code for n in notes}
+    said = asked.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
+    assert said["unlisted"] == {"column": "region", "values": ["south", "east"]}
+    assert Dimension.model_validate(said) == asked
+    with pytest.raises(ValidationError, match="unlisted is server-issued"):
+        Dimension.model_validate(said, context={"model": True})
+    assert refused(spec([COUNT], [leaving("a", column_="size")])).code == "column.unknown"
+
+
+def test_a_kind_left_unlisted_is_said_as_its_label_is_shown():
+    """As a screen shows it before what it means, and as it is written where neither is said."""
+    region = next(c for c in SHOPS.columns if c.name == "region")
+    labels = {
+        "north": ValueLabel(display="N", meaning="the north"),
+        "south": ValueLabel(meaning="the south"),
+        "east": ValueLabel(category="far"),
+    }
+    named = region.model_copy(update={"value_labels": labels})
+    columns = [named if c is region else c for c in SHOPS.columns]
+    known = snapshot([SHOPS.model_copy(update={"columns": columns}), REPAIRS, VISITS], KNOWN.joins)
+    notes = compiled(spec([COUNT], [leaving("north", "south", "east", "west")]), known).notes
+    [told] = [n for n in notes if n.code == "roster.unlisted"]
+    assert told.params["left"] == "N, the south, east, west"
 
 
 def test_what_is_made_of_the_groups_is_made_of_every_one():

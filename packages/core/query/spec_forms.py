@@ -290,7 +290,7 @@ def _read_through(spec: QuerySpec, *, said: bool = False) -> QuerySpec:
     over = spec.over
     if over is None:
         return spec
-    aside = {"table", "column", "via", "label", "fill", "blank"}
+    aside = {"table", "column", "via", "label", "fill", "blank", "unlisted"}
     plain = {
         f"d{i}": d
         for i, d in enumerate(over.dimensions)
@@ -406,15 +406,16 @@ def ranked_of(spec: QuerySpec | InnerQuery, index: int) -> Hashable:
 
 
 def dimension_of(spec: QuerySpec | InnerQuery, index: int) -> Hashable:
-    """What the breakdown at a place of a spec is, and how it is shown."""
+    """What the breakdown at a place of a spec is, and how it is shown (which of the registered
+    things have no row of it is the code's to say of one answer: Dimension.unlisted)."""
     if index >= len(spec.dimensions):
         return ("dimension", index)
-    return ("dimension", _broken_by(spec.dimensions[index], leave={"label"}))
+    return ("dimension", _broken_by(spec.dimensions[index], leave={"label", "unlisted"}))
 
 
 def grain_of(d: Dimension) -> Hashable:
     """What rows are broken down by, however it is shown."""
-    return _broken_by(d, leave={"label", "fill", "blank"})
+    return _broken_by(d, leave={"label", "fill", "blank", "unlisted"})
 
 
 def _broken_by(d: Dimension, *, leave: set[str]) -> Hashable:

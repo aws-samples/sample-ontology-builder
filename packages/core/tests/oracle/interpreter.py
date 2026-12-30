@@ -457,7 +457,8 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # no counted row is of holds what a group of no row of a figure does (D6), or, asked to be
 # left empty, a value in none of its figures (one that some figure counts a row of holds what
 # D6 says in every other); a row of the table of no value in any breakdown is no thing, and a
-# group of no registered thing stays.
+# group of no registered thing stays. A row of the table whose own column holds a kind the
+# breakdown leaves unlisted is no thing either; it says nothing of the counted rows.
 # Over an inner query (D20) the outer breakdown is the inner one it takes, the inner
 # conditions the question's; an inner query asked every one has a row of each, which the outer
 # question reads again as any other. Not defined: beside a time bucket or a breakdown of anything
@@ -6660,10 +6661,17 @@ def registered(
             raise uncovered("fill.condition")
         if any(read):
             of_them.append(_on_things(c, about))
+    unlisted = [
+        Condition(table=things, column=d.unlisted.column, op="in", value=d.unlisted.values)
+        for d in (dr.dim for dr in dims if dr.dim.fill)
+        if d.unlisted is not None
+    ]
     keys = set()
     for row in data.rows[things]:
         key = tuple(data.value(things, row, *by_ways[0]) for by_ways in shown)
         if all(v is None for v in key) or not kept_by_rules(data, things, row):
+            continue
+        if any(condition_holds(data, things, row, c) for c in unlisted):
             continue
         if all(condition_holds(data, things, row, c) for c in of_them):
             keys.add(key)
@@ -6687,7 +6695,8 @@ def _inner_things(data: Data, over: contract.InnerQuery, spec: QuerySpec) -> set
         own = inner(d.column)
         if own is None or own.time_grain or own.bins or own.labels or own.rows_in or d.time_grain:
             raise uncovered("fill.beside")
-        dims.append(DimRead(own.model_copy(update={"fill": d.fill}), "plain"))
+        asked = {"fill": d.fill, "unlisted": d.unlisted}
+        dims.append(DimRead(own.model_copy(update=asked), "plain"))
     filters: list[Written] = list(over.filters)
     made: list[ColumnRef] = []
     for c in spec.filters:
