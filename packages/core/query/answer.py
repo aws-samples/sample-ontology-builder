@@ -2239,9 +2239,11 @@ def _spec_path(
         if not authored.replayed:
             # A relative word quoted with the model's own reading of it, the code's days
             # for the word: read as the word (relative_days.as_said).
-            from core.query.relative_days import as_said
+            from core.query.relative_days import as_named, as_said
 
             spec = as_said(question, spec, today)
+            if days_not_stated(question, spec, authored.edit):
+                spec = as_named(state.snapshot, question, spec, today, chosen)
         if not authored.replayed and days_not_stated(question, spec, authored.edit):
             # Days the question does not state (a relative phrase, a date without its
             # year, no quote of its words): code's to find, never the model's
