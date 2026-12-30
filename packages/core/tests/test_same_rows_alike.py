@@ -233,6 +233,15 @@ def test_two_breakdowns_are_of_the_things_both_may_be_read_by():
     assert refused(known, every(buyer).model_copy(update={"dimensions": both})) == "plan.unplanned"
 
 
+@pytest.mark.parametrize(("via", "followed"), [((), BUYER), ((BUYER,), BUYER), ((PAYER,), PAYER)])
+def test_which_of_the_things_the_counted_rows_name_is_told_by_the_one_followed(via, followed):
+    """Of the relationships that reach one row, a question of who was ever named (query/
+    roster_kinds.py) is asked by the one the answer is read by, once."""
+    known, _ = listed()
+    roster = compile_plan(known, every(customer("name", *via))).bound.roster
+    assert [[j.id for j in way] for way in roster.named_by] == [[followed]]
+
+
 def refused(known, spec):
     with pytest.raises(PlanRefusal) as error:
         compile_plan(known, spec)

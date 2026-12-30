@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from core.knowledge.model import MetricKnowledge, TermKnowledge, TermRef
+from core.knowledge.model import MetricKnowledge, TermKnowledge, TermRef, ValueLabel
 from core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
 from core.query.plan.bound import BoundTree
 from core.query.plan.check import check_i10, check_plan
@@ -482,6 +482,22 @@ def test_what_a_table_leaves_unlisted_is_said_and_is_the_code_s_alone():
     with pytest.raises(ValidationError, match="unlisted is server-issued"):
         Dimension.model_validate(said, context={"model": True})
     assert refused(spec([COUNT], [leaving("a", column_="size")])).code == "column.unknown"
+
+
+def test_a_kind_left_unlisted_is_said_as_its_label_is_shown():
+    """As a screen shows it before what it means, and as it is written where neither is said."""
+    region = next(c for c in SHOPS.columns if c.name == "region")
+    labels = {
+        "north": ValueLabel(display="N", meaning="the north"),
+        "south": ValueLabel(meaning="the south"),
+        "east": ValueLabel(category="far"),
+    }
+    named = region.model_copy(update={"value_labels": labels})
+    columns = [named if c is region else c for c in SHOPS.columns]
+    known = snapshot([SHOPS.model_copy(update={"columns": columns}), REPAIRS, VISITS], KNOWN.joins)
+    notes = compiled(spec([COUNT], [leaving("north", "south", "east", "west")]), known).notes
+    [told] = [n for n in notes if n.code == "roster.unlisted"]
+    assert told.params["left"] == "N, the south, east, west"
 
 
 def test_what_is_made_of_the_groups_is_made_of_every_one():
