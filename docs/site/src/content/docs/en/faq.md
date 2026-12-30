@@ -118,7 +118,7 @@ In the AWS account and region of the install:
 | What | Where |
 |---|---|
 | Projects, members, sources, questions with their answers, and other records | DynamoDB tables in `Knoria-<id>-Data`, with point-in-time recovery |
-| Captured catalogs, analysis results (column profiles and the rows of dictionary tables), knowledge, and the body of a large answer | The artifacts bucket |
+| Captured catalogs, analysis results (column profiles and the rows of dictionary tables), knowledge, the body of a large answer, and the file of an answer's full result | The artifacts bucket |
 | Uploaded tables | The data lake bucket (the uploads and their Parquet form) |
 | Copied warehouses | The copies bucket |
 | Documents | The documents bucket |

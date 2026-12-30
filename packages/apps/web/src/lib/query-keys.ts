@@ -111,6 +111,9 @@ export const keys = {
   /** What the composer offers: the models a question may be answered with, and stopping. */
   questionOptions: (projectId: string) => [...project(projectId), 'question-options'] as const,
   verified: (projectId: string) => [...project(projectId), 'verified'] as const,
+  /** The file of every row of a cut answer: whether it is made. */
+  fullResult: (projectId: string, questionId: string) =>
+    [...project(projectId), 'full-result', questionId] as const,
   /** One question of a conversation, read on its own while it runs. */
   question: (projectId: string, conversationId: string, questionId: string) =>
     [...project(projectId), 'conversations', conversationId, 'question', questionId] as const,

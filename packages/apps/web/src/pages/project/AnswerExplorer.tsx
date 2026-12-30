@@ -1,4 +1,4 @@
-import { Box, Code2, Download, GitBranch, GripVertical, Waypoints, X } from 'lucide-react';
+import { Box, Code2, GitBranch, GripVertical, Waypoints, X } from 'lucide-react';
 import {
   useEffect,
   useId,
@@ -22,7 +22,8 @@ import { measuresOf, type Question } from '../../lib/questions';
 import type { DocumentPassage } from '../../lib/agentChat';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { SaveReference } from '../evaluation/SaveReference';
-import { AnswerData, AnswerNextQuestions, downloadAnswerCsv } from './AnswerData';
+import { AnswerData, AnswerNextQuestions } from './AnswerData';
+import { AnswerDownload } from './AnswerDownload';
 import type { MapSelection } from './AnswerMap';
 import { AnswerBoard } from './AnswerBoard';
 import { AnswerSourceDiagram } from './AnswerSourceDiagram';
@@ -308,6 +309,7 @@ const scrollers = (body: HTMLElement | null) => [body, body?.parentElement];
  * `inline`: its SQL is read here too, not in a window over it. */
 export function ExplorerContent({
   question: recordedQuestion,
+  projectId,
   initialTab = 'explore',
   initialRow,
   opening = 0,
@@ -935,15 +937,12 @@ export function ExplorerContent({
           </button>
         )}
         {answer.columns.length > 0 && (
-          <button
-            type="button"
-            aria-label={t('desk.csv')}
-            title={t('desk.csv')}
-            onClick={() => downloadAnswerCsv(recordedAnswer, map.snapshot)}
-          >
-            <Download size={14} />
-            CSV
-          </button>
+          <AnswerDownload
+            projectId={projectId ?? question.project_id}
+            questionId={question.id}
+            answer={recordedAnswer}
+            snapshot={map.snapshot}
+          />
         )}
         {sql && (
           <button

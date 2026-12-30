@@ -473,6 +473,53 @@
 .answer-explorer-tools > button > svg {
   flex: none;
 }
+/* A cut answer's download names all of its rows: beside the other tools or on a line of its
+   own, never past the desk's edge. How it goes is said over the tools, which stay in place. */
+.answer-explorer-tools:has(> .answer-whole) {
+  flex-wrap: wrap;
+}
+.answer-explorer-tools > .answer-whole[aria-disabled='true'] {
+  color: var(--muted);
+  cursor: progress;
+  opacity: 0.6;
+}
+.answer-whole-said {
+  order: -1;
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+/* Said to a screen reader as it changes: there before the words are. */
+.answer-whole-said:not([data-said]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.answer-whole-said p {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.answer-whole-said .loader-mark {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.answer-whole-said button {
+  min-height: 32px;
+  padding: 4px 0;
+  color: var(--link);
+  font-size: 12px;
+}
 @container answer-explorer (max-width: 420px) {
   .answer-explorer-tools {
     gap: 4px;

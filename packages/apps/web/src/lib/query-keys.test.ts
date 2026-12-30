@@ -42,6 +42,7 @@ test("a project's reads sit under it, apart from the list of projects", async ()
     keys.documentPart('p1', 'd1', 'page', 2),
     keys.conversation('p1', 'c1'),
     keys.question('p1', 'c1', 'q1'),
+    keys.fullResult('p1', 'q1'),
     keys.fallthroughs('p1', 'merged'),
     keys.knowledge.active('p1'),
     keys.decisions('p1'),
