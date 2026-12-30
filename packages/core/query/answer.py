@@ -28,7 +28,7 @@ from core.knowledge.chosen_dates import among_of, chosen_column
 from core.knowledge.forms import asked_in
 from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
 from core.knowledge.json_columns import with_field_columns
-from core.knowledge.labels import labelled, note_names, table_families
+from core.knowledge.labels import labelled, note_names, table_families, table_label
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
 from core.query import (
     asked_outputs,
@@ -1532,6 +1532,9 @@ def _spec_path(
     # named on (whose_date), or one of those its figures choose among (one_of_dates): once,
     # whichever reading it was.
     dates_sent = False
+    # And whether it was for the first of them: a number made of rows of two dates that still says
+    # neither is not answered as the one asked.
+    whose_told = False
     # Whether one was for days the question does not state (relative_days): once, whichever
     # reading it was.
     days_sent = False
@@ -2025,7 +2028,7 @@ def _spec_path(
                     *([held_repair] if held_repair else []),
                     *([binding.repair(misbound)] if misbound else []),
                     *([paths_apart_repair(state.snapshot, apart)] if apart else []),
-                    *([whose_date.repair(state.snapshot, dated)] if dated else []),
+                    *([whose_date.repair(state.snapshot, spec, dated)] if dated else []),
                     *([one_of_dates.repair(state.snapshot, one_of)] if one_of else []),
                     *([spec_edit.unkept_message(edit_lost)] if edit_lost else []),
                     *([spec_edit.UNMOVED] if unmoved else []),
@@ -2065,7 +2068,7 @@ def _spec_path(
                             ("held.unapplied", held_repair),
                             ("told.misbound", misbound),
                             ("path.unsaid", apart),
-                            ("period.whose_date", dated),
+                            (whose_date.WHOSE_DATE, dated),
                             ("period.one_of_dates", one_of),
                             ("sent_back.unkept", edit_lost),
                             ("period.unstated", unmoved),
@@ -2092,6 +2095,7 @@ def _spec_path(
                 asked_ends |= {end for _, end in undated.ends} if undated else set()
                 apart_sent = apart_sent or bool(apart)
                 dates_sent = dates_sent or dated is not None or bool(one_of)
+                whose_told = whose_told or dated is not None
                 sides_told += rates
                 sides_asked = authored if rates and len(repairs) == 1 else None
                 if rates or held.rows_told is not None:
@@ -2141,6 +2145,17 @@ def _spec_path(
                 update={"status": "not_answerable", "message": said, "spec": spec}
             )
             return refused, _fell("shape", said, shape=RULE_SHAPE, code=RULE_UNHELD)
+        if whose_told and (left := whose_date.in_one_number(state.snapshot, spec)):
+            # Told that a number of it is made of rows counted by two dates, its writer says
+            # neither: maybe another figure than the one asked, never answered as it. A later
+            # path, writing its own query, reads which the question or a document means.
+            said = asked_sentence(
+                "two_dates", options="", word=table_label(state.snapshot, left.table)
+            )
+            refused = result.model_copy(
+                update={"status": "not_answerable", "message": said, "spec": spec}
+            )
+            return refused, _fell(SENT_BACK, said, code=whose_date.WHOSE_DATE)
         if (
             not authored.replayed
             and state.via_repair is None

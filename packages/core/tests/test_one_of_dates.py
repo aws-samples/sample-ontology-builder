@@ -108,6 +108,19 @@ def test_the_writer_is_told_of_the_choice_and_what_it_says_then_is_computed():
     assert codes(found) == ["answer.retried_sent_back"]
 
 
+SCANNED = {"table": SCANS.id, "aggregation": "count", "label": "Scans"}
+EACH = {"label": "Scans a parcel", "derive": {"op": "ratio", "of": 0, "other": 1}}
+
+
+def test_a_number_of_two_dates_its_writer_was_never_told_of_is_answered_as_it_says():
+    """Told of the choice, it writes another reading, of rows that have a date of their own beside
+    the one named: it is told of a date once, and what it was not told of holds nothing back."""
+    engine = Writes(counted(), counted(measures=[SCANNED, PARCEL, EACH]))
+    found = asked(engine)
+    assert (found.status, len(engine.asked)) == ("answered", 2)
+    assert found.rows == [["1", "3", "0.333333"]]
+
+
 def test_it_is_told_once_and_left_as_it_was_the_answer_says_the_date():
     engine = Writes(counted(), counted())
     found = asked(engine)

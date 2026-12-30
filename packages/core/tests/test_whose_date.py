@@ -1,7 +1,8 @@
 """The rows of a counted table that have a date of their own, beside a period named on a date of the
 row each belongs to (query/whose_date.py): which of the two they are counted by is the reading's to
 say. Its writer is told once how each is counted and how to say the other, and what it writes then
-is what is computed. Made-up tables only."""
+is what is computed, but for one number made of both that still says neither. Made-up tables
+only."""
 
 import sys
 from pathlib import Path as FilePath
@@ -11,7 +12,7 @@ import pytest
 from core.knowledge.model import MetricKnowledge
 from core.query.path import Path, PathAnswer
 from core.query.spec import QuerySpec
-from core.query.whose_date import own_dated, repair
+from core.query.whose_date import in_one_number, own_dated, repair
 
 sys.path.insert(0, str(FilePath(__file__).parent))
 from test_left_empty_told import Writes, by_spec, codes
@@ -61,6 +62,7 @@ MADE = {"table": REFUNDS.id, "column": "made"}
 COUNTED = {"table": ORDERS.id, "aggregation": "count", "label": "Orders"}
 REFUNDED = {"table": REFUNDS.id, "aggregation": "count", "label": "Refunds"}
 SHARE = {"label": "Refunded share", "derive": {"op": "ratio", "of": 0, "other": 1}}
+IN_JUNE = MADE | {"op": "between", "value": ["2026-06-01", "2026-06-30"]}
 
 
 def june(on: dict | None = PAID, *via: str) -> dict:
@@ -96,14 +98,40 @@ def test_the_writer_is_told_how_each_is_counted_and_what_it_says_then_is_compute
     assert codes(found) == ["answer.retried_sent_back"]
 
 
-def test_it_is_told_once_and_left_as_it_was_each_figure_says_its_own_date():
-    engine = Writes(rate(), rate())
+def test_figures_beside_each_other_left_as_they_were_each_say_their_own_date():
+    beside = rate(measures=[REFUNDED, COUNTED])
+    engine = Writes(beside, beside)
     found = asked(engine)
-    assert len(engine.asked) == 2 and found.rows == [["1", "4", "0.25"]]
+    assert len(engine.asked) == 2 and found.rows == [["1", "4"]]
     assert says(found) == [
         "Refunds: 기간을 Refunded on 기준으로 셌습니다.",
         "Orders: 기간을 Paid on 기준으로 셌습니다.",
     ]
+    assert "제 날짜로 세는 것이 맞으면 그대로 두세요" in engine.told[0]
+
+
+GOT = PathAnswer(status="answered", sql="SELECT 1", columns=["share"], rows=[["0.5"]])
+
+
+def test_one_number_made_of_both_that_still_says_neither_is_left_to_a_later_path():
+    engine = Writes(rate(), rate())
+    found = asked(engine, later=[Path("direct", lambda *_: GOT)])
+    assert (found.status, found.engine, found.rows) == ("answered", "direct", [["0.5"]])
+    assert len(engine.asked) == 2 and "둘 다 적지 않으면 답하지 않습니다" in engine.told[0]
+    [fell] = found.fallthrough
+    assert (fell.engine, fell.kind, fell.code) == ("queryspec", "sent_back", "period.whose_date")
+    # With no later path it is said why there is no answer.
+    alone = asked(Writes(rate(), rate()))
+    assert (alone.status, alone.rows) == ("not_answerable", [])
+    assert "not settled which date 'Refunds' is counted by" in alone.message
+
+
+def test_one_number_of_two_dates_is_computed_where_its_writer_says_so():
+    """The refunds made in June over the orders paid in June: by a condition on their own date."""
+    engine = Writes(rate(), rate(measures=[REFUNDED | {"filters": [IN_JUNE]}, COUNTED, SHARE]))
+    found = asked(engine)
+    assert "filters에 그 날짜의 기간 조건을 적으세요" in engine.told[0]
+    assert (found.status, found.rows) == ("answered", [["1", "4", "0.25"]])
 
 
 def test_the_way_said_at_once_is_asked_about_no_more():
@@ -241,7 +269,7 @@ def test_an_inner_question_s_rows_are_asked_about_too():
     for asked_, at in ((outside, "period.column"), (inside, "over.period.column")):
         found = own_dated(KNOWN, asked_)
         assert found is not None and found.at == at
-        assert f"{at}에 via로" in repair(KNOWN, found)
+        assert f"{at}에 via로" in repair(KNOWN, asked_, found)
     # What the inner one says of the refunds' own date, it says.
     for said in (
         {"filters": [MADE | {"op": ">=", "value": "2026-06-01"}]},
@@ -249,6 +277,53 @@ def test_an_inner_question_s_rows_are_asked_about_too():
     ):
         own = QuerySpec.model_validate(spec | {"over": inner | said, "period": june()})
         assert own_dated(KNOWN, own) is None
+
+
+def alone(name: str, **fields) -> dict:
+    """The most of a figure of the inner question, or of what it is worked out with (fields)."""
+    of = {} if "expression" in fields else {"column": name}
+    return {"table": "over", "aggregation": "max", "label": name} | of | fields
+
+
+SHOP = {"table": ORDERS.id, "column": "shop", "label": "Shop"}
+BY_SHOP = {"measures": [REFUNDED, COUNTED], "dimensions": [SHOP]}
+OVER = {"op": "/", **{side: {"column": {"table": "over", "column": name}}
+                     for side, name in (("left", "m0"), ("right", "m1"))}}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("fields", "one"),
+    [
+        ({}, True),
+        ({"measures": [REFUNDED, COUNTED]}, False),
+        # One made of itself alone, beside the other.
+        ({"measures": [REFUNDED, COUNTED, SHARE | {"derive": {"op": "share", "of": 0}}]}, False),
+        # Divided by a metric of the other rows, or made of what is made of both.
+        ({"measures": [REFUNDED | {"divide_by": "orders", "label": "Share"}]}, True),
+        ({"measures": [REFUNDED, COUNTED, SHARE, SHARE | {"derive": {"op": "share", "of": 2}}]},
+         True),
+        # Of an inner question: what it is asked, and what is made of its figures.
+        ({"over": BY_SHOP, "measures": [alone("m0"), alone("m1")]}, False),
+        ({"over": BY_SHOP, "measures": [alone("x", expression=OVER)]}, True),
+        ({"over": BY_SHOP, "measures": [alone("m0"), alone("m1"), SHARE]}, True),
+        ({"over": BY_SHOP | {"measures": [REFUNDED, COUNTED, SHARE]}, "measures": [alone("m0")]},
+         True),
+        ({"answerable": False}, False),
+        # Refused for a figure of it, whatever date it is counted by.
+        ({"over": BY_SHOP, "measures": [alone("m0"), {"metric": "none", "label": "x"}]}, False),
+    ],
+)  # fmt: skip
+def test_a_number_is_made_of_both_by_whatever_way_it_reads_them(fields, one):
+    known = snapshot([ORDERS, REFUNDS], [TO_ORDER], [metric("orders", ORDERS.id, None)])
+    spec = QuerySpec.model_validate(rate(**fields))
+    found = own_dated(known, spec)
+    assert found is not None and in_one_number(known, spec) == (found if one else None)
+
+
+def test_a_table_named_by_what_it_was_called_before_is_the_same_table():
+    known = KNOWN.model_copy(update={"table_aliases": {"shop.returned": REFUNDS.id}})
+    before = rate(measures=[REFUNDED | {"table": "shop.returned"}, COUNTED, SHARE])
+    assert in_one_number(known, QuerySpec.model_validate(before)) == dated()
 
 
 def test_a_period_counted_from_today_is_named_where_it_is_written():
