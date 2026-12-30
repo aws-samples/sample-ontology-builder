@@ -877,8 +877,9 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 #   says of none whose it is), or whom the key of a daily snapshot, less its day, names.
 # Two, or none, are nobody told: refused. The table itself stated is whom that key of a daily
 # snapshot names, else whom an identifier does that a figure counts, else one the answer is broken
-# down by. A relation of the table to itself alone says neither whether the rows meant are those
-# that refer to the counted one or those that refer to the same one as it does: refused as well.
+# down by. A relation of the table to itself says of nobody whose the rows are: alone, whether the
+# rows meant are those that refer to the counted one or those that refer to the same one as it
+# does is not said, and it is refused as well; beside another, the other says it.
 
 # D67 (definition table moment.counted) The day a question is asked of (D48's `today`) may be
 # counted from by the calendar: the first day of the week (a Monday), the month, the quarter or the
@@ -967,6 +968,17 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # values as they are given, and the edges of its ranges (D21) are in that unit. Not covered: a
 # figure that reads no such number (a count), one whose values are a text (a list), a column it
 # does not read.
+
+# D76 (definition table rows_in.naming) A row may name another row of its own table: the slip a slip
+# takes the place of, the person somebody reports to. Rows of the counted table asked for (D8, D66)
+# of no days, no period of their own and nothing they come to, of the row itself (the table stated),
+# or of nobody and on no condition of them (each row would be such a one itself), are then the rows
+# that name the counted one: by the one relation of the table with itself, of one column, every
+# row's, to a key that names one row (D66). A row that names itself names no other. They are read of
+# every day, whatever is said of the question's period (`within`), and by the conditions asked of
+# them. Two such relations, or one of several columns, do not say by which: refused, as where there
+# is none. A table some of whose rows are never counted (D3) is not covered: whether one of those
+# still says that another was replaced, its rule does not say.
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -1980,6 +1992,22 @@ def entity_scope(t: TableKnowledge, c: ColumnKnowledge) -> bool:
     if c.exclusion_scope is not None:
         return c.exclusion_scope == "entity"
     return t.role != "event" and not any(c.name in k for k in _keys(t))
+
+
+def _inherits_a_rule(data: Data, table_id: str, seen: frozenset = frozenset()) -> bool:
+    """D3: whether a table's rows may be left out by what they refer to."""
+    seen |= {table_id}
+    for j in data.parents(table_id):
+        parent = data.table(j.parent_table)
+        if j.parent_table in seen:
+            continue
+        if any(
+            c.excludes_rows_when is not None and entity_scope(parent, c) for c in parent.columns
+        ):
+            return True
+        if _inherits_a_rule(data, j.parent_table, seen):
+            return True
+    return False
 
 
 def _refers_kept(data: Data, table_id: str, row: dict, seen: frozenset) -> bool:
@@ -5160,20 +5188,28 @@ class Presence:
         # D66: the columns of a row that say whose it is, and whether by who a row is in them (D22);
         # None where a relation says so (D8).
         self.told_by: tuple[list[str], bool] | None = None
-        if counted == other and rows_in.subject in (None, counted):
+        naming = self.naming = self._naming() if counted == other else None
+        if naming is not None:
+            subject = counted
+            rows_in = self.rows_in = rows_in.model_copy(update={"within": "ever"})
+        elif counted == other and rows_in.subject in (None, counted):
             subject = self._whose_own(bool(rows_in.subject))
         else:
             subject = rows_in.subject or self._subject(counted, other)
         self.subject = subject
         ranged = rows_in.start_days is not None or rows_in.end_days is not None
         population = rows_in.period is not None or rows_in.having is not None
-        if counted == other == subject and not rows_in.date and not ranged and not population:
+        asks = rows_in.date or ranged or population or naming is not None
+        if counted == other == subject and not asks:
             # D8: every counted row is a row of its own table: with no date to read the
             # other rows by, whether it has one asks nothing (D29: its own days, or what
             # its rows come to, ask something).
             raise Undefined("rows_in.tie", f"{counted}: its own rows, no date")
         by = rows_in.having.by if rows_in.having is not None else None
-        if by is not None:
+        if naming is not None:
+            column, key = naming
+            self.mine, theirs = (lambda r: (r.get(key),)), (lambda r: (r.get(column),))
+        elif by is not None:
             self.mine, theirs = self._told_by(by, subject)
         else:
             self.mine, theirs = self._tie(counted, subject), self._tie(other, subject)
@@ -5205,6 +5241,8 @@ class Presence:
             if kept_by_rules(data, other, r)
             and all(_holds_picked_last(data, other, r, c) for c in self.asked)
         ]
+        if naming is not None:
+            kept = [r for r in kept if theirs(r) != self.mine(r)]
         if "h1_alias" in data.readings and _any_parent_excluded(data, other):
             kept = []
         if rows_in.having is not None:
@@ -5482,6 +5520,8 @@ class Presence:
     def asked_of(self, end: str) -> list[Ref]:
         """D60: the columns a row of the counted table, or of the other, is tied by."""
         r = self.rows_in
+        if self.naming is not None:
+            return [(end, name, ()) for name in self.naming]
         by = r.having.by if r.having is not None else None
         dated = r.of is not None and end == self.counted
         of: list[Ref] = [(r.of.table, r.of.column, r.of.via)] if dated else []
@@ -5563,6 +5603,28 @@ class Presence:
                     frontier.append(j.parent_table)
         return found
 
+    def _naming(self) -> tuple[str, str] | None:
+        """D76: (the column the rows name another of their table by, the key they name it by)
+        where that is what is asked of them; None where it is not, or is not said."""
+        r, t = self.rows_in, self.data.table(self.counted)
+        of_days = r.date or r.start_days is not None or r.end_days is not None
+        if r.subject not in (None, t.id) or of_days or r.period or r.having:
+            return None
+        if r.subject is None and (r.filters or r.kept):
+            return None
+        itself = [j for j in self.data.parents(t.id) if j.parent_table == t.id]
+        itself = [j for j in itself if not j.parent_conditions]
+        if len(itself) != 1 or len(itself[0].pairs) != 1:
+            return None
+        [(column, key)] = itself[0].pairs
+        if key not in names_one_row(t):
+            return None
+        if any(c.excludes_rows_when is not None for c in t.columns) or _inherits_a_rule(
+            self.data, t.id
+        ):
+            raise uncovered("rows_in.naming", f"{t.id}: some of its rows are never counted")
+        return column, key
+
     def _whose_own(self, stated: bool) -> str:
         """D66: whose the counted table's own rows are, the table itself `stated` or none; by which
         columns of a row, where it is not by its one relation with them, kept in `told_by`."""
@@ -5592,7 +5654,8 @@ class Presence:
         if whose or stated:
             raise Undefined("rows_in.tie", f"{t.id}: whose of {sorted(whose)}")
         held = {j.id: {c for c, _ in j.pairs} for j in relations}
-        known = [j for j in relations if not identifiers or held[j.id] & identifiers]
+        others = [j for j in relations if j.parent_table != t.id]
+        known = [j for j in others if not identifiers or held[j.id] & identifiers]
         subjects = {j.parent_table for j in known}
         if daily is not None and {daily} not in [held[j.id] for j in known]:
             subjects.add(t.id)

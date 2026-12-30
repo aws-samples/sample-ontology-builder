@@ -63,6 +63,7 @@ KO = {
     "having.made": "{left} {op} {right}",
     # What a condition on a row asks of the thing the row is of (definition table cond.thing_rows).
     "thing.comes_to": "같은 {subject}의 {when}{other}에서 {figure} {op} {value}",
+    "thing.naming": "{column}(으)로 이 행을 가리키는 {other}에서 {figure} {op} {value}",
     "thing.same_day": "같은 날 ",
     "thing.same_week": "같은 주 ",
     "thing.same_month": "같은 달 ",
@@ -101,6 +102,9 @@ KO = {
         "여러 기간에 든 행도 한 번만 셉니다."
     ),
     "groups.elsewhere": "{label}: {other}에 행이 있는 대상과 없는 대상으로 나눴습니다.",
+    "groups.named": (
+        "{label}: 다른 {table} 행이 {column}(으)로 가리키는 행과 그렇지 않은 행으로 나눴습니다."
+    ),
     "groups.other_identifier": (
         "{label}: {other}(으)로 구분되는 행이라 이 식별자의 이름을 찾을 수 없어 비워 두었습니다."
     ),
@@ -159,6 +163,8 @@ KO = {
     ),
     "presence.has": "{measure}: {other}에{later} 행이 있는 대상만 셌습니다.",
     "presence.lacks": "{measure}: {other}에{later} 행이 없는 대상만 셌습니다.",
+    "presence.named": "{measure}: 다른 {table} 행이 {column}(으)로 가리키는 행만 셌습니다.",
+    "presence.unnamed": "{measure}: 다른 {table} 행이 {column}(으)로 가리키는 행은 뺐습니다.",
     "measure.window": "{measure}: {window}인 행만 셌습니다.",
     "measure.gap": (
         "{measure}: 같은 {per}의 직전 행부터 이 행까지 {unit} 수를 행마다 계산했습니다 "
@@ -308,6 +314,10 @@ KO = {
     "membership.has": "{other}에{later} 행이 있는 {subject}만 셌습니다.",
     "rows_in.within": "{other}의 행은 질문 기간({start}~{end}) 안의 것만 봤습니다.",
     "rows_in.ever": "{other}의 행은 기간과 상관없이 모두 봤습니다.",
+    # Whether another row of the counted table names the row (definition table rows_in.naming).
+    "rows_in.named": "다른 행이 {column}(으)로 가리키는 {table} 행만 셌습니다.",
+    "rows_in.unnamed": "다른 행이 {column}(으)로 가리키는 {table} 행은 뺐습니다.",
+    "rows_in.naming_ever": "가리키는 {other} 행은 기간과 상관없이 모두 봤습니다.",
     "rows_in.own_days": (
         "{other}의 행에는 질문 기간을 걸지 않고, 따로 정한 {dates} 조건에 맞는 것만 봤습니다."
     ),

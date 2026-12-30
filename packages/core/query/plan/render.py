@@ -340,7 +340,7 @@ def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
     # Of days of its own that a condition says ("those with a receipt of 12 November"), it is not
     # every row of it that was read, whatever the period.
     dates = dates_said((c for f in filters for c in conditions_of(f)), s.table)
-    ever = note("rows_in.ever", other=named)
+    ever = note("rows_in.naming_ever" if s.naming else "rows_in.ever", other=named)
     if dates:
         ever = note(
             "rows_in.own_days", other=named, dates=", ".join(x.label or x.name for x in dates)
@@ -612,6 +612,10 @@ def _thing_said(r: BoundRowsIn, cases: list[Apart] | None) -> Note:
         of_days = note(f"thing.later_{r.later.grain}", n=r.later.after)
     elif r.later is not None:
         of_days = note(f"thing.same_{r.later.grain}")
+    if r.naming:
+        column = ", ".join(c.label or c.name for c in r.theirs)
+        table = r.other.label or r.other.name
+        return note("thing.naming", column=column, other=table, figure=figure, op=op, value=value)
     said = note(
         "thing.comes_to",
         subject=r.subject.label or r.subject.name,
@@ -932,12 +936,26 @@ def _population_notes(s: SemiJoin, cases: list[Apart], period: BoundPeriod | Non
     return said
 
 
+def _naming_note(s: SemiJoin, table: str) -> Note:
+    """Which rows are counted by whether another row of their table names them (definition table
+    rows_in.naming), and by which column of it."""
+    by = {"table": table, "column": ", ".join(c.label or c.name for c in s.theirs)}
+    if s.use == "breakdown":
+        return note("groups.named", label=s.label, **by)
+    code = "named" if s.present else "unnamed"
+    if s.use == "measure":
+        return note(f"presence.{code}", measure=s.label, **by)
+    return note(f"rows_in.{code}", **by)
+
+
 def _elsewhere_notes(said: Said, node: Part, s: SemiJoin, period: BoundPeriod | None) -> None:
     """What a rows_in said, derived from its SemiJoin, and of the nodes of its other rows'
     reading (their partitions and period, said by it)."""
     named = s.table.label or s.table.name
     subject = s.subject.label or s.subject.name
-    if s.use == "rows":
+    if s.naming:
+        said.add(node, _naming_note(s, named))
+    elif s.use == "rows":
         code = "membership.has" if s.present else "membership.lacks"
         said.add(node, note(code, other=named, subject=subject, later=_later(s)))
     elif s.use == "measure":
@@ -952,6 +970,8 @@ def _elsewhere_notes(said: Said, node: Part, s: SemiJoin, period: BoundPeriod | 
     _cases_notes(said, node, None, cases)
     for n in reversed(list(walk_own(s.other))):
         for c in conditions_of(n):
+            if c is s.naming:
+                continue  # said by what the rows are: another row's
             if not isinstance(c, BoundPredicate) or (_in_words(c) and not apart):
                 _tree_notes(said, node, c, None, named)
     followed = [_followed_note(subject, one_of) for one_of in s.followed]

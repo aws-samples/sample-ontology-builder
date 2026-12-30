@@ -928,6 +928,7 @@ def semi_join(
         days_said=r.days_said,
         having=r.having,
         followed=r.followed,
+        naming=r.naming,
         source=frozenset({r.source}),
     )
 
@@ -989,7 +990,11 @@ def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
         tables=(other,),
         measures=(),
         dimensions=(),
-        filters=(*((f"{r.source}.filters[{i}]", p) for i, p in enumerate(r.filters)), *r.kept),
+        filters=(
+            *((f"{r.source}.filters[{i}]", p) for i, p in enumerate(r.filters)),
+            *r.kept,
+            *([(f"{r.source}.naming", r.naming)] if r.naming is not None else []),
+        ),
         period=period,
         rules=((other.id, r.rules),),
         top=None,

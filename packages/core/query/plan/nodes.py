@@ -399,6 +399,9 @@ class SemiJoin(Part):
     having: BoundHaving | BoundComing | None = None
     # The relationships `mine` and `theirs` are read by, where each is one of several (OneOf).
     followed: tuple[OneOf, ...] = ()
+    # Definition table rows_in.naming: the other rows are the table's own that name the row, each
+    # another than it (a condition their `other` plan reads).
+    naming: BoundCompared | None = None
 
     def __post_init__(self) -> None:
         if not self.mine or len(self.mine) != len(self.theirs):

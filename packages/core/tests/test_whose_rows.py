@@ -175,9 +175,10 @@ def test_a_relation_of_the_stays_to_themselves_says_of_none_whose_it_is():
     spec = _of(COUNTED, **TWO_OR_MORE)
     code, _ = _refused(snapshot([MOVED], [FROM_ANOTHER]), spec, MOVED_ROWS)
     assert code == "rows_in.tie"
+    # Beside the hut a stay is known to be of, it takes nothing away.
     both = snapshot([HUT, MOVED], [OF_A_HUT, FROM_ANOTHER])
-    code, params = _refused(both, spec, MOVED_ROWS)
-    assert (code, params["candidates"]) == ("rows_in.subject", f"{HUTS}, {STAYS}")
+    of_a_hut = _answered(snapshot([HUT, MOVED], [OF_A_HUT]), spec, MOVED_ROWS)
+    assert _answered(both, spec, MOVED_ROWS) == of_a_hut == [(6,)]
     # The stay each was moved from, counted: two were moved from twice or more.
     origins = Measure(table=STAYS, aggregation="count_distinct", column="moved_from", label="n")
     assert _answered(both, _of(origins, **TWO_OR_MORE), MOVED_ROWS) == [(2,)]

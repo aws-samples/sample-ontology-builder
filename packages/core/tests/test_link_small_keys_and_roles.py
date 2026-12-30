@@ -219,6 +219,47 @@ def test_a_role_key_and_a_manager_named_by_the_reading_join_as_measured():
     }
 
 
+def test_a_column_measured_to_name_rows_of_its_own_table_joins_it_whatever_it_is_called():
+    """Its words are of the table's own thing and name no column: what was measured of its rows
+    does (analysis/own_rows.py). Of the key itself, or of a column no longer read as naming
+    anything, it proposes nothing."""
+    manager = "the one this one answers to"
+    known = staff_knowledge()
+    said = known.model_copy(
+        update={
+            "tables": [
+                t.model_copy(
+                    update={
+                        "columns": [
+                            c.model_copy(update={"description": manager})
+                            if c.name == "reports_to"
+                            else c
+                            for c in t.columns
+                        ]
+                    }
+                )
+                for t in known.tables
+            ]
+        }
+    )
+
+    def proposed(known, own=None):
+        return {
+            (r.pairs[0].child, r.parent_table)
+            for r in described_candidates(known, own)
+            if r.child_table == "tpch.employee"
+        }
+
+    assert proposed(said) == set()
+    own = {"tpch.employee": ["reports_to"]}
+    assert proposed(said, own) == {("reports_to", "tpch.employee")} == proposed(known, own)
+    assert proposed(said, {"tpch.employee": ["employee_id", "gone"]}) == set()
+    assert proposed(said, {"tpch.customer": ["reports_to"]}) == set()
+    measured = measure_described_joins(said, linkbench.querier(staff()), own)
+    [join] = [j for j in measured.joins if j.child_table == "tpch.employee"]
+    assert (join.pairs, join.parent_table) == ([("reports_to", "employee_id")], "tpch.employee")
+
+
 def test_a_reading_naming_two_tables_or_a_key_holding_no_value_joins_nothing():
     db = staff()
     # Two tables named: no one parent.

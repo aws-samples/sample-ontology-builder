@@ -215,16 +215,16 @@ def whose_own(
         return Own(table.id if stated else entity, columns)
     subjects = {*whose.values()}
     if not whose and not stated:
-        known = [j for j in relations if not ids or any(c in ids for c, _ in j.pairs)]
+        # A relation of the table to itself tells nobody whose a row is: which other row it
+        # names (names_another), and beside whom the rows are of it takes nothing away.
+        others = [j for j in relations if j.parent_table != table.id]
+        known = [j for j in others if not ids or any(c in ids for c, _ in j.pairs)]
         subjects = {j.parent_table for j in known}
         if daily is not None and not any([c for c, _ in j.pairs] == [daily] for j in known):
             subjects.add(table.id)
         if len(subjects) == 1:
             [entity] = subjects
-            if entity != table.id:
-                return Own(entity)
-            # (A relation of the table to itself alone tells nobody.)
-            return Own(entity, (daily,)) if daily is not None else None
+            return Own(entity, (daily,)) if entity == table.id and daily else Own(entity)
     if len(subjects) < 2 or stated:
         return None
     raise Untied(
@@ -233,6 +233,22 @@ def whose_own(
         + "). 어느 대상 기준인지 정해 주세요.",
         sorted(subjects),
     )
+
+
+def names_another(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> tuple[str, str] | None:
+    """(the column of a row that names another row of its own table, the key it is named by), where
+    one relation of the table with itself is all that says so: the slip a slip takes the place of,
+    whom somebody reports to. None where no relation does; where two do (the slip it replaces, the
+    slip it was copied from), for which of them is meant is not told; and where the key does not
+    name one row (names_one_row): the rows of a day taken again each day bear one key many times."""
+    alone = names_one_row(table)
+    found = {
+        (child, key)
+        for j in snapshot.joins
+        if j.child_table == j.parent_table == table.id and not j.parent_conditions
+        for child, key in (j.pairs if len(j.pairs) == 1 else [("", "")])
+    }
+    return next(((c, k) for c, k in found if k in alone), None) if len(found) == 1 else None
 
 
 def own_rows_ask_nothing(counted: str, other: str, subject: str, dated: bool) -> bool:

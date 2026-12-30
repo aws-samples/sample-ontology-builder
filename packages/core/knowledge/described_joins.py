@@ -12,7 +12,10 @@ So a column no join leaves from named as another table's verified key of one col
 identifier column whose description names exactly one table
 (its label or its name, as words) holding a verified key of one column, proposes a join
 onto that key; one naming its own table's key column by name proposes the join onto its
-own table (a manager's row in the same employee table).
+own table (a manager's row in the same employee table). So does an identifier the link stage
+measured to name other rows of its table (analysis/own_rows.py), whatever its description
+calls them ("the earlier ticket this one replaces"): its rows bear that out by more than the
+values, and by that alone it is known which of them another one names.
 
 A column the link stage kept unconfirmed for want of a name (link_relationships.CODES_ALONE,
 SHORT_NAME: a route's end_a and end_b, holding the ports' codes; a vsl that is a vessel or a
@@ -31,7 +34,7 @@ decide.
 
 import re
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 
 from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.link_keys import same_word
@@ -155,8 +158,11 @@ def _wanting_a_name(
     return held
 
 
-def described_candidates(snapshot: KnowledgeSnapshot) -> list[Relationship]:
-    """The joins the identifier columns' descriptions propose (module docstring)."""
+def described_candidates(
+    snapshot: KnowledgeSnapshot, own_rows: Mapping[str, Collection[str]] | None = None
+) -> list[Relationship]:
+    """The joins the identifier columns' descriptions propose, and those of the columns measured
+    to name other rows of their table (`own_rows`, by the table's id) (module docstring)."""
     leaving = {(j.child_table, child) for j in snapshot.joins for child, _ in j.pairs}
     keys = {t.id: k for t in snapshot.tables if (k := one_key(t)) is not None}
     wanting = _wanting_a_name(snapshot, keys)
@@ -193,6 +199,9 @@ def described_candidates(snapshot: KnowledgeSnapshot) -> list[Relationship]:
                 # A code dictionary's codes are read through its code domain, not a join.
                 and t.role != "dictionary"
             ]
+            itself = own is not None and column.name in (own_rows or {}).get(table.id, ())
+            if not named and column.role == "identifier" and itself:
+                named = [table.id]
             if not named and column.role == "identifier" and text:
                 named = [
                     t.id
@@ -247,12 +256,14 @@ def _place(snapshot: KnowledgeSnapshot, rel: Relationship) -> Relationship:
 
 
 def measure_described_joins(
-    snapshot: KnowledgeSnapshot, query: Callable[[str], QueryResult]
+    snapshot: KnowledgeSnapshot,
+    query: Callable[[str], QueryResult],
+    own_rows: Mapping[str, Collection[str]] | None = None,
 ) -> KnowledgeSnapshot:
-    """The snapshot with each described candidate measured to be a join kept as one (and no
-    longer as a pair to confirm)."""
+    """The snapshot with each candidate (described_candidates) measured to be a join kept as one
+    (and no longer as a pair to confirm)."""
     joins = list(snapshot.joins)
-    for rel in described_candidates(snapshot):
+    for rel in described_candidates(snapshot, own_rows):
         try:
             row = query(fanout_sql(_place(snapshot, rel), "", "")).rows[0]
         except QueryFailed:

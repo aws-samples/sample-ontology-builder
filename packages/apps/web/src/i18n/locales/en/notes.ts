@@ -57,6 +57,7 @@ export default {
   },
   thing: {
     comes_to: '{{figure}} {{op}} {{value}} in {{other}} of the same {{subject}}{{when}}',
+    naming: '{{figure}} {{op}} {{value}} in {{other}} whose {{column}} names this row',
     same_day: ' on the same day',
     same_week: ' in the same week',
     same_month: ' in the same month',
@@ -107,6 +108,8 @@ export default {
       '{{dimension}}: rows grouped by the label of the first condition each meets: {{branches}}.',
     date_part: '{{dimension}}: rows grouped by {{column}}.',
     elsewhere: '{{label}}: split into subjects with rows in {{other}} and those without.',
+    named:
+      '{{label}}: split into the rows another row of {{table}} names in {{column}} and the others.',
     other_identifier:
       '{{label}}: rows told apart by {{other}} have no name of this identifier, left empty.',
     lookback_only:
@@ -143,6 +146,8 @@ export default {
   presence: {
     has: '{{measure}}: counted only subjects with rows in {{other}}{{later}}.',
     lacks: '{{measure}}: counted only subjects without rows in {{other}}{{later}}.',
+    named: '{{measure}}: counted only the rows another row of {{table}} names in {{column}}.',
+    unnamed: '{{measure}}: left out the rows another row of {{table}} names in {{column}}.',
   },
   measure: {
     when_missing: '{{measure}}: left empty, as unknown, where any row it counts has no value.',
@@ -272,6 +277,9 @@ export default {
       'The next period in {{other}} runs to {{end}} but the data ends on {{newest}}: fewer may show as returning.',
     within: "Rows of {{other}} are read within the question's period ({{start}}–{{end}}) only.",
     ever: 'Rows of {{other}} are read whatever their period.',
+    named: 'Counted only the rows of {{table}} that another row names in {{column}}.',
+    unnamed: 'Left out the rows of {{table}} that another row names in {{column}}.',
+    naming_ever: 'The rows of {{other}} that name one are read whatever their period.',
     own_days:
       "Rows of {{other}} are read by the days asked of {{dates}}, not by the question's period.",
     latest:
