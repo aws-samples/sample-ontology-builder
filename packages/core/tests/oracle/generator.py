@@ -74,6 +74,7 @@ from core.query.spec import (
     Overall,
     Period,
     QuerySpec,
+    RecordSource,
     Rounded,
     RowOrder,
     RowsFigure,
@@ -5726,6 +5727,44 @@ def beside_state_example(c: Chooser, kind: str) -> Example:
         time_sense="day_state",
     )
     return Example(w, spec, feats)
+
+
+def listed_sense_example(c: Chooser) -> Example:
+    """Rows listed, no figure of them, asked in a sense of time (definition table sense.event_day):
+    the players' levels, however they are kept, purchases or logins, or the players themselves; of
+    one day, of several or of none said, by the question's period or by a condition."""
+    kept = c.pick(KEPT_AS)
+    w = _levels_kept(world(c), kept)
+    listed = c.pick([DAILY, DAILY, DAILY, PAY, LOGINS, PLAYERS])
+    sense = c.pick(["day_state", "day_state", "day_state", "period", "to_date"])
+    of = {DAILY: ["player_id", "level"], PLAYERS: ["player_id", "country"]}
+    names = of.get(listed, ["player_id"])
+    dimensions = [Dimension(table=listed, column=n, label=n) for n in names]
+    days = sorted(c.subset(DAYS[:6], 2, 2))
+    said = c.pick(["day", "day", "days", "none", "on a day", "on days"])
+    dated = listed != DAILY or kept != "now"
+    period, filters = None, []
+    if said in ("day", "days"):
+        period = Period(start=days[0], end=days[0] if said == "day" else days[1])
+        if dated and listed != PLAYERS and c.chance(0.5):
+            on = ColumnRef(table=listed, column=_time_column(w, listed))
+            period = period.model_copy(update={"column": on})
+    elif said != "none" and dated:
+        op, bounds = ("=", days[:1]) if said == "on a day" else ("between", days)
+        filters.append(_on_days(w, listed, op, *bounds))
+    if listed == DAILY and c.chance(0.5):
+        filters.append(Condition(table=DAILY, column="level", op=">", value=c.pick(["1", "10"])))
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=dimensions,
+        records_from=RecordSource(table=listed),
+        filters=filters,
+        period=period,
+        time_sense=sense,
+    )
+    of_a_level = "levels" if listed == DAILY else listed.partition(".")[2]
+    feats = {f"listed.{of_a_level}.{sense}", f"listed.said.{said}", f"listed.kept.{kept}"}
+    return Example(w, spec, set(w.features) | feats)
 
 
 # What happened, a partition for each day it arrived, asked with no period and its days said by
