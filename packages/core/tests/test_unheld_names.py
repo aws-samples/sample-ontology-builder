@@ -148,6 +148,10 @@ def test_the_nearest_names_are_said_where_one_shares_a_word_or_a_number():
     [why] = [n for n in found.notes if n.code == "filter.value_unheld_near"]
     assert why.params["value"] == "Birch 7"
     assert why.params["values"] == "Birch 1, Birch 2, Birch 12"
+    # Those that share the most of it alone.
+    found = by(Writes(moved(named("Birch 2 annex"))), asked="How many moves into Birch 2 annex?")
+    [why] = [n for n in found.notes if n.code == "filter.value_unheld_near"]
+    assert why.params["values"] == "Birch 2"
 
 
 def test_what_its_writer_asks_back_is_asked():
@@ -183,15 +187,21 @@ def test_a_figure_of_a_name_not_held_beside_one_that_is_counted_is_told_of():
     assert "'Birch 2'" in engine.told[0]
 
 
-def test_a_sum_of_no_row_is_told_which_name_is_not_held():
-    def total(name):
-        plants = {"table": "nursery.moves", "aggregation": "sum", "column": "plants",
-                  "label": "plants"}  # fmt: skip
-        return moved(named(name), measures=[plants])
+def average(name):
+    plants = {"table": "nursery.moves", "aggregation": "avg", "column": "plants",
+              "label": "plants"}  # fmt: skip
+    return moved(named(name), measures=[plants])
 
-    engine = Writes(total("house 2"), total("Birch 2"))
-    assert by(engine).rows == [["40"]]
+
+def test_an_average_of_no_row_is_told_which_name_is_not_held_and_only_once():
+    engine = Writes(average("house 2"), average("Birch 2"))
+    assert by(engine).rows == [["20.0"]]
     assert len(engine.told) == 1 and "'Birch 2'" in engine.told[0]
+    kept = Writes(average("Maple 9"))
+    found = by(kept)
+    assert len(kept.asked) == 2 and codes(found)[-1] == "filter.value_unheld"
+    counts = Writes(average("house 2"), moved(named("house 2")))  # the name kept, 0 of it now
+    assert by(counts).rows == [["0"]] and len(counts.asked) == 2
 
 
 def test_a_breakdown_of_no_row_is_told_of():
@@ -219,13 +229,16 @@ def asked_of_data(spec, of=None):
         [named("Cedar 3")],  # held, and nothing moved there
         [named(["Cedar 3", "Maple 9"], "in")],  # one of them held
         [{"any_of": [named("Cedar 3"), named("Maple 9")]}],
+        [{"any_of": [named("Maple 9"), {"table": "nursery.moves", "column": "plants",
+                                        "op": ">", "value": "900"}]}],
         [named("Cedar 3"), named("Maple 9", "!=")],
         [named("Cedar 3"), named(["Maple 9"], "not in")],
         [named("Cedar 3"), {"none_of": [named("Maple 9")]}],
         [named("%2%", "like"), {"table": "nursery.moves", "column": "plants", "op": ">",
                                 "value": "900"}],
     ],
-    ids=["held", "one of a list", "one of any", "not", "not in", "none of", "a word of some"],
+    ids=["held", "one of a list", "one of any", "or more plants", "not", "not in", "none of",
+         "a word of some"],
 )  # fmt: skip
 def test_nothing_is_said_of_a_name_the_data_holds_or_that_takes_no_row_away(filters):
     unlisted = known(houses(names=(), rows=5))
@@ -285,6 +298,22 @@ def test_names_the_knowledge_does_not_list_whole_are_read_by_one_query():
     [found] = looked(moved(named("2번")), of, ran(executed, known=of, rows=ROWS))
     assert found.stored[:2] == ("Birch 2", "Cedar 2") and found.near == 2 and not found.more
     assert len(executed) == 1
+
+
+def test_the_names_nearest_to_it_are_read_before_the_others():
+    of = known(houses(names=(), rows=MANY))
+    first = [(f"h{i}", f"Ash {i + 100}", "N") for i in range(READ + 5)]
+    run = ran(known=of, rows=ROWS | {"nursery.houses": [*first, ("z", "Yew 9", "N")]})
+    assert looked(moved(named("Yew 9")), of, run) == []
+    [found] = looked(moved(named("9번")), of, run)
+    assert found.stored[0] == "Yew 9" and found.near == 1 and found.more
+
+
+def test_a_condition_the_code_read_otherwise_is_not_looked_at():
+    """A pattern counted as the values it matched, say: its words are no more in what ran."""
+    of, executed = known(), []
+    wrote, ran_ = (QuerySpec.model_validate(moved(named(n))) for n in ("house 2", "Cedar 3"))
+    assert unheld(of, wrote, ran_, ran(executed, known=of, rows=ROWS)) == [] and not executed
 
 
 def test_a_name_a_sampled_list_lacks_is_read_before_it_is_told_of():
