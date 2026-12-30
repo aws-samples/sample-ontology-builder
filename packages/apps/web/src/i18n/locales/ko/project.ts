@@ -1023,6 +1023,16 @@ export default {
     rowsAll: '{{count}}행',
     sortBy: '{{column}}로 정렬',
     csv: 'CSV 받기 (Excel)',
+    /** Every row of an answer the screen cut, as a file made when asked for. */
+    whole: {
+      all: '전체 {{total}}행 내려받기',
+      uncounted: '전체 행 내려받기',
+      making: '전체 결과를 만들고 있습니다. 행이 많으면 몇 분 걸립니다.',
+      stop: '중지',
+      stopped: '전체 결과 만들기를 멈췄습니다.',
+      ready: '지금 데이터로 다시 조회한 {{rows}}행을 파일에 담았습니다.',
+      shown: '보이는 {{shown}}행만 받기',
+    },
     copySql: 'SQL 복사',
     copied: '복사했습니다',
     copyFailed: '복사하지 못했습니다 · 선택해서 복사해 주세요',

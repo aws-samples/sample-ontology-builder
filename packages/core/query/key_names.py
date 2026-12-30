@@ -19,7 +19,7 @@ code the person asked for as such (the audio's id asked, its maker's name asked 
 it), nor beside a column nothing asked for.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import sqlglot
@@ -178,6 +178,30 @@ def named_keys(snapshot: KnowledgeSnapshot, answer: Any, run_sql: Callable[..., 
     )
 
 
+def every_name(
+    snapshot: KnowledgeSnapshot, table_id: str, key: str, name: str, keys: Sequence[str] = ()
+) -> str | None:
+    """The SQL reading each key and its name from the table of names, of those `keys` or of all
+    of them (an answer read whole: core.query.whole_result); None when it would scan too much."""
+    from core.query.row_policy import protect_row_policies
+    from core.query.scan_estimate import upper_bound
+
+    table = snapshot.table(table_id)
+    # Names quoted as identifiers (a catalog name holding a quote stays a name).
+    sql = (
+        f'SELECT CAST({ident(key)} AS VARCHAR) AS "key", CAST({ident(name)} AS VARCHAR) AS "name" '
+        f"FROM {ident(table.database)}.{ident(table.name)}"
+    )
+    if keys:
+        listed = ", ".join(literal(k) for k in keys)
+        sql += f" WHERE CAST({ident(key)} AS VARCHAR) IN ({listed})"
+    # Through the approved row rules, as any answer's SQL reads: the runner checks them again.
+    sql = protect_row_policies(snapshot, sql)
+    # A table of names of unmeasured size is read under the runner's own cap.
+    bound = upper_bound(snapshot, sql)
+    return None if bound is not None and bound > NAMES_BYTES else sql
+
+
 def _names(
     snapshot: KnowledgeSnapshot,
     table_id: str,
@@ -187,24 +211,9 @@ def _names(
     run_sql: Callable[..., Any],
 ) -> dict[str, str] | None:
     """Each key's name, read from the table of names; None when it cannot be read."""
-    from core.query.row_policy import protect_row_policies
-    from core.query.scan_estimate import upper_bound
-
-    table = snapshot.table(table_id)
-    listed = ", ".join(literal(k) for k in keys)
-    # Names quoted as identifiers (a catalog name holding a quote stays a name).
-    sql = (
-        f'SELECT CAST({ident(key)} AS VARCHAR) AS "key", CAST({ident(name)} AS VARCHAR) AS "name" '
-        f"FROM {ident(table.database)}.{ident(table.name)} "
-        f"WHERE CAST({ident(key)} AS VARCHAR) IN ({listed})"
-    )
     try:
-        # Through the approved row rules, as any answer's SQL reads: the runner checks
-        # them again.
-        sql = protect_row_policies(snapshot, sql)
-        # A table of names of unmeasured size is read under the runner's own cap.
-        bound = upper_bound(snapshot, sql)
-        if bound is not None and bound > NAMES_BYTES:
+        sql = every_name(snapshot, table_id, key, name, keys)
+        if sql is None:
             return None
         found = run_sql(table_id, sql)
     except Exception:

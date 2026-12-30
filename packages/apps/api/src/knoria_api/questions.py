@@ -128,7 +128,7 @@ router = APIRouter(prefix="/projects/{project_id}", tags=["questions"])
 
 # What a member is told when what they ask of an answer reads data their scope no longer
 # covers (answer_scope): the answer itself is served withheld.
-_NARROWED = "이 답이 읽은 데이터를 지금 권한으로는 볼 수 없습니다."
+NARROWED = "이 답이 읽은 데이터를 지금 권한으로는 볼 수 없습니다."
 
 
 def source_presentation(request: Request) -> Callable[[Question, str], Question]:
@@ -182,7 +182,7 @@ def _whole(
 ) -> Question:
     """The question, when `user` may still see its answer; else refused (403)."""
     if _seen(projects, relations, user, question).withheld:
-        raise HTTPException(403, _NARROWED)
+        raise HTTPException(403, NARROWED)
     return question
 
 
@@ -479,7 +479,7 @@ def remember(
         raise HTTPException(404, "질문을 찾을 수 없습니다.")
     seen = _seen(projects, runner.relations, principal.sub, question)
     if seen.withheld:
-        raise HTTPException(403, _NARROWED)
+        raise HTTPException(403, NARROWED)
     # Confirmed as its asker is served it (answer_scope): an assumption made within a
     # scope theirs no longer covers is not served, and is not there to confirm, as an
     # index beyond them is not (how many there were is not said either).
@@ -643,7 +643,7 @@ def verify(
         projects.scope_of(project_id, principal.sub),
         runner.relations(project_id),
     ):
-        raise HTTPException(403, _NARROWED)
+        raise HTTPException(403, NARROWED)
     if question.verified_id:
         _keep_as_reference(request, projects, principal.sub, question)
         return _seen(projects, runner.relations, principal.sub, question)
@@ -787,6 +787,8 @@ def get_question(
     runner: Runner,
     presentation: Presentation = None,
 ) -> Question:
+    """The question as its asker may see it now: everything of its answer that is given to them
+    is given by this reading (its whole result's file too: full_results.py)."""
     require(projects, project_id, principal.sub, Role.VIEWER)
     question = questions.get(project_id, question_id)
     if question is None or question.asked_by != principal.sub:

@@ -185,6 +185,8 @@ export type Answer = {
    */
   column_readings?: string[];
   rows: (string | null)[][];
+  /** How many rows there are, where only the first of them are in `rows` and they were counted. */
+  total_rows?: number | null;
   notes: Note[];
   /** How the spec read the question, in the reader's words (the server's shown_reason). */
   reason_shown?: string;
@@ -199,6 +201,9 @@ export type Answer = {
   /** What the engine read for it, recorded with it; none for an answer from before that. */
   read?: import('./answer-basis').AnswerRead | null;
 };
+
+/** Every row of an answer the screen cut, as a file: how far it is, or why there is none. */
+export type FullResult = import('./api/schema.gen').components['schemas']['FullResultState'];
 
 export type Engine = 'queryspec' | 'ontop' | 'direct';
 
@@ -456,6 +461,8 @@ export type QuestionOptions = {
 
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 const chat = (projectId: string) => `${base(projectId)}/chat`;
+const fullResult = (projectId: string, questionId: string) =>
+  `${base(projectId)}/questions/${encodeURIComponent(questionId)}/full-result`;
 
 export const questionsApi = {
   conversations: (projectId: string) =>
@@ -507,6 +514,17 @@ export const questionsApi = {
     request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/compare`, {
       method: 'POST',
     }),
+  /** Every row of its answer, for one the screen cut (knoria_api/full_results.py): asked for
+   * with the titles its columns have on this screen, then read until it is made or refused. */
+  askFullResult: (projectId: string, questionId: string, columns: string[]) =>
+    request<FullResult>(fullResult(projectId, questionId), {
+      method: 'POST',
+      body: JSON.stringify({ columns }),
+    }),
+  fullResult: (projectId: string, questionId: string, signal?: AbortSignal) =>
+    request<FullResult>(fullResult(projectId, questionId), { signal }),
+  stopFullResult: (projectId: string, questionId: string) =>
+    request<FullResult>(fullResult(projectId, questionId), { method: 'DELETE' }),
   remember: (projectId: string, questionId: string, assumption: number) =>
     request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/remember`, {
       method: 'POST',

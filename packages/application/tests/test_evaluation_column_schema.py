@@ -1,6 +1,6 @@
 """Evaluation transports exact output roles without changing numerical scoring."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -107,7 +107,9 @@ def test_full_sql_results_do_not_inherit_display_roles(reread):
         # displayed one: a renderer may have inserted columns with these headings.
         return QueryResult(["d", "m"], [["two", "7"]], 0, types=("varchar", "bigint"))
 
-    runner = SimpleNamespace(sql_runner=lambda *_a, **_k: query)
+    runner = SimpleNamespace(
+        sql_runner=lambda *_a, **_k: query, _reference_day=lambda: date(2026, 1, 1)
+    )
     case = SimpleNamespace(
         question=answer.question,
         checks=[EvaluationCheck(kind="row_count", minimum=0)],

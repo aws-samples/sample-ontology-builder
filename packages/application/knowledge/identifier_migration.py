@@ -67,7 +67,7 @@ class ReferenceInventory(BaseModel):
 
 
 def benchmark_tables(snapshot: KnowledgeSnapshot, case: BenchmarkCase) -> set[str]:
-    from application.knowledge.evaluation_runner import sql_base
+    from application.knowledge.evaluation_results import sql_base
     from core.query.firewall import guard_sql, source_columns
     from core.query.plan import compile_plan
 

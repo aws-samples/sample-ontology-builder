@@ -8,6 +8,7 @@ import os
 
 from fastapi import FastAPI
 
+from application.questions.full_result import FullResults
 from application.questions.question_starters import BackgroundQuestionStarter
 from application.settings import Settings
 from knoria_answerer import main as runtime
@@ -25,6 +26,7 @@ def backend(settings: Settings) -> FastAPI:
     starter = BackgroundQuestionStarter(
         app.state.question_runner,
         turns=app.state.agent_service.turns if settings.plan_ahead else None,
+        full_results=FullResults(app.state.question_runner, app.state.full_result_files),
     )
     app.state.question_starter = starter
     app.state.question_runner.start_part = starter.start

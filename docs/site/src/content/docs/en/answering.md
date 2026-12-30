@@ -501,6 +501,8 @@ An editor can confirm an answer that has SQL with **This is right · keep as a c
 | `top_per_group.n` (how many rows a top n in each group keeps) | 1 to 100 |
 | Notes on a cut result | `answer.truncated`, or `answer.truncated_newest` when the newest rows are the ones kept, with `answer.rows_counted` when the full row count was taken or `answer.rows_uncounted` when it was not |
 
+When the screen cut a result (`answer.truncated`), its details offer **Download all rows** in place of the CSV of the rows shown. It runs the answer's SQL again without the 1,000-row cap, with the access of the person who asked and on the data as it is now, and saves every row as a CSV file. Rows that the question or the SQL chose (a top n, a `LIMIT`, the newest buckets) are never extended, and when Knoria cannot prove that the SQL returns every row, it says why and makes no file. A file holds up to 1,000,000 rows or 1 GB and can be downloaded again for an hour without another query.
+
 The QuerySpec path orders rows in the plan:
 
 1. A sort the question asks (`sort`) is the shown order. It is by a figure (highest first, or lowest) or by a breakdown (its values ascending, or descending), and then, for rows alike in it, by each thing the question names next ("by branch, the largest sales first in each"). Rows with no value come last. A figure another thing follows is compared as the answer shows it, after rounding.

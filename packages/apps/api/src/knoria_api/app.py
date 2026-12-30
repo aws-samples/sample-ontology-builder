@@ -43,6 +43,7 @@ from adapters.persistence.document_store import DynamoDocumentRepository, S3Docu
 from adapters.persistence.evaluation_import_store import DynamoImportRepository
 from adapters.persistence.evaluation_store import DynamoEvaluationRepository
 from adapters.persistence.expansion_store import DynamoExpansionRepository
+from adapters.persistence.full_result_files import S3FullResultFiles
 from adapters.persistence.identifier_store import DynamoIdentifierRepository
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.project_deletion import S3Prefixes
@@ -127,6 +128,7 @@ from application.projects.source_store import InMemorySourceRepository, SourceCh
 from application.projects.table_samples import SAMPLE_TIMEOUT_S, local_samples
 from application.questions import question_runner, question_starters
 from application.questions.conversation_deletion import InMemoryConversationDeletions
+from application.questions.full_result import FullResults, InMemoryFullResultFiles
 from application.questions.question_store import (
     InMemoryConversationRepository,
     InMemoryQuestionRepository,
@@ -156,6 +158,7 @@ from knoria_api import (
     evaluation_improvements,
     evaluations,
     file_sources,
+    full_results,
     gaps,
     knowledge,
     knowledge_changes,
@@ -646,10 +649,17 @@ def create_app(
     # Whether a person may stop a question while it runs (Settings.stop_questions).
     app.state.stop_questions = settings.stop_questions
     app.state.plan_ahead = settings.plan_ahead
+    app.state.full_result_files = (
+        S3FullResultFiles(settings.artifact_bucket)
+        if settings.artifact_bucket
+        else InMemoryFullResultFiles()
+    )
     app.state.question_starter = (
         lambda_starters.LambdaQuestionStarter(settings.question_function_name)
         if settings.question_function_name
-        else question_starters.InlineQuestionStarter(runner)
+        else question_starters.InlineQuestionStarter(
+            runner, full_results=FullResults(runner, app.state.full_result_files)
+        )
     )
 
     app.state.document_files = (
@@ -949,6 +959,7 @@ def create_app(
     app.include_router(source_context.router)
     app.include_router(knowledge.router)
     app.include_router(questions.router)
+    app.include_router(full_results.router)
     app.include_router(question_progress.router)
     app.include_router(realtime.router)
     app.include_router(chat.router)

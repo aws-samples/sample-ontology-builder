@@ -1635,4 +1635,27 @@ export default {
     'This table was never imported. Import it with the retry first.',
   '{{value0}}: 파일의 컬럼이 처음 가져온 때와 다릅니다 (전에는 {{value1}}).':
     "{{value0}}: the file's columns differ from those first imported (they were {{value1}}).",
+  '이 답은 모든 행을 이미 보여 줍니다.': 'This answer already shows every row.',
+  '정한 개수나 가장 최근 행만 고른 답이라 전체 결과를 따로 만들지 않습니다.':
+    'This answer chose a set number of rows, or only the newest, so there is no fuller result to prepare.',
+  '이 답의 SQL로 모든 행을 빠짐없이 다시 조회할 수 있다고 확인하지 못해 전체 결과를 만들지 않습니다.':
+    "We could not confirm that running this answer's SQL again returns every row, so the full result is not prepared.",
+  '화면과 같은 열과 이름으로 만들 수 있다고 확인하지 못해 전체 결과를 만들지 않습니다.':
+    'We could not confirm that the full result would have the same columns and names as the screen, so it is not prepared.',
+  '결과가 1,000,000행이나 1GB를 넘어 파일로 만들지 않습니다. 기간이나 조건을 좁혀 다시 물어 주세요.':
+    'The result is over 1,000,000 rows or 1 GB, so no file is made. Narrow the period or the conditions and ask again.',
+  '지금 권한과 지식으로는 이 답의 전체 결과를 다시 조회할 수 없습니다.':
+    'The full result of this answer cannot be read again with your current access and the current knowledge.',
+  '데이터를 너무 많이 읽어 조회를 멈췄습니다. 기간이나 조건을 좁혀 다시 물어 주세요.':
+    'The query was stopped because it read too much data. Narrow the period or the conditions and ask again.',
+  '정해진 시간 안에 끝나지 않아 조회를 멈췄습니다. 기간이나 조건을 좁혀 다시 물어 주세요.':
+    'The query was stopped because it did not finish in time. Narrow the period or the conditions and ask again.',
+  '전체 결과를 만들지 못했습니다. 잠시 뒤 다시 시도해 주세요.':
+    'The full result could not be prepared. Try again in a moment.',
+  '답이 나온 질문만 전체 결과를 받을 수 있습니다.':
+    'Only a question that was answered has a full result to download.',
+  '열 이름의 수가 답의 열과 다릅니다.':
+    "The number of column titles differs from the answer's columns.",
+  '이 답이 뺀 행을 그대로 빼고 다시 조회할 수 있다고 확인하지 못했습니다.':
+    'We could not confirm that the rows this answer left out would be left out again.',
 } satisfies Record<keyof typeof ko, string>;

@@ -46,9 +46,11 @@ from application.knowledge.evaluation_results import (
     answer_digest,
     bounded_result,
     exact_answer_digest,
-    full_sql,
     preview,
     result_of,
+    runs_again,
+    sql_base,
+    whole_rows,
 )
 from application.knowledge.evaluation_store import EvaluationConflict, EvaluationRepository
 from application.questions import cost_metrics
@@ -61,13 +63,11 @@ from application.questions.verified_store import VerifiedQuery, VerifiedReposito
 from core.analysis.athena import QueryResult
 from core.bedrock import tokens_of
 from core.knowledge.edit import TermAdd, apply_changes
-from core.knowledge.identifiers import on_source, physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import Answer
 from core.query.chosen_relationship import Chosen, chosen_by_asker, taken
 from core.query.column_schema import project_schema, read_schema
 from core.query.computed_terms import answered_word, formula_asked, options_of, questions_of
-from core.query.evaluate import read_only_tables
 from core.query.execution_trace import annotate, span
 from core.query.explore import held_now
 from core.query.explored import rested_on
@@ -183,22 +183,6 @@ class AgentAnswers(Protocol):
     def __call__(
         self, runner: CaseRunner, run: EvaluationRun, question: str, replies: list[str]
     ) -> AgentAnswered: ...
-
-
-def sql_base(snapshot: KnowledgeSnapshot, sql: str, hints: list[str]) -> str:
-    """Bind SQL to its declared source, preserving canonical hints over old SQL names."""
-    ids = {table.id for table in snapshot.tables}
-    chosen = ids.intersection(hints)
-    if not chosen:
-        chosen = {snapshot.table_aliases[name] for name in hints if name in snapshot.table_aliases}
-    sources = {snapshot.table(table).source_id for table in chosen}
-    if len(sources) == 1:
-        snapshot = on_source(snapshot, next(iter(sources)))
-    names = physical_ids(snapshot)
-    tables = sorted(read_only_tables(sql))
-    if not tables or any(table.lower() not in names for table in tables):
-        raise ValueError("기준 SQL의 소스를 하나로 식별할 수 없습니다.")
-    return names[tables[0].lower()]
 
 
 class EvaluationExamples:
@@ -543,22 +527,17 @@ def _graded(
         and actual.truncated
         and any(c.kind not in {"status", "latency", "scan_bytes"} for c in case.checks)
     ):
-        sql = full_sql(answer)
-        if sql:
-            try:
-                base = sql_base(
-                    snapshot,
-                    sql,
-                    [table.id for table in answer.read.tables] if answer.read else [],
-                )
-                actual = runner.sql_runner(run.project_id, snapshot, EVERYTHING, stop=control.stop)(
-                    base, sql
-                )
-                # This is a raw SQL projection. The displayed result may have names
-                # inserted after execution; its roles cannot describe the new rows.
-                actual_schema = None
-            except Exception:
-                control.check()
+        run_sql = runner.sql_runner(run.project_id, snapshot, EVERYTHING, stop=control.stop)
+        try:
+            again = runs_again(answer, snapshot, run_sql, runner._reference_day())
+            whole = whole_rows(answer, again)
+        except Exception:
+            whole = None
+            control.check()
+        if whole is not None:
+            # This is a raw SQL projection. The displayed result may have names
+            # inserted after execution; its roles cannot describe the new rows.
+            actual, actual_schema = whole, None
 
     def judged(check: EvaluationCheck, question: str, response: Answer) -> tuple[float, str]:
         control.check(MODEL_SECONDS)

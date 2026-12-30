@@ -6,14 +6,14 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from adapters.warehouse.athena import run_query
+from adapters.warehouse.athena import hand_over, run_query
 from adapters.warehouse.profile import profile_table
 from adapters.warehouse.source_access import session_for
 from application.analysis.analysis import QueryFactory, ScopedQuery, Stop
 from application.projects.source_access import target_for
 from application.projects.source_store import Source
 from application.settings import get_settings
-from core.analysis.athena import QUERY_TIMEOUT_S, QueryFailed, QueryResult
+from core.analysis.athena import QUERY_TIMEOUT_S, QueryFailed, QueryResult, RowTaker
 from core.analysis.profile import ScanMeter, TableProfile
 from core.sources.catalog import Table
 from core.stopping import Cancelled
@@ -67,23 +67,26 @@ def source_query(
     policy: str | None = None,
     stop: Stop | None = None,
     timeout_s: float | None = None,
+    rows: RowTaker | None = None,
 ) -> Callable[[str], QueryResult]:
     """`policy`: the session policy a scoped person's queries are held to by the engine
-    (core.sources.scope_policy). `stop`: the question it runs for (QueryFactory)."""
+    (core.sources.scope_policy). `stop`: the question it runs for (QueryFactory). `rows`: who
+    is handed every row of the result as it is read; None: the first 50,000 are held and
+    returned."""
     session = _session(source, policy)
     target = target_for(source, get_settings())
+    within: dict[str, Any] = {
+        "timeout_s": QUERY_TIMEOUT_S if timeout_s is None else timeout_s,
+        "max_scanned_bytes": max_scanned_bytes,
+        "stopped": stop.requested if stop is not None else None,
+    }
 
     def query(sql: str) -> QueryResult:
         try:
-            result = run_query(
-                session,
-                target,
-                sql,
-                max_rows=50_000,
-                timeout_s=QUERY_TIMEOUT_S if timeout_s is None else timeout_s,
-                max_scanned_bytes=max_scanned_bytes,
-                stopped=stop.requested if stop is not None else None,
-            )
+            if rows is None:
+                result = run_query(session, target, sql, max_rows=50_000, **within)
+            else:
+                result = hand_over(session, target, sql, rows, **within)
         except (QueryFailed, Cancelled) as error:
             # Billed though it answered nothing: stopped at its cap, its time or by its
             # asker, or failed.
@@ -101,9 +104,15 @@ def in_time(asked: float | None) -> dict[str, float]:
     return {} if asked is None else {"timeout_s": min(max(1.0, asked), QUERY_TIMEOUT_S)}
 
 
-def capped_query(max_scanned_bytes: int) -> QueryFactory:
+def _handed(rows: RowTaker | None) -> dict[str, RowTaker]:
+    """Who a query's rows are handed to (source_query's `rows`); nothing when they are held."""
+    return {} if rows is None else {"rows": rows}
+
+
+def capped_query(max_scanned_bytes: int, rows: RowTaker | None = None) -> QueryFactory:
     """source_query that stops a query scanning past `max_scanned_bytes`: for the SQL
-    written at question time (an answer, SQL the model wrote, a measurement)."""
+    written at question time (an answer, SQL the model wrote, a measurement). `rows`: who is
+    handed its rows (an answer read whole)."""
 
     def factory(
         source: Source,
@@ -115,13 +124,18 @@ def capped_query(max_scanned_bytes: int) -> QueryFactory:
         timeout_s: float | None = None,
     ) -> Callable[[str], QueryResult]:
         return source_query(
-            source, consume, _within(max_scanned_bytes, asked), stop=stop, **in_time(timeout_s)
+            source,
+            consume,
+            _within(max_scanned_bytes, asked),
+            stop=stop,
+            **_handed(rows),
+            **in_time(timeout_s),
         )
 
     return factory
 
 
-def scoped_query(max_scanned_bytes: int) -> ScopedQuery:
+def scoped_query(max_scanned_bytes: int, rows: RowTaker | None = None) -> ScopedQuery:
     """capped_query's, held to `policy`."""
 
     def factory(
@@ -139,6 +153,7 @@ def scoped_query(max_scanned_bytes: int) -> ScopedQuery:
             _within(max_scanned_bytes, asked),
             policy=policy,
             stop=stop,
+            **_handed(rows),
             **in_time(timeout_s),
         )
 

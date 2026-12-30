@@ -1,5 +1,6 @@
-"""A question's answer started in the worker Lambda, a knowledge version loaded into the
-graph by its loader (application.questions.question_starters)."""
+"""A question's answer, its comparison and the file of its whole result started in the worker
+Lambda, a knowledge version loaded into the graph by its loader
+(application.questions.question_starters)."""
 
 import json
 from collections.abc import Callable
@@ -64,5 +65,20 @@ class LambdaQuestionStarter:
             InvocationType="Event",
             Payload=json.dumps(
                 {"action": "compare", "project_id": question.project_id, "question_id": question.id}
+            ),
+        )
+
+    def full_result(self, question: Question) -> None:
+        asked = question.full_result
+        self._lambda.invoke(
+            FunctionName=self._name,
+            InvocationType="Event",
+            Payload=json.dumps(
+                {
+                    "action": "full_result",
+                    "project_id": question.project_id,
+                    "question_id": question.id,
+                    "run": asked.id if asked is not None else "",
+                }
             ),
         )

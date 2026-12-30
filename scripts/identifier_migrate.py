@@ -160,7 +160,7 @@ def services() -> tuple[Settings, IdentifierMigrations]:
 def executor(settings: Settings) -> Callable[[KnowledgeSnapshot, BenchmarkCase, int], QueryResult]:
     from adapters.execution.deployed_runner import deployed_runner
     from adapters.warehouse.analysis import capped_query, scoped_query
-    from application.knowledge.evaluation_runner import sql_base
+    from application.knowledge.evaluation_results import sql_base
     from core.query.plan import compile_plan
 
     limit = 100 * 1024**3

@@ -4520,6 +4520,7 @@
      "questions"
     ],
     "summary": "Get Question",
+    "description": "The question as its asker may see it now: everything of its answer that is given to them\nis given by this reading (its whole result's file too: full_results.py).",
     "operationId": "get_question_projects__project_id__questions__question_id__get",
     "parameters": [
      {
@@ -4548,6 +4549,168 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/application__questions__question_store__Question"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/projects/{project_id}/questions/{question_id}/full-result": {
+   "post": {
+    "tags": [
+     "questions"
+    ],
+    "summary": "Ask Full Result",
+    "description": "Make the file of every row of an answer the screen cut, or give the one made within the\nhour: asked for twice, it is made once. Refused (409, why) where nothing proves that the\nanswer's SQL gives them all.",
+    "operationId": "ask_full_result_projects__project_id__questions__question_id__full_result_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "question_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Question Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FullResultInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FullResultState"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "questions"
+    ],
+    "summary": "Full Result State",
+    "description": "How the file is coming along, and once it is made, an address that downloads it for a few\nminutes. `none`: not asked for, or no longer given.",
+    "operationId": "full_result_state_projects__project_id__questions__question_id__full_result_get",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "question_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Question Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FullResultState"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "questions"
+    ],
+    "summary": "Stop Full Result",
+    "description": "Stop making it: its query is stopped with it. One made already is left as it is.",
+    "operationId": "stop_full_result_projects__project_id__questions__question_id__full_result_delete",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "question_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Question Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FullResultState"
         }
        }
       }
@@ -26221,6 +26384,165 @@
     ],
     "title": "FormSet",
     "description": "A person's words for one item in a language other than the knowledge's base one\n(forms.py): its label, description (a term's meaning) or synonyms there, written for\nthe item's base words as they are now. A field left out keeps what the form holds;\nall of them empty clears the form, for generation to write again. A generated form is\nnever written over it.\n\nNot replayed over a re-analysis: the form itself is carried with its item\n(forms.carried), and marked for review where the base words it was written for\nchanged; replayed, it would read as written for the new words."
+   },
+   "FullResult": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "running",
+       "ready",
+       "failed",
+       "cancelled"
+      ],
+      "title": "Status",
+      "default": "running"
+     },
+     "started_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Started At"
+     },
+     "begun": {
+      "type": "boolean",
+      "title": "Begun",
+      "default": false
+     },
+     "ended_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ended At"
+     },
+     "sql_sha256": {
+      "type": "string",
+      "title": "Sql Sha256"
+     },
+     "titles": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Titles",
+      "default": []
+     },
+     "within": {
+      "$ref": "#/components/schemas/AnsweredScope"
+     },
+     "rows": {
+      "type": "integer",
+      "title": "Rows",
+      "default": 0
+     },
+     "size_bytes": {
+      "type": "integer",
+      "title": "Size Bytes",
+      "default": 0
+     },
+     "billed_bytes": {
+      "type": "integer",
+      "title": "Billed Bytes",
+      "default": 0
+     },
+     "error": {
+      "type": "string",
+      "title": "Error",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "started_at",
+     "sql_sha256",
+     "within"
+    ],
+    "title": "FullResult",
+    "description": "Every row of an answer the screen cut, read again and left in a file for its asker\n(application.questions.full_result): one run of it at a time, and what it made, kept for a\nwhile. Never served, as the question's lease is not: its reader is told its state by a\nroute of its own, once they are seen to read the answer still."
+   },
+   "FullResultInput": {
+    "properties": {
+     "columns": {
+      "items": {
+       "type": "string",
+       "maxLength": 300
+      },
+      "type": "array",
+      "maxItems": 1000,
+      "title": "Columns",
+      "default": []
+     }
+    },
+    "type": "object",
+    "title": "FullResultInput"
+   },
+   "FullResultState": {
+    "properties": {
+     "status": {
+      "type": "string",
+      "enum": [
+       "none",
+       "running",
+       "ready",
+       "failed",
+       "cancelled"
+      ],
+      "title": "Status"
+     },
+     "rows": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rows"
+     },
+     "size_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Size Bytes"
+     },
+     "url": {
+      "type": "string",
+      "title": "Url",
+      "default": ""
+     },
+     "filename": {
+      "type": "string",
+      "title": "Filename",
+      "default": ""
+     },
+     "error": {
+      "type": "string",
+      "title": "Error",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "status"
+    ],
+    "title": "FullResultState",
+    "description": "What the one who asked is told of an answer's whole result."
    },
    "Funnel": {
     "properties": {

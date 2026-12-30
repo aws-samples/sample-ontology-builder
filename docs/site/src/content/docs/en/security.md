@@ -261,7 +261,7 @@ To show the meaning of a term, or the description of a table, a column or a metr
 
 ## Stored Answers after a Scope Narrows
 
-An answer stored before a member's scope narrowed may hold data the member may no longer see. The same is true of an answer made with a document that was granted then and is not now: its SQL computes the document's formula. So on every read of a stored question, the answer is checked against the member's scope and documents as they are now. This covers the question routes, conversation history, the answer stream, the steward's opening and the earlier turns that a follow-up reads.
+An answer stored before a member's scope narrowed may hold data the member may no longer see. The same is true of an answer made with a document that was granted then and is not now: its SQL computes the document's formula. So on every read of a stored question, the answer is checked against the member's scope and documents as they are now. This covers the question routes, conversation history, the answer stream, the steward's opening and the earlier turns that a follow-up reads. The file of an answer's full result goes the same way: its query runs with what the asker may read at that moment, and its address, valid for 5 minutes, is given after the same check and only within the scope the file was made in.
 
 | Stored answer | What the member gets |
 |---|---|
@@ -396,7 +396,7 @@ This section lists where the install stores data, and the protection and retenti
 | Store | Protection | Retention |
 |---|---|---|
 | DynamoDB tables (project data, MCP authorization) | Point-in-time recovery, deletion protection, retained on stack deletion | MCP authorization items that carry an expiry time (`expires_at`) are removed by TTL. The stack sets no TTL on the project data table |
-| Artifacts bucket (captured catalogs, analysis results, knowledge, the body of a large answer) | Versioned, retained on stack deletion | No lifecycle rule, so old versions are kept |
+| Artifacts bucket (captured catalogs, analysis results, knowledge, the body of a large answer, the file of an answer's full result) | Versioned, retained on stack deletion | No lifecycle rule, so old versions are kept. The file of a full result loses every version when it is made again and when its conversation or project is deleted |
 | Data lake bucket (uploads and the tables made from them) | Versioned, retained on stack deletion | `uploads/` and `json-prepared/` expire after 7 days, their old versions after 30 days and 1 day. No rule covers the other prefixes, so their old versions are kept |
 | Documents bucket | Versioned, retained on stack deletion | Old versions expire after 30 days. A document a person deletes loses every version at once |
 | Copies bucket (warehouses copied once into the install's account) | Not versioned, bucket owner enforced (ACLs disabled), retained on stack deletion | Removed by an operator command |

@@ -12,12 +12,13 @@ import boto3
 from botocore.exceptions import ClientError
 
 from adapters.persistence.agent_store import request_key
-from adapters.persistence.question_store import DynamoConversationRepository, question_folder
+from adapters.persistence.question_store import DynamoConversationRepository
 from application.questions.agent_models import AgentTurn
 from application.questions.conversation_deletion import (
     ConversationChanged,
     DeletedConversation,
 )
+from application.questions.question_store import question_folder
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {"DynamoConversationDeletions": ("api",)}
