@@ -66,3 +66,59 @@ def test_the_check_sees_a_lazy_import_inside_a_function(tmp_path):
     module = tmp_path / "m.py"
     module.write_text("def f():\n    from knoria_api.app import create_app\n")
     assert imports(module) == [(2, "knoria_api.app")]
+
+
+def defined_twice(tree: ast.Module) -> list[tuple[str, int, int]]:
+    """The functions and classes a module, or a class in it, defines twice under one name:
+    (name, first line, second line). An overload and a property's setter are said to be."""
+    found = []
+    for scope in ast.walk(tree):
+        if not isinstance(scope, ast.Module | ast.ClassDef):
+            continue
+        lines: dict[str, int] = {}
+        for node in scope.body:
+            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                continue
+            marks = [ast.unparse(mark).split("(")[0] for mark in node.decorator_list]
+            if any(m.endswith(("overload", ".setter", ".deleter", ".register")) for m in marks):
+                continue
+            if node.name in lines:
+                found.append((node.name, lines[node.name], node.lineno))
+            lines[node.name] = node.lineno
+    return found
+
+
+def test_no_name_is_defined_twice():
+    """The later takes the earlier's place in silence, for everything that calls either: a
+    worker's queue was handed another action's reader so. A test defined twice is never run."""
+    paths = sorted([*PACKAGES.rglob("*.py"), *(PACKAGES.parent / "scripts").rglob("*.py")])
+    paths = [p for p in paths if not {"node_modules", ".venv"} & set(p.parts)]
+    assert len(paths) > 100  # the sources were read
+    twice = [
+        f"{path.relative_to(PACKAGES.parent)}:{second} defines {name} again (line {first})"
+        for path in paths
+        for name, first, second in defined_twice(ast.parse(path.read_text(encoding="utf-8")))
+    ]
+    assert twice == []
+
+
+def test_the_check_sees_a_name_defined_twice():
+    source = """
+@cache
+def turns(): return 1
+@cache
+def turns(): return 2
+class Shape:
+    @property
+    def side(self): ...
+    @side.setter
+    def side(self, to): ...
+    def area(self): ...
+    def area(self): ...
+@overload
+def read(a: int): ...
+@overload
+def read(a: str): ...
+def read(a): ...
+"""
+    assert defined_twice(ast.parse(source)) == [("turns", 3, 5), ("area", 11, 12)]
