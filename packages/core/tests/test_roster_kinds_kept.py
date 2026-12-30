@@ -29,6 +29,7 @@ from core.query.roster_kinds import (
     only_fewer,
     told_apart,
 )
+from core.query.rules_unheld import RULE_UNHELD
 from core.query.spec import (
     Condition,
     Dimension,
@@ -39,6 +40,7 @@ from core.query.spec import (
     Unlisted,
 )
 from core.query.spec_forms import _read_through, dimension_of, grain_of
+from core.query.whole_list import as_written
 from core.untrusted import BLOCK
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -68,6 +70,7 @@ from test_roster_kinds import (
     staff_table,
     stands,
 )
+from test_whole_list import said as listed_as
 from test_whole_list import used
 
 D = date
@@ -492,24 +495,23 @@ def test_kinds_are_left_out_by_the_column_an_answer_names():
 
 
 @pytest.mark.parametrize(
-    ("question", "told", "by", "rule"),
+    ("question", "told", "by", "rule", "taken"),
     [
-        ("운전원별 배송", None, [], None),
-        ("배송 건수", [{"term": "담당", "meaning": "운전원"}], [], None),
-        ("배송 건수", None, ["운전원"], None),
-        ("배송 건수", None, [], "표에는 운전원을 싣는다."),
-        ("배송 건수", None, ["사람"], "표에는 모두 싣는다."),
+        ("운전원별 배송", None, [], None, True),
+        ("배송 건수", [{"term": "담당", "meaning": "운전원"}], [], None, True),
+        ("배송 건수", None, ["운전원"], None, True),
+        ("배송 건수", None, [], "표에는 운전원을 싣는다.", True),
+        ("배송 건수", None, ["사람"], "표에는 모두 싣는다.", False),
     ],
 )
-def test_the_word_of_the_things_is_one_that_was_read(question, told, by, rule):
-    """It is one of the question's, of what was told, of the table's or of a rule's: none other
-    says who the table is of. What the reading took is told."""
-    said = [text for text in (question, *by, rule, *map(str, told or [])) if text]
+def test_the_word_of_the_things_is_one_that_was_read(question, told, by, rule, taken):
+    """Of the question, of what was told, of the table or of a rule: a word of none of them is no
+    reading of who the table is of. What the reading took is told all the same."""
     model = Reader(spec(), kinds={"called": "운전원", "column": 1, "left_out": ["O"]})
     left, spent = roster_kinds.read_kinds(
         model, "m", question, told, ruled(rule) if rule else KNOWN, roster_of(), by, [], [SHORT]
     )
-    assert (left is not None) == any("운전원" in text for text in said)
+    assert (left is not None) == taken
     assert (spent["input"], spent["output"]) == (100, 10)
 
 
@@ -626,6 +628,13 @@ def test_the_mark_makes_no_other_question_of_a_breakdown():
     assert grain_of(BY_NAME) != grain_of(ROLE)
 
 
+def test_its_writer_is_not_shown_the_mark_of_one_breakdown_among_others():
+    """Shown it, a writer would write it, or take a table of the drivers for the whole staff's."""
+    mark = {"unlisted": Unlisted(column="role", values=["OF"])}
+    shown = as_written(spec(dimensions=[ROLE, EVERY.model_copy(update=mark)]))
+    assert shown == spec(dimensions=[ROLE, EVERY])
+
+
 @pytest.mark.parametrize(
     "of",
     [
@@ -655,3 +664,34 @@ def test_a_rule_is_read_beside_what_was_measured():
     model = Reader(spec())
     asked(model)
     assert "rules" not in sent(model) and sent(model)["register"]["about"]
+
+
+def test_two_tables_that_name_the_things_are_each_said_by_their_own_column():
+    """Who drove and who repaired: the answer says where a thing left out was looked for."""
+    fixes = runs_table("x.fixes", "정비")
+    named = {"label": "정비사"}
+    own = [c.model_copy(update=named) if c.name == "driver_id" else c for c in fixes.columns]
+    fixes = fixes.model_copy(update={"columns": own})
+    fixed = join("x.fixes", "x.staff", ("driver_id", "staff_id"))
+    known = snapshot([staff_table(), runs_table(), fixes], [DROVE, fixed])
+    repaired = Measure(table="x.fixes", aggregation="count", label="정비 건수")
+    rows = {**ROWS, "x.fixes": [("f1", "d1", "o1", D(2026, 3, 5), "north", 1.0)]}
+    found, _ = asked(Reader(spec([COUNT, repaired])), known, rows=rows)
+    told = note_of(found).params
+    assert (told["counted"], told["reference"]) == ("배송, 정비", "기사, 정비사")
+
+
+def test_a_rule_that_lists_only_some_is_told_to_the_path_after():
+    """A table a document narrows is not answered without its words, by a figure for everyone."""
+    some = "기사별 표에는 이번 달에 배송한 기사만 싣는다."
+    model = Reader(spec(dimensions=[BY_NAME]), listing=listed_as(only=["이번 달에 배송한 기사만"]))
+    found, _ = asked(model, ruled(some))
+    assert found.status == "not_answerable" and some in (found.message or "")
+    assert model.kinds_read == [] and [f.code for f in found.fallthrough] == [RULE_UNHELD]
+
+
+def test_what_is_measured_and_read_is_told_among_the_answers_own_steps():
+    """The time of a query and of a reading is the answer's, by the names its other ones have."""
+    plain, _ = asked(Reader(spec(dimensions=[BY_NAME])))
+    found, ran = asked(Reader(spec()))
+    assert len(ran) == 3 and {*found.elapsed_ms} == {*plain.elapsed_ms}
