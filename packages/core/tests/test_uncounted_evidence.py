@@ -3,6 +3,7 @@ of every figure (core.query.uncounted_evidence): which rows each calculation rea
 counts, and whether those and the rule leave out the same ones. A made-up survey, its queries run
 on DuckDB."""
 
+from collections.abc import Collection, Sequence
 from datetime import date
 from typing import Any
 
@@ -17,7 +18,14 @@ from core.query import uncounted_evidence as module
 from core.query.document_uncounted import Counted, RowsOut
 from core.query.held import HeldDefinition
 from core.query.spec import Condition, ConditionTree
-from core.query.uncounted_evidence import Carried, carried, read_out, read_with, waited_for
+from core.query.uncounted_evidence import (
+    Carried,
+    Carrying,
+    carried,
+    read_out,
+    read_with,
+    waiting,
+)
 
 DESKS, SHEETS, MARKS, PAIRS = "svy.desks", "svy.sheets", "svy.marks", "svy.pairs"
 FIRST = join(PAIRS, SHEETS, ("first_id", "sheet_id"))
@@ -93,17 +101,26 @@ EVERY = held("Every sheet", measure())
 BLANKS = held("Blanks", measure(SHEETS, state("X", op="=")))
 
 
-def carry(*of: HeldDefinition, view: KnowledgeSnapshot = SURVEY) -> Carried | None:
-    return carried(view, [(d.term, d) for d in of], OUT)
+def carry(
+    *of: HeldDefinition, view: KnowledgeSnapshot = SURVEY, told: Sequence[HeldDefinition] = ()
+) -> Carried | None:
+    """What calculations hold of the rows, those of `told` having been told which they are."""
+    every = [*(Carrying(d.term, d) for d in of), *(Carrying(d.term, d, True) for d in told)]
+    return carried(view, every, OUT)
 
 
 # ---- the calculations read with a rule -----------------------------------------------------
 
 
 def definition(
-    of: HeldDefinition | None, *rules: RuleLeft, document: str = "d", word: str = ""
+    of: HeldDefinition | None,
+    *rules: RuleLeft,
+    document: str = "d",
+    word: str = "",
+    told: list[RuleLeft] | None = None,
 ) -> DocumentDefinition:
-    read = ReadCalculation(held=of.model_dump(mode="json") if of else None, in_it=[*rules])
+    held = of.model_dump(mode="json") if of else None
+    read = ReadCalculation(held=held, in_it=[*rules], rows_told=told)
     word = word or (of.term if of else "w")
     return DocumentDefinition(word=word, meaning="m", document_id=document, calculation=read)
 
@@ -121,9 +138,39 @@ def test_the_calculations_that_carry_the_statement_out_are_each_taken_once():
         definition(None, ours),
         DocumentDefinition(word="never read", meaning="m", document_id="d"),
     ]
-    assert read_with(given, "d", SAID) == [("Answers", ANSWERS), ("Pages", PAGES)]
-    assert [word for word, _ in read_with(given, "e", SAID)] == ["Pages", "Done", "Score"]
+    assert read_with(given, "d", SAID) == [Carrying("Answers", ANSWERS), Carrying("Pages", PAGES)]
+    assert [one.word for one in read_with(given, "e", SAID)] == ["Pages", "Done", "Score"]
     assert read_with(given, "g", SAID) == []
+
+
+def test_which_of_them_were_told_the_rule_s_rows_is_known_of_each_rule_by_itself():
+    ours, other = RuleLeft(says=SAID), RuleLeft(says="Trial sheets are thrown away.")
+    spaced = RuleLeft(says=f" {SAID.upper()}  ")
+    given = [
+        definition(ANSWERS, ours, other, told=[spaced]),
+        definition(PAGES, ours, other, told=[other]),  # told of the other rule alone
+        definition(DONE, ours),
+        # Another document's: it was told what that one says.
+        definition(SCORE, RuleLeft(says=SAID, of=["e"]), told=[RuleLeft(says=SAID, of=["e"])]),
+    ]
+
+    def told(document: str, says: str, to: Collection[str] = ()) -> dict[str, bool]:
+        return {one.word: one.told for one in read_with(given, document, says, to)}
+
+    assert told("d", SAID) == {"Answers": True, "Pages": False, "Done": False}
+    assert told("d", other.says) == {"Answers": False, "Pages": True}
+    assert told("e", SAID) == {"Score": True}
+    # One that waited for the rows was told them, where what it holds does not say; not where it
+    # was read without them since, as what else the documents say answered what it asked.
+    waited = [left_open(ours, word=word) for word in ("Pages", "Done")]
+    to = waiting(waited, "d", SAID)
+    assert told("d", SAID, to) == {"Answers": True, "Pages": False, "Done": True}
+    given[2] = definition(DONE, ours, told=[])
+    assert len(to) == 2 and told("d", SAID, to)["Done"] is False
+    # Of two statements of one word, what one of them was told the calculation was.
+    twice = [definition(DONE, ours), definition(DONE, ours, told=[ours])]
+    for each in (twice, twice[::-1]):
+        assert read_with(each, "d", SAID) == [Carrying("Done", DONE, True)]
 
 
 def left_open(*rules: RuleLeft, why: str = "open", **more: Any) -> DocumentDefinition:
@@ -133,12 +180,19 @@ def left_open(*rules: RuleLeft, why: str = "open", **more: Any) -> DocumentDefin
     return given.model_copy(update={"calculation": asks})
 
 
-def test_a_rule_is_waited_for_by_a_definition_it_rules_that_was_left_open():
+def test_a_rule_is_waited_for_by_each_definition_it_rules_that_was_left_open():
     ours, theirs = RuleLeft(says=f" {SAID.upper()} "), RuleLeft(says=SAID, of=["e"])
-    assert waited_for([definition(ANSWERS, ours), left_open(ours)], "d", SAID)
+    [one] = waiting([definition(ANSWERS, ours), left_open(ours)], "d", SAID)
+    # Known by what its document says of its word, under whatever id it is registered.
+    again = left_open(ours).model_copy(update={"candidate_id": "c9"})
+    assert waiting([again], "d", SAID) == {one}
+    more = [again, left_open(ours, word="v"), again.model_copy(update={"meaning": "n"})]
+    # And another document that defines the word in the same words is another definition.
+    more.append(left_open(RuleLeft(says=SAID, of=["d"]), document="e"))
+    assert len(waiting(more, "d", SAID)) == 4
     # Another document's rule is that one's.
-    assert waited_for([left_open(theirs)], "e", SAID)
-    assert not waited_for([left_open(theirs)], "d", SAID)
+    assert waiting([left_open(theirs)], "e", SAID)
+    assert not waiting([left_open(theirs)], "d", SAID)
     held_or_not = [
         definition(ANSWERS, ours),
         left_open(ours, why="readings_apart"),
@@ -146,7 +200,7 @@ def test_a_rule_is_waited_for_by_a_definition_it_rules_that_was_left_open():
         left_open(),
         DocumentDefinition(word="never read", meaning="m", document_id="d"),
     ]
-    assert not waited_for(held_or_not, "d", SAID)
+    assert not waiting(held_or_not, "d", SAID)
 
 
 def test_a_number_of_each_row_and_the_names_of_some_count_no_rows():
@@ -156,7 +210,7 @@ def test_a_number_of_each_row_and_the_names_of_some_count_no_rows():
     kept = held("An answer", kind="condition", condition=state("D", "P").model_dump(mode="json"))
     rule = RuleLeft(says=SAID)
     given = [definition(x, rule) for x in (figure, classes, kept)]
-    assert read_with(given, "d", SAID) == [("An answer", kept)]
+    assert read_with(given, "d", SAID) == [Carrying("An answer", kept)]
 
 
 # ---- what they hold of the rows -----------------------------------------------------------------
@@ -188,6 +242,23 @@ def test_one_that_counts_the_rows_whatever_they_are_takes_the_rule_for_another()
     high = Condition(table=MARKS, column="score", op=">", value="5", via=[])
     either = ConditionTree(any_of=[state("D"), high])
     assert carry(ANSWERS, held("Either", measure(SHEETS, either))) is None
+
+
+def test_what_was_told_the_rows_is_no_word_for_the_rule_and_tells_which_tables_it_is_of():
+    nothing = Carried(by=(), tables=(), own=(), whole=())
+    assert carry() == carry(told=[ANSWERS, PAGES, SCORE]) == nothing
+    # Borne out by one that was not, it is of the tables that both count without those rows.
+    marks = Counted(table=MARKS)
+    found = carry(ANSWERS, told=[SCORE])
+    assert found is not None and found.by == ("Answers",)
+    assert found.tables == (Counted(table=SHEETS), marks) and found.own == (state("D", "P"),)
+    assert carry(ANSWERS) == found._replace(tables=(Counted(table=SHEETS),))
+    # Not of one that another counts whatever its rows are, told or not.
+    for one in ({"told": [MARKED, SCORE]}, {"told": [MARKED]}):
+        found = carry(ANSWERS, SCORE, **one)
+        assert found is not None and marks not in found.tables
+    # And one that counts the rule's own rows whatever they are takes it for another, told or not.
+    assert carry(ANSWERS, PAGES, told=[EVERY]) is None
 
 
 def test_the_rows_of_another_table_are_counted_without_them_where_every_calculation_says_so():
@@ -248,9 +319,10 @@ def told(
     asks: Asks | None = None,
     view: KnowledgeSnapshot = SURVEY,
     budget: int = 10**6,
+    by_rows: Sequence[HeldDefinition] = (),
     **more: Any,
 ) -> RowsOut:
-    found = carry(*of, view=view)
+    found = carry(*of, view=view, told=by_rows)
     assert found is not None
     asks = asks or Asks({SHEETS: rows}, view)
     return read_out(view, OUT, found, others, asks, budget, read_on=DAY, **more)
@@ -282,6 +354,24 @@ def test_a_row_no_calculation_counts_and_no_rule_leaves_out_speaks_against_it():
     # That a calculation leaves rows out by another column says nothing of the rule.
     long = Condition(table=SHEETS, column="pages", op=">", value="5")
     assert told(held("Long", measure(SHEETS, long, state("D", "P")))).borne_out
+
+
+def test_what_was_told_the_rows_hides_nothing_that_speaks_against_the_rule_and_may_do_so_itself():
+    """The document says that trial sheets are in no figure, and the rule was read to leave out the
+    blank ones too. Two that were told so leave out just what the rule does."""
+    by_rows = [
+        held(name, measure(SHEETS, ConditionTree(none_of=[OUT]))) for name in ("Reach", "Pace")
+    ]
+    in_words = held("Handed in", measure(SHEETS, ConditionTree(none_of=[state("T", op="=")])))
+    found = told(in_words, by_rows=by_rows)
+    assert (found.out, found.counted, found.borne_out) == (2, 1, False)
+    # What the others leave out for nothing said is not said by what was told: sheets on the way.
+    found = told(DONE, by_rows=by_rows)
+    assert (found.unsaid, found.borne_out) == (1, False)
+    # One that was told them and counts some of them all the same is against it too.
+    assert told(ANSWERS, PAGES, by_rows=by_rows).borne_out
+    found = told(ANSWERS, PAGES, by_rows=[in_words])
+    assert (found.counted, found.unsaid, found.borne_out) == (1, 0, False)
 
 
 def test_a_row_that_says_nothing_of_itself_is_none_the_rule_leaves_out():

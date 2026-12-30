@@ -124,6 +124,7 @@ COMPUTED = {
         ],
     },
     "grounds": ["zqx: it strikes these"],
+    "rows_told": [{"says": "zqx: these are in no figure"}],
     "written_with": {"Approval band": "0" * 16},
 }
 

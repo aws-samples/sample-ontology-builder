@@ -284,7 +284,7 @@ def published_copy(view: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDe
 
 
 def _computed(d: DocumentDefinition) -> object:
-    read = d.calculation.model_dump(mode="json", exclude={"pair"}) if d.calculation else None
+    read = d.calculation.decided_on() if d.calculation else None
     return d.document_id, d.word, d.meaning, d.formula, d.quotes, read
 
 

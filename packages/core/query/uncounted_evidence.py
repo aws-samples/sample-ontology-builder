@@ -15,6 +15,15 @@ document_uncounted):
   rule of the same document may leave a row out by the same column;
 - and there are such rows. Of a rule that leaves nothing out, nothing was told.
 
+A calculation left open for want of those rows is read again with what the rule was read to
+(Uncounted.told), and holds that for having been told it. Two that are told one misreading would
+bear it out: of a guide that leaves the trial tickets out and says that blank ones count, read to
+leave out both, the two figures told so were its proof, and every question left the blank ones out
+(2026-12-30 review). So what one was told (`Carrying.told`) is no word for the rule it was told
+of: it is none of the two or more, and no row is let pass for its leaving that out too. Where it
+counts some of those rows all the same it speaks against the rule, as any other does. And once
+others bear the rule out it tells, as they do, which tables that is of: that nobody told it.
+
 A calculation that is said to carry the rule out and counts the rows of its table whatever they
 are takes the rule for another thing: then nothing is known. A row of another table is no row of a
 figure where the row it belongs to is none (the visits of someone entered to try the system), and
@@ -26,15 +35,16 @@ called off) says, where a question reads it, that the question is of those very 
 """
 
 import math
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from datetime import date
 from typing import NamedTuple
 
 from core.analysis.athena import QueryFailed, QueryResult
 from core.documents.given_rules import plain
-from core.knowledge.document_definitions import DocumentDefinition
+from core.knowledge.document_definitions import DocumentDefinition, RuleLeft
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.read_budget import ReadBudget
 from core.knowledge.rows_alike import _comparison
 from core.query.document_calculation import alone
@@ -61,64 +71,94 @@ _SAMPLED = 0.05
 MOST_COLUMNS = 40
 
 
+class Carrying(NamedTuple):
+    """A calculation that carries a rule out, and the word it is of."""
+
+    word: str
+    held: HeldDefinition
+    # It was told which rows the rule was read to leave out (module doc).
+    told: bool = False
+
+
 class Carried(NamedTuple):
     """What the calculations read with a rule hold of the rows of its table."""
 
-    # Their words, each once, and the tables whose rows they count without those left out.
+    # The words of those that were not told its rows, each once, and the tables whose rows they
+    # all, told or not, count without those left out.
     by: tuple[str, ...]
     tables: tuple[Counted, ...]
-    # Of each place that counts such rows, what it holds of them by the rule's columns, and all
-    # it holds of them; what another one holds and more is not said again.
+    # Of each place that counts such rows, what one that was not told holds of them by the rule's
+    # columns, and all that any of them holds of them; what another one holds and more is not said
+    # again.
     own: tuple[Rows, ...]
     whole: tuple[Rows, ...]
 
 
-def _rules(d: DocumentDefinition, document_id: str, statement: str) -> bool:
-    """Whether a statement of a document, in plain letters, is a rule of what a definition was read
-    to."""
-    read = d.calculation
-    said_in = (
-        rule.of or [d.document_id]
-        for rule in (read.in_it if read is not None else ())
-        if plain(rule.says) == statement
+# What is held of a rule that nothing bears out: as before any of its rows were told.
+_NONE = Carried((), (), (), ())
+
+
+def _among(
+    rules: Iterable[RuleLeft], d: DocumentDefinition, document_id: str, statement: str
+) -> bool:
+    """Whether a statement of a document, in plain letters, is one of these rules of `d`."""
+    return any(
+        plain(rule.says) == statement and document_id in (rule.of or [d.document_id])
+        for rule in rules
     )
-    return any(document_id in of for of in said_in)
+
+
+def _known_by(d: DocumentDefinition) -> str:
+    """A definition by what its document says of its word: it is registered under an id drawn anew
+    each time."""
+    return fingerprint([d.document_id, d.word, d.meaning])[:16]
 
 
 def read_with(
-    definitions: Iterable[DocumentDefinition], document_id: str, says: str
-) -> list[tuple[str, HeldDefinition]]:
-    """The calculations that count rows and carry a statement of a document out, each once, with
-    the word each is of."""
+    definitions: Iterable[DocumentDefinition],
+    document_id: str,
+    says: str,
+    told_to: Collection[str] = (),
+) -> list[Carrying]:
+    """The calculations that count rows and carry a statement of a document out, each once.
+    `told_to`: the definitions that waited for its rows (`waiting`), which were told them unless
+    what is held of them says that it was read without."""
     statement = plain(says)
-    found: dict[str, tuple[str, HeldDefinition]] = {}
+    found: dict[str, Carrying] = {}
     for d in definitions:
         read = d.calculation
         if read is None or read.held is None or read.held.get("kind") not in _COUNTING:
             continue
-        if _rules(d, document_id, statement):
+        if _among(read.in_it, d, document_id, statement):
             held = HeldDefinition.model_validate(read.held)
-            found.setdefault(held.id, (d.word, held))
+            told = (
+                _known_by(d) in told_to
+                if read.rows_told is None
+                else _among(read.rows_told, d, document_id, statement)
+            )
+            one = found.setdefault(held.id, Carrying(d.word, held))
+            found[held.id] = one._replace(told=one.told or told)
     return list(found.values())
 
 
-def waited_for(definitions: Iterable[DocumentDefinition], document_id: str, says: str) -> bool:
-    """Whether a definition that a statement of a document rules is left open: which rows the
-    statement leaves out may be what it asks."""
+def waiting(definitions: Iterable[DocumentDefinition], document_id: str, says: str) -> set[str]:
+    """The definitions left open that a statement of a document rules: which rows it leaves out
+    may be what they ask."""
     statement = plain(says)
-    return any(
-        d.calculation is not None
-        and d.calculation.why == "open"
-        and _rules(d, document_id, statement)
+    return {
+        _known_by(d)
         for d in definitions
-    )
+        if (read := d.calculation) is not None
+        and read.why == "open"
+        and _among(read.in_it, d, document_id, statement)
+    }
 
 
 def carried(
-    snapshot: KnowledgeSnapshot, calculations: Iterable[tuple[str, HeldDefinition]], out: Rows
+    snapshot: KnowledgeSnapshot, calculations: Iterable[Carrying], out: Rows
 ) -> Carried | None:
-    """What `calculations` (read_with) hold of the rows a rule leaves out (`out`). None where one
-    of them counts the rows of that table whatever they are."""
+    """What `calculations` (read_with) hold of the rows a rule leaves out (`out`): nothing where
+    each was told them. None where one counts the rows of that table whatever they are."""
     relations = Relations(snapshot)
     metrics = {m.id: m for m in snapshot.metrics}
     columns = set(condition_columns(out))
@@ -127,7 +167,7 @@ def carried(
     reached: dict[str, set[Relation | None]] = {}
     own: list[list[Rows]] = []
     whole: list[list[Rows]] = []
-    for word, held in calculations:
+    for word, held, told in calculations:
         for place in places(metrics, alone(held)):
             if place.kind == "picked":
                 continue
@@ -140,9 +180,12 @@ def carried(
                 return None
             reached.setdefault(place.table, set()).add(way if mine else None)
             if mine:
+                whole.append(said)
+            if mine and not told:
                 by.setdefault(plain(word), word)
                 own.append(mine)
-                whole.append(said)
+    if not by:
+        return _NONE
     tables = [
         Counted(table=t, via=[] if relations.by(t, table) == way else list(_shortest(way)))
         for t, ways in reached.items()

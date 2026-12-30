@@ -892,7 +892,12 @@ class CalculationReader:
                     found.append(RuleLeft(says=says, of=of, of_day=says in days))
                 return found
 
-            return {"in_it": told(inside), "not_in_it": told(left)}
+            beside: dict[str, Any] = {"in_it": told(inside), "not_in_it": told(left)}
+            if read.held is not None:
+                # It bears out the rules whose rows it was not told, and says which it was.
+                known = rows_of(its)
+                beside["rows_told"] = told({says for says, _ in its.kept.rows}) if known else None
+            return beside
 
         @cache
         def labelled_itself() -> set[Place]:
@@ -1100,17 +1105,21 @@ class CalculationReader:
                     found[at] = told
             return found
 
-        def with_rows(one: _Asked, its: _Ruled) -> _Ruled:
-            """The rules of one that is read with them (`told`) with the rows each leaves out."""
-            if not one.told:
-                return its
-            rows = {
+        def rows_of(its: _Ruled) -> dict[str, str]:
+            """The rows that each of the rules a definition is read with leaves out, by what the
+            rule says, where those were read."""
+            return {
                 rule.says: said
                 for rule, by in zip(its.rules, its.said_by, strict=True)
                 for at in by or [document]
                 if (said := rows_out().get(at, {}).get(rule.says)) is not None
             }
-            return its._replace(kept=its.kept._replace(rows=sorted(rows.items())))
+
+        def with_rows(one: _Asked, its: _Ruled) -> _Ruled:
+            """The rules of one that is read with them (`told`) with the rows each leaves out."""
+            if not one.told:
+                return its
+            return its._replace(kept=its.kept._replace(rows=sorted(rows_of(its).items())))
 
         def prepared(one: _Asked) -> ReadCalculation | None:
             """Finds the rules a definition is read with, and where what is read of all that is

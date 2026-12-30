@@ -780,6 +780,21 @@ def decision(view, d, policy):
     return ReviewedWeight(route=route, policy=policy, wordings=wordings(d))
 
 
+def test_a_decision_holds_whether_or_not_a_rule_s_rows_are_known_since():
+    """Which of its rules' rows it was told is known once those are read: nothing of it is other."""
+    from core.knowledge.document_definitions import RuleLeft
+    from core.query.calculation_review import _computed
+    from core.query.document_pairs import definition_basis
+
+    _, d = review_example()
+    was = definition_basis(d), _computed(d)
+    for told in ([], [RuleLeft(says="Spares are in no figure.")]):
+        d.calculation.rows_told = told
+        assert (definition_basis(d), _computed(d)) == was
+    d.calculation.grounds = ["Spares are in no figure.: items.spare = true"]
+    assert definition_basis(d) != was[0] and _computed(d) != was[1]
+
+
 def test_review_asks_about_weight_only_for_a_possible_repeated_pair():
     from core.query.calculation_review import questions
 

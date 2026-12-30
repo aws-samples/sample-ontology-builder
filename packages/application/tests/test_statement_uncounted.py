@@ -108,15 +108,21 @@ def filed(*every: bool) -> InMemoryDocumentFiles:
     return bear(InMemoryDocumentFiles(), *(every or (True, False)))
 
 
-def carries(*of: HeldDefinition, says: str = BLANK["en"], **more: Any) -> list[DocumentDefinition]:
-    """Definitions whose calculations carry a statement out."""
-    more = {"document_id": "d", **more}
+def carries(
+    *of: HeldDefinition, says: str = BLANK["en"], by_rows: bool | None = None, **more: Any
+) -> list[DocumentDefinition]:
+    """Definitions whose calculations carry a statement out; `by_rows`: whether they were told
+    which rows it leaves out, where they say."""
+    more, rule = {"document_id": "d", **more}, RuleLeft(says=says)
     return [
         DocumentDefinition(
             word=held.term,
             meaning="m",
             calculation=ReadCalculation(
-                held=held.model_dump(mode="json"), in_it=[RuleLeft(says=says)], rules_of={"d": 3}
+                held=held.model_dump(mode="json"),
+                in_it=[rule],
+                rows_told=None if by_rows is None else [rule] if by_rows else [],
+                rules_of={"d": 3},
             ),
             **more,
         )
@@ -299,7 +305,16 @@ def test_a_document_that_says_so_of_nothing_opens_nothing():
         assert read_of(filed(), None, no_query, view=view) is None
 
 
-@pytest.mark.parametrize("given", [[], TWO[:1], carries(ANSWERS, says="Another rule.") * 2])
+@pytest.mark.parametrize(
+    "given",
+    [
+        [],
+        TWO[:1],
+        carries(ANSWERS, says="Another rule.") * 2,
+        # Told its rows as they were read once: no word for it, and nothing waits for them.
+        TWO[:1] + carries(PAGES, SCORE, by_rows=True),
+    ],
+)
 def test_a_rule_fewer_than_two_calculations_carry_out_is_not_asked_of(
     given: list[DocumentDefinition],
 ):
@@ -407,23 +422,105 @@ def test_a_rule_that_a_definition_left_open_is_ruled_by_is_read_and_its_rows_are
     assert not is_left(files, given, book)
 
 
-def test_rows_told_once_are_told_on_until_what_is_held_by_them_bears_the_rule_out():
-    """However few of those left open are held then, by the rule or with nothing of it in them:
-    each is read with the rows again when its document is registered."""
+def test_rows_told_once_are_told_on_and_what_is_held_by_them_bears_nothing_out():
+    """However many of those left open are held then, by the rule or with nothing of it in them:
+    each is read with the rows again when its document is registered. As they waited for them they
+    were told them, though nothing kept of what they hold says so."""
     files = filed()
     first = read_of(files, Client(), Source(), definitions=opened("Answers", "Pages"))
-    assert first is not None and first.kept[0].told
-    for given, by in ((carries(ANSWERS), ["Answers"]), ([], [])):
+    assert first is not None and first.kept[0].told and len(first.kept[0].told_to) == 2
+    for given in (carries(ANSWERS), [], TWO, carries(ANSWERS, PAGES, by_rows=True)):
+        # As when they waited: nothing is asked, and nothing of it is other.
+        assert not is_left(files, given)
+        found = read_of(files, None, no_query, definitions=given)
+        assert found == first and not found.kept[0].upheld and found.kept[0].by == []
+        assert told(found, BOOK, given) == set()  # nothing waits for them now
+    # Two that were not told them bear it out, and it is told on: two others, or those that waited
+    # where they were read without them since.
+    for given in ([*TWO, *carries(DONE, SCORE)], carries(ANSWERS, PAGES, by_rows=False)):
         assert is_left(files, given)
         found = read_of(files, None, Source(), definitions=given)
-        assert found is not None and (found.kept[0].by, found.kept[0].told) == (by, True)
-        assert not found.kept[0].upheld and not is_left(files, given)
-        assert told(found, BOOK, given) == set()  # nothing waits for them now
-    found = read_of(files, None, Source(), definitions=TWO)
-    assert found is not None and found.kept[0].upheld and found.kept[0].told
+        assert found is not None and found.kept[0].upheld and found.kept[0].told
+        assert found.kept[0].by == [d.word for d in given[-2:]]
+        assert found.kept[0].told_to == first.kept[0].told_to
     # A rule nobody waited for is told to nobody.
     never = read_of(filed(), Client(), Source())
     assert told(never, BOOK, TWO) == told(None, BOOK, opened("Answers")) == set()
+    assert never is not None and never.kept[0].told_to == []
+
+
+# A rule that leaves the trial sheets out, and says that the blank ones count.
+TRIAL_ALONE = {
+    "en": (
+        "Only trial sheets are in none of our figures. Blank sheets are counted.",
+        "Only trial sheets are in none of our figures",
+    ),
+    "ko": (
+        "시험용 답안지만 모든 집계에서 뺀다. 빈 답안지는 센다.",
+        "시험용 답안지만 모든 집계에서 뺀다",
+    ),
+    "ja": (
+        "試験用の答案だけはどの集計にも入れない。白紙の答案は数える。",
+        "試験用の答案だけはどの集計にも入れない",
+    ),
+}
+
+
+@EACH_LANGUAGE
+def test_a_misreading_told_to_two_is_no_proof_of_itself(language: str):
+    """Both readers of the rule leave the blank sheets out too (2026-12-30 review)."""
+    says, quote = TRIAL_ALONE[language]
+    files, book = filed(True), analysis(says)
+    waits = opened("Answers", "Pages", says=says)
+    first = read_of(files, Client(out(1, quote, LEFT_OUT)), Source(), book, waits)
+    assert first is not None and told(first, book, waits) == {("s0", LEFT_OUT)}
+    # Those that waited, and one of another document that was told them when it was read.
+    later = carries(SCORE, says=says, by_rows=True, document_id="e")
+    later[0].calculation.in_it[0].of = later[0].calculation.rows_told[0].of = ["d"]
+    given = [*carries(ANSWERS, PAGES, says=says, by_rows=True), *later]
+    found = read_of(files, None, no_query, book, given)
+    assert found == first and not found.kept[0].upheld
+    # What the words alone were read to counts the blank ones: it is told to nobody then.
+    trial = {"table": SHEETS, "column": "state", "op": "=", "value": "T"}
+    words = {**ANSWERS.model_dump(mode="json"), "id": "doc:in", "term": "Handed in"}
+    counts = {"aggregation": "count", "table": SHEETS, "filters": [{"none_of": [trial]}]}
+    by_words = HeldDefinition.model_validate({**words, "measures": [{**counts, "label": "n"}]})
+    given += carries(by_words, says=says)
+    found = read_of(files, None, Source(), book, given)
+    assert found is not None and found.kept[0].by == ["Handed in"]
+    assert found.kept[0].data is not None and found.kept[0].data.counted == 1
+    assert not found.kept[0].upheld and not found.kept[0].told
+
+
+@EACH_LANGUAGE
+def test_a_rule_borne_out_by_others_is_of_the_tables_that_those_told_its_rows_count_too(
+    language: str,
+):
+    files, book = filed(), analysis(BLANK[language], OF_ONE[language])
+    says = BLANK[language]
+    own, waits = carries(ANSWERS, PAGES, says=says), opened("Score", says=says)
+    client = Client(out(1, IN_NONE[language], LEFT_OUT))
+    first = read_of(files, client, Source(), book, [*own, *waits])
+    assert first is not None and first.kept[0].upheld and first.kept[0].told
+    assert first.kept[0].tables == [Counted(table=SHEETS)]
+    given = [*own, *carries(SCORE, says=says, by_rows=True)]
+    found = read_of(files, None, Source(), book, given)
+    assert found is not None and found.kept[0].upheld and found.kept[0].by == ["Answers", "Pages"]
+    assert found.kept[0].tables == [Counted(table=SHEETS), Counted(table=MARKS)]
+
+
+@pytest.mark.parametrize("by_rows", [False, True])
+def test_a_rule_whose_rows_were_told_is_asked_of_again_with_other_tables(by_rows: bool):
+    """Nothing but what is held by them says it: they are to be told on, as it is read now."""
+    files = filed()
+    assert read_of(files, Client(), Source(), definitions=opened("Answers", "Pages"))
+    now = SURVEY.table(SHEETS).model_copy(update={"label": "Papers"})
+    tables = [now if t.id == SHEETS else t for t in SURVEY.tables]
+    view = SURVEY.model_copy(update={"tables": tables})
+    given, client = carries(ANSWERS, PAGES, by_rows=by_rows), Client()
+    assert is_left(files, given, view=view)
+    found = read_of(files, client, Source(), definitions=given, view=view)
+    assert len(client.asked) == READINGS and found is not None and found.kept[0].told
 
 
 @pytest.mark.parametrize("rows", [SHEET_ROWS[:3], SHEET_ROWS[3:], []])
@@ -462,9 +559,10 @@ def test_one_kept_before_its_words_were_is_read_again_where_a_definition_waits_f
     client = Client()
     again = read_of(files, client, Source(), definitions=given)
     assert again is not None and first is not None and len(client.asked) == READINGS
-    assert [x.model_copy(update={"on": ""}) for x in again.kept] == [
+    assert [x.model_copy(update={"on": "", "told_to": []}) for x in again.kept] == [
         x.model_copy(update={"on": ""}) for x in first.kept
     ]
+    assert [len(x.told_to) for x in again.kept] == [1]
     assert told(again, BOOK, given) == {("s0", LEFT_OUT)} and not is_left(files, given)
     # Read as another kind this time, nothing of it is kept.
     files.put_json(key, json.dumps(kept))
@@ -732,16 +830,20 @@ def test_the_rows_in_no_figure_are_read_after_the_calculations():
 
 
 @pytest.mark.parametrize("rows", [SHEET_ROWS, SHEET_ROWS[:3]])
-def test_what_waits_for_a_rule_s_rows_is_read_once_more_when_they_are_read(rows: list[tuple]):
-    """And held then, it bears the rule out. Of a rule the data has no such row of, it is not."""
+@pytest.mark.parametrize("own", [[], carries(DONE, SCORE)])
+def test_what_waits_for_a_rule_s_rows_is_read_once_more_when_they_are_read(
+    rows: list[tuple], own: list[DocumentDefinition]
+):
+    """And held then, it bears nothing out: what is held without them does. Of a rule the data has
+    no such row of, it is not."""
     done: list[str] = []
-    given = opened("Answers", "Pages")
+    given = [*own, *opened("Answers", "Pages")]
 
     class Waiting(Registry):
         def calculate(self, document: Document, calculations: Any) -> int:
             read = load_uncounted(pipeline.files, "p", "d", 3)
             if read is not None and read.kept[0].told:
-                given[:] = TWO
+                given[:] = [*own, *carries(ANSWERS, PAGES, by_rows=True)]
             return super().calculate(document, calculations)
 
     pipeline, _ = pipeline_of(Noting(done), Waiting(done, lambda: given), Source(rows))
@@ -751,7 +853,8 @@ def test_what_waits_for_a_rule_s_rows_is_read_once_more_when_they_are_read(rows:
     more = ["calculated d"] if has else []
     assert done == ["registered with calculations", "calculated d", *asked, *more]
     found = load_uncounted(pipeline.files, "p", "d", 3)
-    assert found is not None and (found.kept[0].upheld, found.kept[0].told) == (has, has)
+    assert found is not None and found.kept[0].by == [d.word for d in own]
+    assert (found.kept[0].upheld, found.kept[0].told) == (has and bool(own), has)
     # Told already, each is read once.
     done.clear()
     assert pipeline.bearings_round("p", "d") == {"document": "d", "more": False}
