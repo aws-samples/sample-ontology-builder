@@ -800,6 +800,23 @@ class Pipeline:
         reads.save()
         return {**published, "continue": False, "round": round_}
 
+    def _own_rows(self, run: AnalysisRun, snapshot: KnowledgeSnapshot) -> dict[str, list[str]]:
+        """Of each table of the run, by its id, the columns the link stage measured to name other
+        rows of it by its key (analysis/own_rows.py), as the interpretation was told of them."""
+        found = {}
+        for table in snapshot.tables:
+            if table.source_id != run.source_id:
+                continue
+            told = table_inputs.read(self.artifacts, run, "interpret", table.database, table.name)
+            named = [
+                h.column
+                for h in (told.held if told else [])
+                if h.alike and [h.key] == table.key_columns
+            ]
+            if named:
+                found[table.id] = named
+        return found
+
     def _references(
         self, run: AnalysisRun, snapshot: KnowledgeSnapshot, remaining_s: Callable[[], float]
     ) -> list[ReferenceReading]:
@@ -909,8 +926,9 @@ class Pipeline:
                 load_snapshot(self.artifacts, active_version) if active_version else None,
             )
             # A reference only the analysis's reading of a column names (a role's key of
-            # 1 to n, a manager in the same table): measured on the keys just verified.
-            fresh = measure_described_joins(fresh, query)
+            # 1 to n, a manager in the same table), or that the link stage measured a column
+            # to make to other rows of its table: measured on the keys just verified.
+            fresh = measure_described_joins(fresh, query, self._own_rows(run, fresh))
             # And one no rule finds in the words it is said in, read by a model: as the link
             # stage measured it.
             read = self._references(run, fresh, remaining_s)

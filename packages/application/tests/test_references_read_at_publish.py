@@ -29,6 +29,7 @@ from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableIn
 from core.analysis.link_relationships import LOW_CARDINALITY_PARENT
 from core.analysis.profile import PartitionPin
 from core.knowledge.reference_readings import read_references
+from core.query.subjects import names_another
 from core.sources.athena_glue import AthenaGlueConfig
 from core.sources.catalog import Catalog, Column, Table
 
@@ -330,6 +331,55 @@ def test_a_round_that_runs_out_among_the_columns_of_own_rows_is_gone_on_with(
         for h in table_inputs.read(company.artifacts, run, "interpret", "tpch", "parcel").held
     ]
     assert held == [("back_to", "tpch.site"), ("prv", "tpch.parcel")]
+
+
+def of_a_parcel_before(monkeypatch, role="identifier"):
+    """The parcels interpreted: which one a parcel was sent again in place of, said without a word
+    of the column that numbers them."""
+    parcels = {
+        "parcel_no": ("identifier", "Parcel number", "Number of the parcel."),
+        "prv": (role, "Earlier one", "The one sent before, where this was sent in its place."),
+        "back_to": MEANT["parcel"]["back_to"],
+        "whose": ("identifier", "Customer", "Who it was sent to."),
+    }
+    monkeypatch.setitem(MEANT, "parcel", parcels)
+
+
+def joined_to_itself(company, run, pipeline):
+    pipeline.publish({"project_id": "p", "run_id": run.id})
+    joins = company.newest()[1]
+    return joins.get(("parcel", ("prv", "parcel_no"), "parcel"))
+
+
+def test_a_publish_joins_the_rows_of_a_table_that_were_measured_to_name_others_of_it(
+    sent_again, monkeypatch
+):
+    of_a_parcel_before(monkeypatch)
+    company = Company(sent_again)
+    pipeline, run = company.analysed("first", Reader())
+    join = joined_to_itself(company, run, pipeline)
+    assert join is not None and (join.cardinality, join.parent_unique) == ("1:1", True)
+    # One in seventeen names another, and every one of these is found.
+    assert join.coverage == pytest.approx(52 / 900, abs=0.001) and not join.inner_safe
+    # The one relation of the parcels with themselves tells which of them another names.
+    snapshot = load_snapshot(company.artifacts, company.knowledge.list("p")[-1])
+    [parcel] = [t for t in snapshot.tables if t.name == "parcel"]
+    assert names_another(snapshot, parcel) == ("prv", "parcel_no")
+
+
+def test_what_was_measured_joins_nothing_the_interpretation_reads_as_another_thing(
+    sent_again, monkeypatch
+):
+    """Read as a figure or a code, and not as naming anything: its values are those of keys as any
+    count of them may be. Nor where nothing was measured."""
+    of_a_parcel_before(monkeypatch, role="measure")
+    company = Company(sent_again)
+    pipeline, run = company.analysed("first", Reader())
+    assert joined_to_itself(company, run, pipeline) is None
+    of_a_parcel_before(monkeypatch)
+    company = Company(sent_again)
+    pipeline, run = company.analysed("first", None)
+    assert joined_to_itself(company, run, pipeline) is None
 
 
 def test_with_no_reader_the_columns_wait_for_a_person_as_they_did(lake):

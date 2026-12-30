@@ -62,6 +62,9 @@ export default {
   },
   thing: {
     comes_to: '같은 {{subject}}의 {{when}}{{other}}에서 {{figure}} {{op}} {{value}}',
+    naming: '{{column}}(으)로 이 행을 가리키는 {{other}}에서 {{figure}} {{op}} {{value}}',
+    naming_of:
+      '{{column}}(으)로 이 행이 딸린 행을 가리키는 {{other}}에서 {{figure}} {{op}} {{value}}',
     same_day: '같은 날 ',
     same_week: '같은 주 ',
     same_month: '같은 달 ',
@@ -111,6 +114,9 @@ export default {
     labels: '{{dimension}}: 행마다 처음 맞는 조건의 이름표로 나눴습니다: {{branches}}.',
     date_part: '{{dimension}}: {{column}} 값으로 나눴습니다.',
     elsewhere: '{{label}}: {{other}}에 행이 있는 대상과 없는 대상으로 나눴습니다.',
+    named:
+      '{{label}}: 다른 {{table}} 행이 {{column}}(으)로 가리키는 행과 그렇지 않은 행으로 나눴습니다.',
+    named_of: '{{label}}: 딸린 {{table}} 행을 다른 행이 {{column}}(으)로 가리키는지로 나눴습니다.',
     other_identifier:
       '{{label}}: {{other}}(으)로 구분되는 행이라 이 식별자의 이름을 찾을 수 없어 비워 두었습니다.',
     lookback_only:
@@ -146,6 +152,11 @@ export default {
   presence: {
     has: '{{measure}}: {{other}}에{{later}} 행이 있는 대상만 셌습니다.',
     lacks: '{{measure}}: {{other}}에{{later}} 행이 없는 대상만 셌습니다.',
+    named: '{{measure}}: 다른 {{table}} 행이 {{column}}(으)로 가리키는 행만 셌습니다.',
+    unnamed: '{{measure}}: 다른 {{table}} 행이 {{column}}(으)로 가리키는 행은 뺐습니다.',
+    named_of: '{{measure}}: 다른 행이 {{column}}(으)로 가리키는 {{table}} 행에 딸린 행만 셌습니다.',
+    unnamed_of:
+      '{{measure}}: 다른 행이 {{column}}(으)로 가리키는 {{table}} 행에 딸린 행은 뺐습니다.',
   },
   measure: {
     when_missing:
@@ -268,6 +279,11 @@ export default {
       '{{other}}의 다음 기간은 {{end}}까지인데 데이터가 {{newest}}까지만 있어, 돌아온 대상이 적게 잡힐 수 있습니다.',
     within: '{{other}}의 행은 질문 기간({{start}}~{{end}}) 안의 것만 봤습니다.',
     ever: '{{other}}의 행은 기간과 상관없이 모두 봤습니다.',
+    named: '다른 행이 {{column}}(으)로 가리키는 {{table}} 행만 셌습니다.',
+    unnamed: '다른 행이 {{column}}(으)로 가리키는 {{table}} 행은 뺐습니다.',
+    named_of: '다른 행이 {{column}}(으)로 가리키는 {{table}} 행에 딸린 행만 셌습니다.',
+    unnamed_of: '다른 행이 {{column}}(으)로 가리키는 {{table}} 행에 딸린 행은 뺐습니다.',
+    naming_ever: '가리키는 {{other}} 행은 기간과 상관없이 모두 봤습니다.',
     own_days:
       '{{other}}의 행에는 질문 기간을 걸지 않고, 따로 정한 {{dates}} 조건에 맞는 것만 봤습니다.',
     latest: '{{other}}의 행은 기간을 지정하지 않아 최신 데이터({{latest}})만 봤습니다.',

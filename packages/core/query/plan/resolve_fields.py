@@ -45,6 +45,7 @@ from core.query.plan.bound import (
     BoundColumn,
     BoundComing,
     BoundCompare,
+    BoundCompared,
     BoundCondition,
     BoundDerived,
     BoundDimension,
@@ -98,6 +99,7 @@ from core.query.plan.expression import (
     apart_from_time,
     as_given,
     bound_expression,
+    columns_compared,
     columns_of,
     condition_columns,
     exact,
@@ -148,6 +150,7 @@ from core.query.spec import (
     SPREADS,
     Between,
     ColumnRef,
+    ColumnsCompared,
     Condition,
     ConditionTree,
     Derived,
@@ -178,6 +181,7 @@ from core.query.subjects import (
     counted_columns,
     figures_columns,
     named_apart,
+    names_another,
     own_key,
     own_rows_ask_nothing,
     tie,
@@ -1965,21 +1969,26 @@ def rows_in(
     subject = _table(snapshot, r.subject) if r.subject else None
     figures = frozenset(() if of_a_thing else figures_columns(snapshot, spec))
     broken_down_by = frozenset(() if of_a_thing else breakdown_columns(spec, counted))
-    among_its_own = None
-    if counted == other.id and (subject is None or subject.id == counted):
-        stated = subject is not None
-        among_its_own = _whose_own(snapshot, other, figures, broken_down_by, stated=stated)
-    if subject is not None:
-        subject_id = subject.id
-    elif among_its_own is not None:
-        subject_id = among_its_own.entity
-    else:
-        subject_id = _subject_of(snapshot, counted, other.id, figures | broken_down_by)
     dated = bool(r.date) or r.start_days is not None or r.end_days is not None
     # Its own rows of days of their own, or of what they come to, ask something of each
     # subject (definition table rows_in.own): those on that day, those whose rows come to so much.
     asks = dated or r.period is not None or r.having is not None
-    if own_rows_ask_nothing(counted, other.id, subject_id, asks):
+    among_its_own = None
+    of_itself = subject is None or subject.id == other.id
+    naming = _naming(snapshot, other, counted, r) if of_itself and not asks else None
+    if naming is not None:
+        subject_id = other.id
+        # Whether a row was ever named is asked of every row that may name it.
+        r = r.model_copy(update={"within": "ever"})
+    elif counted == other.id and of_itself:
+        stated = subject is not None
+        among_its_own = _whose_own(snapshot, other, figures, broken_down_by, stated=stated)
+        subject_id = among_its_own.entity
+    elif subject is not None:
+        subject_id = subject.id
+    else:
+        subject_id = _subject_of(snapshot, counted, other.id, figures | broken_down_by)
+    if naming is None and own_rows_ask_nothing(counted, other.id, subject_id, asks):
         raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
     followed: list[OneOf] = []
     # Whose each of the other rows is, where the row it belongs to says it (rows_in.made).
@@ -1996,7 +2005,11 @@ def rows_in(
         [(own, key)] = join.pairs
         return [own], [key]
 
-    if among_its_own is not None and among_its_own.columns:
+    if naming is not None:
+        theirs, its = ([column] for column in naming)
+        # The counted row, or the row of that table it belongs to: the slip a line is of.
+        mine, keys = (its, its) if counted == other.id else tied(counted)
+    elif among_its_own is not None and among_its_own.columns:
         # Its own rows, one of a later period (a retention) or what they come to, by who each is
         # of (definition table rows_in.own).
         mine = theirs = keys = its = [*among_its_own.columns]
@@ -2080,8 +2093,41 @@ def rows_in(
         period=own_period,
         having=having,
         followed=tuple(dict.fromkeys(followed)),
+        naming=_another(snapshot, other, *naming, source) if naming is not None else None,
     )
     return things_counted_there(bound)
+
+
+def _naming(
+    snapshot: KnowledgeSnapshot, table: TableKnowledge, counted: str, r: RowsIn
+) -> tuple[str, str] | None:
+    """The column by which rows of a table name others of it, and the key they name them by
+    (definition table rows_in.naming), where `r` asks which of them name the counted row, or the
+    row of that table it belongs to: said to be asked of the row itself; or, of the counted table's
+    own, of nobody and nothing of them, which every row's own would answer. A table some of whose
+    rows are never counted is not answered: whether one left out still says that another is
+    replaced, its rule does not. Nor is a row that belongs to one of a table whose rows name others
+    by no one relation: read as whether that one is there, every row would be left out."""
+    if r.subject is None and (counted != table.id or r.filters or r.kept):
+        return None
+    found = names_another(snapshot, table)
+    if found is not None and table_rules(snapshot, table):
+        raise Unsupported("plan.unplanned", field="rows_in")
+    itself = any(j.child_table == j.parent_table == table.id for j in snapshot.joins)
+    if found is None and itself and counted != table.id:
+        raise ResolveError("rows_in.tie", table=table.id, subject=table.id)
+    return found
+
+
+def _another(
+    snapshot: KnowledgeSnapshot, table: TableKnowledge, column: str, key: str, source: SpecPath
+) -> BoundCompared:
+    """That a row of the table that names one by `column` is another row than it: the first of a
+    chain may be written as naming itself, and nothing takes its place by that."""
+    named = ColumnRef(table=table.id, column=column)
+    own = ColumnRef(table=table.id, column=key)
+    asked = ColumnsCompared(column=named, op="!=", other=own)
+    return columns_compared(snapshot, table.id, asked, f"{source}.naming")
 
 
 def _of_another_date(

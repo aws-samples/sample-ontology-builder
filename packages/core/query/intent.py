@@ -20,7 +20,7 @@ from core.knowledge.semantics import (
     fills_shown,
     shows_dynamics,
 )
-from core.knowledge.sql import is_time
+from core.knowledge.sql import is_time, row_rules
 from core.prompts import text, without
 from core.query import kept_units
 from core.query.call_ended import CUT_OFF, ended, stopped
@@ -53,6 +53,7 @@ from core.query.rules_unheld import asked_of as asks_rules_unheld
 from core.query.second_look import Given, LookAgain
 from core.query.spec import AlsoAsked, QuerySpec
 from core.query.spec_edit import SpecEdit, edit_of
+from core.query.subjects import names_another
 from core.query.text_lists import read_as_lists
 from core.query.trim import Fitted, fit
 from core.query.uncounted_rows import as_written as rows_as_written
@@ -100,8 +101,9 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
     (times_in_a_row), the code sets' only where its catalog lists some, the defined
     concepts' only where a person defined one (defined_concepts), the held definitions' only
     where this conversation holds one whole (core.query.held), the concepts' only where a
-    column is of one (concept_columns), and those of the documents' rules code holds and of the
-    units it turns only where one is among those given (repeated_rows, kept_units)."""
+    column is of one (concept_columns), those of the documents' rules code holds and of the
+    units it turns only where one is among those given (repeated_rows, kept_units), and that of
+    rows that name others of their own table only where some do (names_own_rows)."""
     left_out = [
         *([] if shows_dynamics(snapshot) else ["query/intent/lifecycle"]),
         *([] if holds_dates(snapshot) else ["query/intent/date-parts"]),
@@ -123,7 +125,16 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
         sent += text("query/intent/kept-rules")
     if kept_units.carried(snapshot):
         sent += text("query/intent/given-units")
+    if names_own_rows(snapshot):
+        sent += text("query/intent/own-rows")
     return sent
+
+
+def names_own_rows(snapshot: KnowledgeSnapshot) -> bool:
+    """Whether the rows of some table name others of it, by one relation of the table with itself,
+    and a spec may ask which of them are named (definition table rows_in.naming)."""
+    named = [t for t in snapshot.tables if names_another(snapshot, t) is not None]
+    return any(not (r.own or r.inherited) for t in named for r in [row_rules(snapshot, t)])
 
 
 def holds_dates(snapshot: KnowledgeSnapshot) -> bool:

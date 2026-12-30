@@ -61,6 +61,19 @@ KNOWN_OF = (
     ("hut", "warden"),
     ("hut", "bunk", "first", "warden", "itself"),
 )
+# What the stays are known to refer to where the notes of them are asked of (of_a_note): whether
+# another stay was moved from a note's, by the one relation of the stays with themselves, by none
+# where there is none, or two of them.
+NOTED = (
+    ("notes", "itself"),
+    ("notes", "itself"),
+    ("hut", "notes", "itself"),
+    ("lodger", "notes", "itself"),
+    ("notes",),
+    ("hut", "notes"),
+    ("notes", "itself", "after"),
+)
+ONE_EACH = ("key", "unique", "event")  # a number that names one stay
 ASKS = ("having", "later", "own", "range", "nothing")
 PLACES = ("question", "figure", "breakdown", "condition")
 NAMES = ("lodger", "hut_id", "bunk_no", "first_id", "warden_id", "moved_from")
@@ -74,8 +87,8 @@ MONTHS = [
 ]
 
 
-def own_rows_world(c: Chooser, numbered: str) -> World:
-    known = c.pick(KNOWN_OF)
+def own_rows_world(c: Chooser, numbered: str, known: tuple[str, ...] | None = None) -> World:
+    known = known or c.pick(KNOWN_OF)
     features = {f"own.numbered.{numbered}", f"own.of.{'+'.join(known) or 'nobody'}"}
     huts = [(h, c.pick(["north", "south"])) for h in ("h1", "h2", "h3")]
     bunks = [(h, n, c.pick(["upper", "lower"])) for h, _ in huts for n in ("1", "2")]
@@ -179,6 +192,9 @@ def own_rows_world(c: Chooser, numbered: str) -> World:
         "warden": _join(STAYS, WARDENS, [("warden_id", "warden_id")], False),
         "lodger": _join(STAYS, LODGERS, [("lodger", "lodger")], False),
         "itself": _join(STAYS, STAYS, [("moved_from", "stay_id")], False),
+        "after": _join(STAYS, STAYS, [("bunk_no", "stay_id")], False).model_copy(
+            update={"id": "the stay it came after"}
+        ),
         "kind": _join(STAYS, KINDS, [("paid", "paid")], False),
         "north": _join(STAYS, HUTS, [("hut_id", "hut_id")], False).model_copy(
             update={"id": "the hut in the north", "parent_conditions": [("side", "north")]}
@@ -283,6 +299,77 @@ def own_rows_example(c: Chooser, numbered: str, ask: str, dates: Sequence[str] =
         start, end = c.pick(MONTHS)
         spec["period"] = Period(start=start, end=end)
     return Example(w, QuerySpec(answerable=True, **spec), feats | w.features)
+
+
+def of_a_note(c: Chooser, numbered: str) -> Example:
+    """Notes counted, each of a stay, of one nobody knows or of none, and asked whether another stay
+    was moved from the one each is of (definition table rows_in.naming): where the spec says it is
+    asked of the stay itself, else whether that stay is there. Now and then the stays are counted
+    beside them, under the one condition."""
+    known = c.pick(NOTED)
+    w = own_rows_world(c, numbered, known)
+    feats = {f"note.of.{'+'.join(known)}", f"note.numbered.{numbered}"}
+    numbers = [r[0] for r in w.rows[STAYS]] + ["s0", "s1", "s90", None]
+    notes = [(f"n{i}", c.pick(numbers), c.pick([1, 2, 5, None])) for i in range(c.int(0, 9))]
+    pages = _col("pages", "bigint", "measure")
+    tables = [
+        t.model_copy(update={"columns": [*t.columns, pages]}) if t.id == NOTES else t
+        for t in w.snapshot.tables
+    ]
+    w = replace(
+        w,
+        snapshot=w.snapshot.model_copy(update={"tables": tables}),
+        rows={**w.rows, NOTES: notes},
+    )
+    said: dict[str, Any] = {"present": c.chance(0.4), "within": c.pick(["question", "ever"])}
+    said["subject"] = c.pick([STAYS, STAYS, STAYS, None])
+    feats.add(f"note.states.{'itself' if said['subject'] else 'no one'}")
+    if c.chance(0.3):
+        said["filters"] = [Condition(table=STAYS, column="paid", op="=", value="y")]
+        feats.add("note.of the one moved")
+    rows = RowsIn(table=STAYS, **said)
+    figures = [
+        c.pick(
+            [
+                Measure(table=NOTES, aggregation="count", label="n0"),
+                Measure(table=NOTES, aggregation="sum", column="pages", label="n0"),
+                Measure(table=NOTES, aggregation="count_distinct", column="stay_id", label="n0"),
+            ]
+        )
+    ]
+    place = c.pick(PLACES)
+    if place != "condition" and c.chance(0.3):
+        figures.append(Measure(table=STAYS, aggregation="count", label="n1"))
+        feats.add("note.beside the stays")
+    # By what its stay is only where a number names one, and it is no partition's row (rows of a
+    # table kept by the day are read beside no others): a note is of one stay.
+    one = numbered in ONE_EACH and numbered not in DATED
+    named = [None, None, "stay_id", *(["paid"] if one else [])]
+    by = c.pick(named) if len(figures) == 1 else None
+    of = NOTES if by == "stay_id" else STAYS
+    dimensions = [Dimension(table=of, column=by, label="by")] if by else []
+    spec: dict[str, Any] = {"measures": figures, "dimensions": dimensions}
+    if place == "question":
+        spec["rows_in"] = [rows]
+    elif place == "figure":
+        figures[0] = figures[0].model_copy(update={"rows_in": [rows]})
+    elif place == "breakdown":
+        whose = rows.model_copy(update={"present": True})
+        dimensions.append(Dimension(table=STAYS, rows_in=whose, label="has"))
+    else:
+        beside = Condition(table=NOTES, column="pages", op="=", value="5")
+        leaf = ConditionTree(thing_rows=rows)
+        spec["filters"] = [ConditionTree(any_of=[beside, leaf]) if c.chance(0.5) else leaf]
+    return Example(w, QuerySpec(answerable=True, **spec), feats | {f"note.in.{place}"})
+
+
+def of_a_note_draws(each: int, seed: int = 0) -> list[tuple[int, str, Example]]:
+    """Each way a stay is numbered, so many times: (seed, how it is numbered, the question)."""
+    return [
+        (at, numbered, of_a_note(RandomChooser(at), numbered))
+        for i, numbered in enumerate(NUMBERED)
+        for at in range(seed + i, seed + i + each * len(NUMBERED), len(NUMBERED))
+    ]
 
 
 def own_rows_draws(
