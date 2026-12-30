@@ -285,6 +285,8 @@ def test_a_word_the_person_never_wrote_is_not_asked_where_no_figure_rests_on_it(
     assert terms(spec, "국가별 매출을 목록으로 보여 줘") == []
     assert terms(spec, "큰 시장의 매출을 목록으로 보여 줘") == ["큰 시장"]
     assert terms(spec, "목록으로 보여 줘", "큰 시장의 매출은?") == ["큰 시장"]
+    # Nothing tells what the person wrote.
+    assert [w.term for w in unasked(SNAPSHOT, spec, None, None)] == ["큰 시장"]
     # Where this spec's figure rests on it, the person is told of nothing else.
     answers = spec.model_copy(update={"answerable": True, "refused_for": ""})
     assert terms(answers, "국가별 매출을 목록으로 보여 줘") == ["큰 시장"]
@@ -337,6 +339,7 @@ def test_a_word_the_person_explains_as_they_ask_with_it_is_not_asked(how):
     for spec in (left(word, meaning), left(word, meaning, answerable=True, refused_for="")):
         assert terms(spec, question) == []
         assert terms(spec, f"{word}?", question) == []
+        assert terms(spec, "그중 상위 3곳은?", question) == []  # what follows need not say it again
         # Another reading than theirs is the writer's own.
         other = spec.assumed_terms[0].model_copy(update={"meaning": "가장 최근에 가입한 7곳"})
         assert terms(spec.model_copy(update={"assumed_terms": [other]}), question) == [word]

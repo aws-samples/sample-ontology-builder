@@ -631,10 +631,10 @@ def _explained(
 
     bare = folded(_bare(word))
     reading = folded(word.meaning).replace(bare, " ")
-    here = [folded(text) for text in person or () if _said_by([text], snapshot, bare)]
-    says = [s for text in here for s in _ENDS.split(text) if _said_by([s], snapshot, bare)]
+    texts = [folded(text) for text in person or ()]
+    says = [s for text in texts for s in _ENDS.split(text) if _said_by([s], snapshot, bare)]
     aside = re.compile(rf"{re.escape(bare)}\s*[{_OPENS}]")
-    if len(says) < 2 and not any(map(aside.search, here)):
+    if len(says) < 2 and not any(map(aside.search, texts)):
         return False
     return any(
         {*read(reading)} <= {*read(s)} and taken_from(s.replace(bare, " "), reading) for s in says

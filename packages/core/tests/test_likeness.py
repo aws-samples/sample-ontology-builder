@@ -8,7 +8,7 @@ from difflib import SequenceMatcher
 
 import pytest
 
-from core.knowledge.likeness import Names, Sentences, keeps, plain, says_name
+from core.knowledge.likeness import Names, Sentences, keeps, plain, says_name, taken_from
 
 BOARD = "a vendor the purchasing board has approved at least one order of this year"
 # Definitions of a project's own, written on one pattern.
@@ -265,3 +265,34 @@ def test_a_name_is_said_in_a_text_as_a_word_of_it(name, text, said):
     names: Names[str] = Names()
     names.add(name, "guide")
     assert bool(list(names.said_in(text))) is said
+
+
+@pytest.mark.parametrize(
+    "written, taken",
+    [
+        ("approved orders", True),
+        ("Approved: ORDERS!", True),
+        ("approved by us", True),  # "approved" of twelve letters
+        ("approved, but wrongly so", False),  # "approved" of twenty
+        ("orders wanted", True),  # six letters of twelve, and no more
+        ("orders wanted!!!", True),
+        ("orders wanted now", False),
+        ("the", True),
+        ("no", False),
+        ("sale", False),
+        # Each letter of it is in the text, in its order, and no three of them together.
+        ("a n o s a a d o e o h e", False),
+        ("", False),
+        ("...", False),
+    ],
+)
+def test_what_is_written_in_a_text_s_own_words(written, taken):
+    text = "a vendor whose orders the board has approved at least once this year"
+    assert taken_from(text, written) == taken
+
+
+def test_a_long_reading_is_compared_letter_by_letter_too():
+    """Python's own comparison leaves out of a long text the letters it holds often."""
+    told = " ".join(f"{n} orders of the region were approved" for n in range(100, 110))
+    assert len(plain(told)) > 200
+    assert taken_from(told, told) and taken_from(f"{told} and paid", told)
