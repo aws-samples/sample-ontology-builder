@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from core.query.answer import Answer, _split
+from core.query.answer import MOST_PARTS, Answer, _split
 from core.query.scope_selection import (
     EXPLICIT_PARTS,
     PART_CHARACTERS,
@@ -14,7 +14,7 @@ from core.query.spec import QuerySpec
 
 
 def test_large_split_offers_saved_choices_without_changing_the_model_schema():
-    parts = [f"Read scope {i}" for i in range(7)]
+    parts = [f"Read scope {i}" for i in range(11)]
     result = _split(
         Answer(question="Compare requested scopes", status="running", knowledge_version=3),
         parts,
@@ -24,9 +24,9 @@ def test_large_split_offers_saved_choices_without_changing_the_model_schema():
     assert result.parts == []
     assert result.clarification.kind == "choice"
     assert result.scope_selection.max_selected == EXPLICIT_PARTS
-    assert "7개 조회" in result.clarification.question
+    assert "11개 조회" in result.clarification.question
     assert "4가지 이하" not in result.message
-    assert [p.index for p in result.scope_selection.parts] == list(range(7))
+    assert [p.index for p in result.scope_selection.parts] == list(range(11))
     assert [p.question for p in result.scope_selection.parts] == parts
     assert "scope_selection" not in json.dumps(QuerySpec.model_json_schema())
     assert scope_selection(result.question, 3, parts) == result.scope_selection
@@ -35,15 +35,15 @@ def test_large_split_offers_saved_choices_without_changing_the_model_schema():
 
 @pytest.mark.parametrize(
     ("language", "opening"),
-    [("en", "This question requires 5 queries."), ("ja", "この質問は5件の照会に分かれます。")],
+    [("en", "This question requires 9 queries."), ("ja", "この質問は9件の照会に分かれます。")],
 )
 def test_split_prompt_uses_selected_language_and_preserves_source_queries(language, opening):
     from core.query.answer import answer
     from packages.core.tests.test_service_choice import FakeModel, knowing
 
-    parts = ["서울 지점의 매출", "Compare A / B", "C", "D", "E"]
+    parts = ["서울 지점의 매출", "Compare A / B", *"CDEFGHI"]
     result = answer(
-        "다섯 조회를 실행해 줘",
+        "아홉 조회를 실행해 줘",
         knowing(),
         client=FakeModel({"answerable": False, "parts": parts, "reason": "Independent queries"}),
         model_id="m",
@@ -56,19 +56,20 @@ def test_split_prompt_uses_selected_language_and_preserves_source_queries(langua
     assert result.message == result.clarification.question
 
 
-@pytest.mark.parametrize("count", [2, 3, 4])
+@pytest.mark.parametrize("count", [2, 5, MOST_PARTS])
 def test_up_to_most_parts_are_all_run_without_asking(count):
     """The person asked them all; splitting is how they are run."""
     result = Answer(question="q", status="running", knowledge_version=1)
     parts = [f"Query {index}" for index in range(count)]
     run = _split(result, parts, True)
     assert run.status == "split" and run.parts == parts and run.scope_selection is None
-    # A part splitting again is offered its subqueries first.
+    # A part splitting again offers its subqueries: whether they are run at once is for the
+    # runner, which knows how many its question already runs.
     nested = _split(result, parts, True, part=True)
     assert nested.status == "needs_clarification" and nested.parts == []
 
 
-@pytest.mark.parametrize("count", [5, 16])
+@pytest.mark.parametrize("count", [MOST_PARTS + 1, 16])
 def test_more_than_most_parts_wait_for_explicit_selection(count):
     result = Answer(question="q", status="running", knowledge_version=1)
     parts = [f"Query {index}" for index in range(count)]
@@ -115,7 +116,7 @@ def test_a_selection_from_another_offer_is_not_accepted():
         selected_parts(selected, "0" * 64, [0])
 
 
-@pytest.mark.parametrize("count", [5, 7, 16])
+@pytest.mark.parametrize("count", [MOST_PARTS + 1, 11, 16])
 def test_model_proposed_split_reaches_selection_without_running_sql(count):
     from core.query.answer import answer
     from packages.core.tests.test_service_choice import FakeModel, knowing

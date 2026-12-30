@@ -54,10 +54,10 @@ def test_only_explicit_later_parts_receive_a_longer_waiting_budget():
         parent_id="parent",
         asked_at=now - PART_WAITING_DEADLINE - timedelta(seconds=1),
     )
-    explicit = ordinary.model_copy(update={"part_index": 6})
+    explicit = ordinary.model_copy(update={"part_index": 12})
     assert settle(ordinary, now).status == "failed"
     assert settle(explicit, now).status == "running"
-    assert Question.model_validate_json(stored_json(explicit)).part_index == 6
+    assert Question.model_validate_json(stored_json(explicit)).part_index == 12
     running = explicit.model_copy(
         update={"started_at": now - QUESTION_DEADLINE - timedelta(seconds=1)}
     )

@@ -120,7 +120,7 @@ from core.knowledge.steward import Check, MeasureInput, measure
 from core.knowledge.wording import Words, as_read, read_in
 from core.query import asked_words, linking
 from core.query.alike_tables import selected_scope
-from core.query.answer import MOST_PARTS, Answer, answer, early_choice, early_missing
+from core.query.answer import MOST_PARTS, Answer, answer, as_parts, early_choice, early_missing
 from core.query.asker import asked_as_person
 from core.query.choices import decision_key
 from core.query.chosen_relationship import Chosen, chosen_by_asker
@@ -622,7 +622,15 @@ class QuestionRunner(TermLearning, NewestData):
             # Stopped after its last path, before its parts are written: none is asked. (A
             # stop that comes later still is kept by _finish.)
             finished = _stopped(question, finished)
-        parts = self._parts(question, said) if finished["status"] == "split" and said else []
+        parts = self._parts(question, said.parts) if finished["status"] == "split" and said else []
+        # The parts that may start now; each part, done, starts one that waits (_next_part).
+        room = self.parts_at_once
+        if finished["status"] == "needs_clarification" and isinstance(said, Answer):
+            parts, room = self._in_its_place(question, said)
+            if parts:
+                texts = [part.question for part in parts]
+                finished["status"] = "split"
+                finished["answer"] = said = as_parts(said, texts, question.response_language)
         if parts:
             finished["parts"] = [p.id for p in parts]
         try:
@@ -655,8 +663,7 @@ class QuestionRunner(TermLearning, NewestData):
             finished["status"] = kept.status
             # Where its asker reads it: what it still spends is billed after (late).
             mark("answer.kept", outcome=finished["status"])
-        # The first parts start now; each part, done, starts one that waits (_next_part).
-        first = parts[: self.parts_at_once]
+        first = parts[:room]
         if self.start_part is not None:
             # Neither they nor a part waiting for this one's end waits for what this run
             # still spends.
@@ -736,12 +743,78 @@ class QuestionRunner(TermLearning, NewestData):
         except Exception:
             log.exception("question.late_tokens_unkept question=%s", question.id)
 
-    def _parts(self, question: Question, answer: Answer) -> list[Question]:
+    def _in_its_place(self, question: Question, said: Answer) -> tuple[list[Question], int]:
+        """The queries a part is itself several of, put among its question's parts where it
+        stood, and how many of them may start now. Its question is what the person asked, and
+        up to MOST_PARTS of its queries are run without asking which, however they were first
+        divided: with two of its items left together in one part, the person was asked which
+        of the two to run while the rest ran (2026-12-31). None, and the part asks as before,
+        where they would be more, or its question no longer waits for it."""
+        offered = said.scope_selection
+        if not question.parent_id or offered is None or not self.split_questions:
+            return [], 0
+        texts = [part.question for part in offered.parts]
+
+        def fits(parent: Question | None) -> bool:
+            return (
+                parent is not None
+                and parent.status == "split"
+                and not parent.cancel_requested
+                and parent.answer is not None
+                and len(parent.answer.parts) == len(parent.parts)
+                and question.id in parent.parts
+                and 1 < len(texts) <= MOST_PARTS - (len(parent.parts) - 1)
+            )
+
+        parent = self.questions.get(question.project_id, question.parent_id)
+        if parent is None or not fits(parent):
+            return [], 0
+        parts = self._parts(question, texts, parent_id=question.parent_id)
+
+        def placed(current: Question) -> Question | None:
+            if not fits(current) or current.answer is None:
+                return None
+            at = current.parts.index(question.id)
+            asked = [*current.answer.parts[:at], *texts, *current.answer.parts[at + 1 :]]
+            return current.model_copy(
+                update={
+                    "parts": [
+                        *current.parts[:at],
+                        *(p.id for p in parts),
+                        *current.parts[at + 1 :],
+                    ],
+                    "answer": as_parts(current.answer, asked, current.response_language),
+                }
+            )
+
+        # Its question lists them before this part ends: whoever waits for the parts reads
+        # that list again once one of them says it was divided.
+        try:
+            kept = update(self.questions, question.project_id, question.parent_id, placed)
+        except QuestionChanged:
+            kept = None
+        if kept is None:
+            self._drop_parts(parts, CANCELLED)
+            return [], 0
+        others = [self.questions.get(question.project_id, id) for id in parent.parts]
+        running = sum(
+            q is not None
+            and q.id != question.id
+            and q.status == "running"
+            and q.started_at is not None
+            for q in others
+        )
+        return parts, max(1, self.parts_at_once - running)
+
+    def _parts(
+        self, question: Question, texts: Sequence[str], parent_id: str = ""
+    ) -> list[Question]:
         """The questions a split question asks, written before it (each held by the
         conversation in the same write): asked at its time, in its conversation, by its
-        person. Each is new: its first write names no rev (none is stored)."""
+        person. Each is new: its first write names no rev (none is stored). `parent_id`:
+        the question they are parts of, when that is another (_in_its_place)."""
         found = []
-        for index, text in enumerate(answer.parts):
+        for index, text in enumerate(texts):
             part = Question(
                 id=new_id("question"),
                 project_id=question.project_id,
@@ -750,8 +823,8 @@ class QuestionRunner(TermLearning, NewestData):
                 asked_by=question.asked_by,
                 asked_at=question.asked_at,
                 status="running",
-                parent_id=question.id,
-                part_index=index if len(answer.parts) > MOST_PARTS else None,
+                parent_id=parent_id or question.id,
+                part_index=index if len(texts) > MOST_PARTS else None,
                 agent_turn_id=question.agent_turn_id,
                 # The selected saved query is now the person's explicit choice,
                 # not an agent's assumed service. Identity remains separately pinned.

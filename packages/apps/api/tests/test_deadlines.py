@@ -113,7 +113,8 @@ def test_a_part_waiting_its_turn_fails_only_past_its_question_s_run_and_the_turn
     question's run and the parts before it: read at a question's deadline it is still
     waiting; handed on, its deadline counts from then."""
     waits = deadlines.PART_WAITING_DEADLINE
-    assert waits == QUESTION_DEADLINE * 3  # its question's run, one turn before, its own
+    # Its question's run, three turns of two before the last of eight, and its own.
+    assert waits == QUESTION_DEADLINE * 5
     waiting = question(QUESTION_DEADLINE * 2, parent_id="question-0")
     assert deadlines.question(waiting, NOW).status == "running"
     past = deadlines.question(question(waits + SECOND, parent_id="question-0"), NOW)

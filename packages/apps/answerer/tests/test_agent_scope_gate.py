@@ -8,6 +8,7 @@ import pytest
 from application.questions.agent_loop import ModelReply
 from application.questions.agent_models import AgentLimits
 from core.analysis.athena import QueryResult
+from core.query.answer import MOST_PARTS
 from packages.apps.answerer.tests.test_agent import Model, create, run
 from packages.apps.answerer.tests.test_answerer import COUNTED
 
@@ -20,11 +21,11 @@ def enabled(app):
 
 
 @pytest.mark.parametrize("chosen", [[3, 1, 0, 2], [3, 1]])
-def test_agent_waits_at_a_five_scope_gate_then_runs_only_explicitly_selected_queries(
+def test_agent_waits_at_the_scope_gate_then_runs_only_explicitly_selected_queries(
     app, client, as_user, connected, enabled, model, source_queries, monkeypatch, chosen
 ):
-    # Up to MOST_PARTS (4) are run at once (answer._split); five are offered.
-    offered = [f"저장된 조회 {index + 1}의 결제 건수" for index in range(5)]
+    # Up to MOST_PARTS are run without asking (answer._split); more are offered.
+    offered = [f"저장된 조회 {index + 1}의 결제 건수" for index in range(MOST_PARTS + 1)]
     original = "I am userId-4821. Compare the records for every requested service."
     planning_question = "요청한 전체 서비스의 기록을 각각 확인해 주세요."
     runner = app.state.question_runner

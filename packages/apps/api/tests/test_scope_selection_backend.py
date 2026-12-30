@@ -7,9 +7,11 @@ import pytest
 from application.questions.question_intake import ClarificationReply, replied
 from application.questions.question_store import AnsweredScope, Conversation, Question, update
 from application.refusals import Refused
-from core.query.answer import Answer, _split
+from core.query.answer import MOST_PARTS, Answer, _split
 from core.query.firewall import EVERYTHING, DataScope
 from packages.apps.api.tests.test_question_parts import project
+
+OFFERED = MOST_PARTS + 3
 
 
 @pytest.fixture
@@ -43,7 +45,7 @@ def offer(app, client, as_user, scoped):
     )
     original.answer = _split(
         Answer(question=original.question, status="running", knowledge_version=1),
-        [f"Saved scope {i}" for i in range(7)],
+        [f"Saved scope {i}" for i in range(OFFERED)],
         True,
     )
     app.state.questions.put(original)
@@ -66,7 +68,7 @@ def reply_to(app, original, indices, *, id=""):
     )
 
 
-def test_six_selected_queries_execute_once_in_two_lanes_without_parent_interpretation(
+def test_ten_selected_queries_execute_once_in_two_lanes_without_parent_interpretation(
     app, client, as_user, offer, monkeypatch
 ):
     runner = app.state.question_runner
@@ -100,18 +102,19 @@ def test_six_selected_queries_execute_once_in_two_lanes_without_parent_interpret
         headers=as_user("alice"),
         json={
             "scope_selection_id": offer.answer.scope_selection.id,
-            "selected_parts": [6, 4, 2, 5, 3, 1],
+            "selected_parts": [10, 6, 4, 9, 2, 8, 5, 3, 7, 1],
         },
     )
     assert response.status_code == 202, response.text
     parent = app.state.questions.get(offer.project_id, response.json()["id"])
     assert parent.status == "split"
-    assert parent.term_answer.selected_parts == [1, 2, 3, 4, 5, 6]
+    assert parent.term_answer.selected_parts == list(range(1, OFFERED))
     children = [app.state.questions.get(offer.project_id, id) for id in parent.parts]
-    assert [q.question for q in children] == [f"Saved scope {i}" for i in range(1, 7)]
+    assert [q.question for q in children] == [f"Saved scope {i}" for i in range(1, OFFERED)]
     assert sorted(seen) == sorted(q.question for q in children) and peak == 2
     assert all(q.status == "answered" for q in children)
-    assert [q.part_index for q in children] == list(range(6))
+    # More than are run without asking: each waits as long as its place says.
+    assert [q.part_index for q in children] == list(range(OFFERED - 1))
     assert all(
         (q.person_words, q.asked_as, q.reference_day)
         == (f"{offer.person_words}\n{q.question}", offer.asked_as, offer.reference_day)
@@ -127,7 +130,7 @@ def test_replay_keeps_the_exact_selection_and_rejects_different_indices(app, off
         reply_to(app, offer, [1, 5], id="fixed-reply")
 
 
-@pytest.mark.parametrize("indices", [[7], [15]])
+@pytest.mark.parametrize("indices", [[OFFERED], [15]])
 def test_unknown_indices_leave_the_original_question_available(app, offer, indices):
     with pytest.raises(Refused) as error:
         reply_to(app, offer, indices)
@@ -201,9 +204,7 @@ def test_only_explicit_saved_scope_counts_as_the_persons_service_choice(app, off
 
     parent = reply_to(app, offer, [0]) if selected else offer
     text = "Bravo 보안 패치 2024년 이전 단말 수"
-    [part] = app.state.question_runner._parts(
-        parent, Answer(question=parent.question, status="split", knowledge_version=1, parts=[text])
-    )
+    [part] = app.state.question_runner._parts(parent, [text])
     assert part.asked_as == "userId-0764"
     assert app.state.projects.scope_of(offer.project_id, "alice") == EVERYTHING
     with asked_by_person(part.person_words), asked_as_person(part.asked_as):

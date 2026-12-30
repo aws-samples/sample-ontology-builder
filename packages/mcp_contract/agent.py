@@ -3,7 +3,7 @@
 import asyncio
 import copy
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 from typing import Any
@@ -155,6 +155,15 @@ def model_schemas(listed: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         }
     }
     return found
+
+
+def _divided(parts: Iterable[Any] | None) -> set[str]:
+    """The parts that turned out to be several queries (question_runner._in_its_place)."""
+    return {
+        str(p["question_id"])
+        for p in parts or ()
+        if isinstance(p, dict) and p.get("status") == "split"
+    }
 
 
 class ModelTools:
@@ -631,16 +640,10 @@ class ModelTools:
 
     async def poll_replies(self, calls: list[ToolCall]) -> list[dict[str, Any]]:
         """One joined fresh sweep, without binding a call or changing host state."""
-        roots = await self._read_outcomes([call.question_id for call in calls])
-        child_ids = list(
-            dict.fromkeys(
-                child
-                for root in roots
-                if isinstance(root, dict) and root.get("status") == "split"
-                for child in root.get("parts", [])
-            )
-        )
-        children = dict(zip(child_ids, await self._read_outcomes(child_ids), strict=True))
+        roots, children = await self._sweep(calls)
+        if _divided(children.values()):
+            # Its question lists that part's queries in its place by now.
+            roots, children = await self._sweep(calls)
         results = []
         for call, root in zip(calls, roots, strict=True):
             if isinstance(root, BaseException):
@@ -675,6 +678,21 @@ class ModelTools:
                     result["part_results"] = settled([p for p in parts if isinstance(p, dict)])
             results.append(result)
         return results
+
+    async def _sweep(
+        self, calls: list[ToolCall]
+    ) -> tuple[list[dict[str, Any] | BaseException], dict[str, dict[str, Any] | BaseException]]:
+        """The calls' questions, and the parts of those that were split, by their IDs."""
+        roots = await self._read_outcomes([call.question_id for call in calls])
+        child_ids = list(
+            dict.fromkeys(
+                child
+                for root in roots
+                if isinstance(root, dict) and root.get("status") == "split"
+                for child in root.get("parts", [])
+            )
+        )
+        return roots, dict(zip(child_ids, await self._read_outcomes(child_ids), strict=True))
 
     async def _read_outcomes(self, question_ids: list[str]) -> list[dict[str, Any] | BaseException]:
         unique = list(dict.fromkeys(question_ids))
@@ -711,6 +729,7 @@ class ModelTools:
     async def _wait_question(self, turn: AgentTurn, call: ToolCall) -> dict[str, Any]:
         # Observe this user's questions, including split children whose IDs arrive later.
         # Only durable reads follow a wake-up; ask/reply is never repeated by this loop.
+        divided: set[str] = set()
         async with self.client.watch("question", "", self.poll_seconds) as changes:
             while True:
                 await self.check(turn)
@@ -726,6 +745,10 @@ class ModelTools:
                     if result["status"] == "split"
                     else None
                 )
+                if again := _divided(parts) - divided:
+                    # Its question lists that part's queries in its place by now.
+                    divided |= again
+                    continue
                 advanced = turn.advance(
                     "review" if result.get("step") == "review" else "query",
                     call.id,
