@@ -278,6 +278,25 @@ def _followed(join: JoinKnowledge) -> bool:
     )
 
 
+def _of_many(snapshot: KnowledgeSnapshot) -> frozenset[str]:
+    """The joins that lead to one row of many: under a condition, to a table whose every row
+    belongs to one of theirs by the same columns (the join the other way, on no condition). A
+    driver's one express trip is one of the driver's trips, and what is asked of the trips of a
+    driver is asked of them all: no path takes such a join unless it is named (definition table
+    path.of_many)."""
+    belong = {
+        (j.child_table, j.parent_table, frozenset(j.pairs))
+        for j in snapshot.joins
+        if _followed(j) and not j.parent_conditions
+    }
+    return frozenset(
+        j.id
+        for j in snapshot.joins
+        if j.parent_conditions
+        and (j.parent_table, j.child_table, frozenset((p, c) for c, p in j.pairs)) in belong
+    )
+
+
 def _chain_text(start: str, chain: list[JoinKnowledge]) -> str:
     return " → ".join(
         [start, *(f"{j.parent_table}({'+'.join(c for c, _ in j.pairs)})" for j in chain)]
@@ -425,8 +444,9 @@ def nearest(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, tuple[int, int]]
     """Of each table, the tables its joins lead to: how many joins away, and how many chains
     of as few joins go there."""
     outgoing: dict[str, list[str]] = {}
+    of_many = _of_many(snapshot)
     for join in snapshot.joins:
-        if _followed(join):
+        if _followed(join) and join.id not in of_many:
             outgoing.setdefault(join.child_table, []).append(join.parent_table)
     found: dict[str, dict[str, tuple[int, int]]] = {}
     for start in outgoing:
@@ -455,8 +475,9 @@ def _candidate_chains(
         return ((),) if not parent_conditions else ()
     wanted = tuple(sorted(parent_conditions)) if parent_conditions is not None else None
     outgoing: dict[str, list[JoinKnowledge]] = {}
+    of_many = _of_many(snapshot)
     for join in sorted(snapshot.joins, key=lambda value: value.id):
-        if _followed(join):
+        if _followed(join) and join.id not in of_many:
             if (
                 join.parent_table == goal
                 and wanted is not None

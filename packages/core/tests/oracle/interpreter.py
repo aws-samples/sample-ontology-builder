@@ -995,6 +995,14 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # nor one whose way goes to a table kept by the day (it is met on its newest day alone). A calendar
 # over it (a fill, a figure read back or added up along the bucket) is not covered.
 
+# D78 (definition table path.of_many) A join under a condition may lead back to the rows that belong
+# to one of its own: from a driver to the driver's trips, by the columns each trip names its driver
+# by, among which the express one is single. It reaches one of many, and which the condition says.
+# A path not named (the shortest there is, D50) takes no such join: what is asked of the trips of a
+# driver is asked of them all, by a condition on rows elsewhere (D8) or of the trips themselves.
+# Named (via), it is followed, for what it is. One under a condition to a table that names nothing
+# back (the places that are depots, a group of codes) is a reference as any other.
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -1771,6 +1779,16 @@ class Data:
                 for row in rows.get(t.id, [])
             ]
         self.joins = [j for j in snapshot.joins if j.cardinality in ("N:1", "1:1")]
+        back = {
+            (j.parent_table, j.child_table, frozenset((p, c) for c, p in j.pairs))
+            for j in self.joins
+            if not j.parent_conditions and not (j.parent_unique is False and not j.parent_repeats)
+        }
+        self.of_many = {  # D78
+            j.id
+            for j in self.joins
+            if j.parent_conditions and (j.child_table, j.parent_table, frozenset(j.pairs)) in back
+        }
         self._index: dict[str, dict[tuple, dict]] = {}
         for j in self.joins:
             index: dict[tuple, dict] = {}
@@ -1896,6 +1914,8 @@ class Data:
             for chain in frontier:
                 here = chain[-1].parent_table if chain else start
                 for j in self.parents(here):
+                    if j.id in self.of_many:
+                        continue
                     if j.parent_table == goal and group in (None, j.parent_conditions):
                         found.append([*chain, j])
                     elif j.parent_table != goal and j.parent_table not in seen:
