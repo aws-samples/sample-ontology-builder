@@ -89,6 +89,29 @@ def test_the_catalog_s_names_are_their_labels_and_a_gloss_of_code_goes():
     )
 
 
+@pytest.mark.parametrize(
+    ("reason", "said"),
+    [
+        # What a function is given is the formula itself, its columns by their labels.
+        (
+            "환불률은 환불 건수 / max(1, net_revenue/365)입니다.",
+            "환불률은 환불 건수 / max(1, VAT 제외 매출액/365)입니다.",
+        ),
+        (
+            "환불 건수를 MAX(1, net_revenue)로 나눴습니다.",
+            "환불 건수를 MAX(1, VAT 제외 매출액)로 나눴습니다.",
+        ),
+        ("sum(net_revenue)를 셌습니다.", "sum(VAT 제외 매출액)를 셌습니다."),
+        # A name in letters of its own with its column beside it, or a spec's word in one.
+        ("NR(net_revenue)을 더했습니다.", "NR을 더했습니다."),
+        ("게임별 round(over)한 값입니다.", "게임별 round한 값입니다."),
+        ("max (net_revenue) 기준입니다.", "max 기준입니다."),
+    ],
+)
+def test_what_a_function_is_given_is_no_gloss(reason, said):
+    assert shown_reason(reason, spec(), SNAPSHOT) == said
+
+
 def test_a_relative_period_is_its_days_and_the_data_s_last_day_is_said():
     period = {"start": "2026-07-28", "end": "2026-07-28"}
     assert (

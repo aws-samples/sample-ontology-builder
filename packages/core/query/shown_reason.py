@@ -8,7 +8,8 @@ models (a new one is covered as it is added); the names the question is sent wit
 (intent.PAYLOAD_KEYS); and the keys of the catalog the model reads (newest_data). The text
 is rewritten from what the spec resolved:
 - a gloss in parentheses that is only such words (`집계(over)한`, `(after=1, grain=day)`)
-  is taken out: the words before it already say it;
+  is taken out: the words before it already say it. What a function is given is no gloss:
+  `max(1, tenure_days/365)` without its column is another formula;
 - `period_relative(…)` and a relative period's kind (last_n_days) are the days the spec
   resolved, `data_until` and `today` are said;
 - a table or column named as the catalog has it is its label, and so is a name of several words
@@ -31,6 +32,7 @@ import typing
 from functools import cache
 
 from pydantic import BaseModel
+from sqlglot.dialects.trino import Trino
 
 from core.knowledge.labels import table_label
 from core.knowledge.model import KnowledgeSnapshot, TermRef
@@ -50,6 +52,8 @@ _TOKEN = re.compile(rf"(?<![A-Za-z0-9_.\-]){_IDENT}(?![A-Za-z0-9_\-])")
 _LITERAL = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"|(?<![\w-])[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+(?![\w-])")
 _PAREN = re.compile(r"\(([^()]*)\)")
 _CALL = re.compile(rf"(?<![A-Za-z0-9_.])({_IDENT})\(([^()]*)\)")
+# The name a parenthesis is written against, as a call's is.
+_CALLED = re.compile(rf"(?<![A-Za-z0-9_.])({_IDENT})$")
 # What a gloss may hold besides names: values given to them, numbers, and the joints.
 _GLOSS_REST = re.compile(r"""=\s*('[^']*'|"[^"]*"|[^\s,)]+)|[\d\s,/·:~+\-'"=]|등|및|와|과""")
 # A value given to a name in a gloss.
@@ -83,6 +87,12 @@ def spec_words() -> frozenset[str]:
 
     walk(QuerySpec, frozenset({QuerySpec}))
     return frozenset(words)
+
+
+@cache
+def function_names() -> frozenset[str]:
+    """The names SQL calls functions by, as its grammar has them (MAX, ROUND)."""
+    return frozenset(name.upper() for name in Trino.Parser.FUNCTIONS)
 
 
 @cache
@@ -275,6 +285,13 @@ def shown_reason(reason: str, spec: QuerySpec, snapshot: KnowledgeSnapshot) -> s
     def gloss(match: re.Match[str]) -> str:
         # Of what the parentheses hold, the code goes; the words stay, in them.
         items = [i for i in re.split(r"\s*,\s*", match.group(1)) if i.strip()]
+        called = _CALLED.search(match.string, 0, match.start())
+        if (
+            called
+            and called.group(1).upper() in function_names()
+            and not any(is_word(t) for t in _TOKEN.findall(match.group(1)))
+        ):
+            return match.group(0)
         rest = [i for i in items if not code(i)]
         if len(rest) == len(items):
             return match.group(0)
