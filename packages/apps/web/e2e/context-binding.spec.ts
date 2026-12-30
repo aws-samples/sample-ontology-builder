@@ -256,7 +256,13 @@ test('44 files: what bound by itself is folded with its reason, only the rest is
       ],
     },
   });
+});
 
+test('44 files: a field and a word told two ways are asked once, and all is applied in one click', async ({
+  page,
+  request,
+}) => {
+  const { dialog, calls } = await open(page, request);
   // Fields: the one column two documents describe differently, the rest applied.
   await dialog.getByRole('tab', { name: /필드 설명/ }).click();
   const conflict = dialog.locator('.context-card', { hasText: 'severity' });

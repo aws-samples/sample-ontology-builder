@@ -71,9 +71,17 @@ test('every Athena connection offers current or external AWS accounts', async ({
     await expect(dialog.getByLabel('Athena workgroup')).toHaveValue('knoria-copy');
     if (method === 'AWS Glue Data Catalog') {
       await expect(dialog.getByRole('searchbox')).toHaveCount(0);
-      const region = await dialog.getByLabel('리전', { exact: true }).boundingBox();
-      const refresh = await dialog.getByRole('button', { name: '목록 새로고침' }).boundingBox();
-      expect(Math.abs(region!.y + region!.height - refresh!.y - refresh!.height)).toBeLessThan(2);
+      // Both read in one moment: the dialog may still be moving as its list comes in.
+      const refresh = await dialog.getByRole('button', { name: '목록 새로고침' }).elementHandle();
+      const apart = await dialog
+        .getByLabel('리전', { exact: true })
+        .evaluate(
+          (region, other) =>
+            region.getBoundingClientRect().bottom -
+            (other as Element).getBoundingClientRect().bottom,
+          refresh,
+        );
+      expect(Math.abs(apart)).toBeLessThan(2);
       await dialog.evaluate((element) => {
         element.scrollTop = 0;
       });

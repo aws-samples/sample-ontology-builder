@@ -2957,6 +2957,8 @@ for (const width of [390, 1440]) {
           { sequence: 1, source: 'agent', kind: 'preface', text: '두 매장 자료를 확인하겠습니다.' },
         ],
       });
+      const said = page.locator('.question-thread').getByText('두 매장 자료를 확인하겠습니다.');
+      await expect(said).toBeVisible();
       await c.finish(
         [grades, counts],
         '북부 매장은 평점이 높고 남부 매장은 주문이 많습니다.\n\n| 매장 | 평점 | 주문 수 |\n|---|---:|---:|\n| 북부 | 3.789 | 23 |\n| 남부 | 3.126 | 27 |',
@@ -2970,11 +2972,18 @@ for (const width of [390, 1440]) {
       await expect(thread.getByRole('table')).toHaveCount(3);
       await expect(thread.locator('.agent-answer-tail')).toContainText('3.789');
       // What it said first stays where it was said: taken away, all under it would move up.
-      const said = thread.getByText('두 매장 자료를 확인하겠습니다.');
+      // Both are read in one moment: the first sentence is drawn anew once what draws a
+      // model's words has loaded, and between two readings it may be the one before.
       await expect(said).toBeVisible();
-      expect((await said.boundingBox())!.y).toBeLessThan(
-        (await thread.locator('.stored-report').boundingBox())!.y,
-      );
+      const [sentence, report] = await thread.evaluate((el, words) => {
+        const own = [...el.querySelectorAll('p')].filter((p) => p.textContent === words);
+        return [own, [...el.querySelectorAll('.stored-report')]].map((found) =>
+          found.map((node) => node.getBoundingClientRect().top),
+        );
+      }, '두 매장 자료를 확인하겠습니다.');
+      expect(sentence).toHaveLength(1);
+      expect(report).toHaveLength(1);
+      expect(sentence[0]).toBeLessThan(report[0]);
       await expect(page.locator('.question-composer .conversation-progress')).toHaveCount(0);
       await expect(thread.locator('.current-stage-settled')).toHaveCount(1);
       await expect(thread.getByRole('button', { name: '답변 복사' })).toHaveCount(1);
