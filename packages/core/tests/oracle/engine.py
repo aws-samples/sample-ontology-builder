@@ -22,6 +22,7 @@ from core.query.defined_concepts import with_definitions
 from core.query.held import HeldDefinition
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan import answer_rows as plan_rows
+from core.query.plan.chosen_dates import with_chosen_of
 from core.query.plan.held import placed
 from core.query.restated_rows import rows_read
 from core.query.settle import by_sense
@@ -152,7 +153,7 @@ def execute(snapshot, spec, rows) -> tuple[list[tuple], str, list[str]]:
 def _executed(snapshot, spec, rows) -> tuple[list[tuple], str, list[str], dict[int, int]]:
     """`execute`, and the place of each column that is the name of a code beside it (Plan
     Compiled.name_columns), with the place of its code."""
-    view = with_field_columns(snapshot)
+    view = with_chosen_of(with_field_columns(snapshot), spec)
     spec, read = sensed(view, spec)
     try:
         planned = compile_plan(view, spec, today_is=TODAY, rewrite=REWRITE, sense_read=read)

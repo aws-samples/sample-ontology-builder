@@ -11,9 +11,10 @@ from calendar import monthrange
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Any, Literal, Self, cast, get_args
+from typing import Annotated, Any, Literal, Self, cast, get_args
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -28,6 +29,7 @@ from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticCustomError
 
 from core.analysis.interpret import Aggregation, FilterOp
+from core.knowledge.chosen_dates import MOST, as_named
 from core.knowledge.identifiers import TABLE_ID, column_parts
 from core.knowledge.model import TermRef
 from core.query.asked_outputs import OUTPUTS_FIELD, AskedOutput
@@ -40,11 +42,14 @@ _VIA = (
     "이 컬럼에 도달하는 역할을 명시할 때 카탈로그의 조인 id를 순서대로 적는다. "
     "예: 출발 공항과 도착 공항 중 출발 관계. 비우면 유일한 경로만 자동으로 따른다"
 )
+# A column by its name: a date chosen among several of its table's by the one name it has
+# (core.knowledge.chosen_dates), however that is written.
+ColumnName = Annotated[str, AfterValidator(as_named)]
 
 
 class Condition(BaseModel):
     table: str
-    column: str
+    column: ColumnName
     via: list[str] = Field(default=[], max_length=32, description=_VIA)
     op: FilterOp
     value: str | list[str] = Field(
@@ -76,7 +81,7 @@ class Condition(BaseModel):
 
 class ColumnRef(BaseModel):
     table: str = Field(description="database.table")
-    column: str
+    column: ColumnName
     via: list[str] = Field(default=[], max_length=32, description=_VIA)
 
     @model_validator(mode="before")
@@ -167,7 +172,7 @@ class DatePoint(BaseModel):
     its subject in another table (the player's first purchase)."""
 
     table: str = Field(description="database.table")
-    column: str = Field(description="날짜·시간 컬럼")
+    column: ColumnName = Field(description="날짜·시간 컬럼")
     pick: Literal["latest", "earliest"] | None = Field(
         default=None,
         description="그 테이블의 여러 행 중 고를 때: earliest(처음), latest(가장 최근). "
@@ -206,7 +211,7 @@ class Gap(BaseModel):
     """The time from each row to the one before it of the same subject (days between a
     player's purchases), on the measure's own table."""
 
-    by: str = Field(description="행의 시간 컬럼 (측정값 테이블)")
+    by: ColumnName = Field(description="행의 시간 컬럼 (측정값 테이블)")
     per: str = Field(description="같은 대상을 가리키는 컬럼 (측정값 테이블, 예: 대상 id)")
     unit: Literal["day", "hour", "minute"] = "day"
 
@@ -656,7 +661,7 @@ class Mapped(BaseModel):
 
 
 # The most moments one of an elapsed time's ends chooses among, and how deep one is written.
-MOMENTS = 8
+MOMENTS = MOST
 MOMENT_DEPTH = 3
 # What the day a question is asked of is counted from the first day of, and how far (a century).
 CalendarPeriod = Literal["week", "month", "quarter", "year"]
@@ -1526,7 +1531,7 @@ class Measure(BaseModel):
         "값을 separator로 이어 붙인 한 문자열 (예: 쉼표로 이은 이름들). 행마다 하나씩이라 "
         "같은 값도 거듭 나오고, 값이 없는 행은 빼며, 값이 하나도 없으면 null",
     )
-    by: str | None = Field(
+    by: ColumnName | None = Field(
         default=None,
         description="first·last의 순서 컬럼 (같은 테이블의 시간 컬럼). list에서는 질문이 "
         "순서를 말할 때만 그 순서의 컬럼 (안쪽 질의의 순위 수치 m0… 포함). 비우면 값 순",
@@ -1568,7 +1573,7 @@ class Measure(BaseModel):
         "조건의 수는 아니다",
     )
     table: str | None = Field(default=None, description="지표가 없을 때만: database.table")
-    column: str | None = Field(default=None, description="지표가 없을 때만. count(*)면 null")
+    column: ColumnName | None = Field(default=None, description="지표가 없을 때만. count(*)면 null")
     expression: Expression | None = Field(
         default=None,
         description="지표가 없을 때 행마다 계산하는 수(점수·지수처럼 컬럼 여럿을 식으로 묶은 "
@@ -1689,7 +1694,7 @@ class Measure(BaseModel):
 
 class Dimension(BaseModel):
     table: str
-    column: str = Field(default="", description="나눌 컬럼. rows_in으로 나눌 때는 비움")
+    column: ColumnName = Field(default="", description="나눌 컬럼. rows_in으로 나눌 때는 비움")
     via: list[str] = Field(default=[], max_length=32, description=_VIA)
     membership: SkipJsonSchema[Membership | None] = Field(
         default=None, exclude_if=lambda value: value is None

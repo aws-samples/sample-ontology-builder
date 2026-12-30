@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from core.knowledge.chosen_dates import ChosenColumn
 from core.knowledge.counted import counts_rows
 from core.knowledge.days import earliest_day, newest_day
 from core.knowledge.forms import unknown_words
@@ -355,11 +356,15 @@ def _metric(snapshot: KnowledgeSnapshot, metric_id: str) -> MetricKnowledge:
 
 
 def _own_dates(table: TableKnowledge) -> list[str]:
-    """A table's dates, its dated partition apart."""
+    """A table's dates, its dated partition apart: those it holds, none a spec chooses among them
+    (definition table date.chosen)."""
     return [
         c.name
         for c in table.columns
-        if _is_time(c) and not c.partition_key and c.name not in table.temporal_partition_keys
+        if _is_time(c)
+        and not isinstance(c, ChosenColumn)
+        and not c.partition_key
+        and c.name not in table.temporal_partition_keys
     ]
 
 

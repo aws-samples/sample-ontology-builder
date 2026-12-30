@@ -33,6 +33,7 @@ from core.query.plan.bound import (
     OwnRule,
     ParentRule,
 )
+from core.query.plan.chosen_dates import chosen_expr
 from core.query.plan.date_parts import part_expr, read_as
 from core.query.plan.digits import (
     WORKED_OUT,
@@ -114,14 +115,17 @@ class _Query:
 
     def ref(self, column: BoundColumn) -> exp.Expr:
         """The column as these rows read it: a JSON column's field from that column
-        (knowledge/json_columns.py), a part of a date from the date (date_parts.py), any other
-        by its name."""
+        (knowledge/json_columns.py), a part of a date from the date (date_parts.py), a date chosen
+        among others from those (chosen_dates.py), any other by its name."""
         if column in self.projected:
             return col(self.base, self.projected[column])
         alias = self.aliases[tuple(j.id for j in column.via)]
         if (read := read_as(column)) is not None:
             of, part = read
             return part_expr(of, part, col(alias, of.name))
+        chosen = chosen_expr(column, lambda name: col(alias, name))
+        if chosen is not None:
+            return chosen
         return read_expr(column.table.knowledge, column.name, alias)
 
     def type_of(self, column: BoundColumn) -> str:

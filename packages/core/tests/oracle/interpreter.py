@@ -944,6 +944,14 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # added up of a thousand rows in one order and in another, whose steps may leave more than the 15th
 # digit, and a number of no end (3/7) of which that digit is written either way.
 
+# D74 (definition table date.chosen) A date may be chosen among two to eight of a row's own, named
+# where a column of their table is: `first_of(a,b)`, the first of them in that order that has a
+# value; `latest_of(a,b)` and `earliest_of(a,b)`, the latest and the earliest, none where one of
+# them has none (as D48 chooses a moment). It is a column of that table then, of the time role: a
+# time where all of them are of one TIMESTAMP type, and else the day, each read as its rows write it
+# (D1). What is said of a date of the table is said of it: a period, a bucket, a condition, an
+# order. It is none of the dates the table holds: where none is named, one of those is meant (C3b).
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -1275,6 +1283,65 @@ def _with_date_parts(
         tables.append(t.model_copy(update={"columns": [*t.columns, *added]}))
         read[t.id] = [(*r, *(_part(r[i], part) for i, part in values)) for r in rows.get(t.id, [])]
     return snapshot.model_copy(update={"tables": tables}), read
+
+
+_CHOSEN = "a date chosen among others (D74)"  # marks the column of one
+
+
+def _every_text(node: Any) -> Iterator[str]:
+    if isinstance(node, BaseModel):
+        node = node.model_dump(mode="json")
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict | list):
+        for value in node.values() if isinstance(node, dict) else node:
+            yield from _every_text(value)
+
+
+def _with_chosen_dates(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]
+) -> tuple[KnowledgeSnapshot, dict[str, list[tuple]]]:
+    """D74: the dates `spec` names as chosen among others, each a column of their table, its value
+    read in every row."""
+    named = sorted(
+        {
+            (m[0], m[1], tuple(m[2].split(",")))
+            for text in _every_text(spec)
+            if (m := re.fullmatch(r"(first|latest|earliest)_of\(([\w,]+)\)", text))
+        }
+    )
+    tables, read = [], dict(rows)
+    for t in snapshot.tables:
+        at = {c.name: i for i, c in enumerate(t.columns)}
+        for name, kind, among in named:
+            if not (2 <= len({*among}) == len(among) <= 8) or name in at:
+                continue
+            of = [t.columns[at[x]] for x in among if x in at and _dated(t.columns[at[x]])]
+            if len(of) < len(among):
+                continue
+            types = {c.type.lower() for c in of}
+            timed = len(types) == 1 and min(types).startswith("timestamp")
+            chosen = ColumnKnowledge(
+                name=name, type=of[0].type if timed else "date", role="time", description=_CHOSEN
+            )
+            held = [
+                (*r, _chosen_of(kind, [(instant if timed else day)(r[at[x]]) for x in among]))
+                for r in read.get(t.id, [])
+            ]
+            t = t.model_copy(update={"columns": [*t.columns, chosen]})
+            read[t.id] = held
+        tables.append(t)
+    return snapshot.model_copy(update={"tables": tables}), read
+
+
+def _chosen_of(kind: str, each: list[Any]) -> Any:
+    """D74: the one of a row's dates that is chosen."""
+    there = [x for x in each if x is not None]
+    if kind == "first":
+        return there[0] if there else None
+    if len(there) < len(each):
+        return None
+    return max(there) if kind == "latest" else min(there)
 
 
 def _dated(c: ColumnKnowledge) -> bool:
@@ -3768,7 +3835,7 @@ def row_day(data: Data, f: Figure, row: dict) -> date | None:
 def meant_date(t: TableKnowledge) -> tuple[str | None, list[str]]:
     """§2.1 (C3b): the table's one time column; a partition key and one event date mean
     the event date (the partition key only prunes). Else no date, and the candidates."""
-    times = time_columns(t)
+    times = [c.name for c in t.columns if c.role == "time" and c.description != _CHOSEN]  # D74
     if len(times) == 1:
         return times[0], []
     partitions = {*t.temporal_partition_keys, *(c.name for c in t.columns if c.partition_key)}
@@ -6935,6 +7002,7 @@ def _answer_placed(
     """`interpret` of a question every definition of which is placed."""
     snapshot, rows = _with_json_fields(snapshot, rows)
     snapshot, rows = _with_date_parts(snapshot, spec, rows)
+    snapshot, rows = _with_chosen_dates(snapshot, spec, rows)
     if any(
         dimension.membership is not None
         for dimension in [*spec.dimensions, *(spec.over.dimensions if spec.over else [])]
