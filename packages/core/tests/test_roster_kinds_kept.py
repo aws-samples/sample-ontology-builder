@@ -208,6 +208,20 @@ def test_a_table_is_of_each_thing_by_its_key_its_name_or_what_tells_it_alone(by,
     assert measured(of_them, rows_of(7, 5), roster_of(known, of_them), known) == looked
 
 
+def test_a_table_by_a_number_shown_with_the_name_of_each_is_of_each():
+    """A card says who holds it: no count says that each has one, the name beside it does."""
+    cards = table("x.cards", [column("card", "string", "identifier")], key_columns=["card"])
+    holds = {"names": {"staff_id": "name", "card": "name"}}
+    register = with_columns(column("card", "string", "attribute"), **holds)
+    held = join("x.cards", "x.staff", ("card", "card"))
+    known = snapshot([register, runs_table(), cards], [DROVE, held])
+    of = spec(dimensions=[Dimension(table="x.staff", column="card", label="카드", fill=True)])
+    rows = [[str(at), *row] for at, row in enumerate(rows_of(7, 5))]
+    roster = roster_of(known, of)
+    assert [(c.name, name.name) for _, c, name in roster.keys] == [("card", "name")]
+    assert measured(of, rows, roster, known)
+
+
 # ----- Which columns put them in kinds ------------------------------------------------------
 
 
