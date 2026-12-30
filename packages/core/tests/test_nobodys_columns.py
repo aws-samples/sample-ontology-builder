@@ -940,6 +940,22 @@ def test_cells_are_read_however_they_are_set_apart(head, cells, doubts):
             assert found == (every(lines) if doubts else set()), shown[2]
 
 
+def test_a_place_may_touch_a_name():
+    values = [[f"{side} 창고", *row[1:]] for side, row in zip("동서남북", VALUES, strict=True)]
+    table = Table(["창고", "금액", "건수"], values, question="창고별 금액과 건수")
+    for form in ("{name}{k}위", "{k}{name}"):
+        for word, left in (("순위", set()), ("요금", {0, 1, 2, 3})):
+            lines = [[form.format(name=r[0], k=k), *r[1:]] for k, r in enumerate(values, 1)]
+            assert doubted([f"창고 ({word})", "금액", "건수"], lines, [table]) == left, form
+
+
+def test_a_line_with_other_cells_than_the_headings_is_left_as_it_was():
+    head = ["Order", "Fee", "Value"]
+    lines = [[row[0], str(k), row[1]] for k, row in enumerate(ORDERS.rows, 1)]
+    assert doubted(head, lines, [ORDERS]) == every(lines)
+    assert not doubted(head, [[*line, "-"] for line in lines], [ORDERS])
+
+
 def test_a_table_without_headings_has_its_places():
     lines = [[str(k), *row] for k, row in zip(PLACES, VALUES, strict=True)]
     text = "\n".join(markdown(lines))
@@ -1030,6 +1046,7 @@ def test_a_number_behind_the_same_letters_in_every_line_is_said_of_the_rows():
     assert lettered(["B31", "B32", "B33", "B34", "B36"], "Dock") == {4}
     for whole in (True, False):
         assert lettered(["5", "32", "7", "8", "9"], "Dock", whole) == {0, 2, 3, 4}
+    assert lettered(["USD3", "USD4", "-"]) == {0, 1}
     # A quarter is a date, letters that differ or a number that does not are a word's.
     assert not lettered(["Q1", "Q2", "Q3", "Q4"])
     assert not lettered(["W1", "W2", "W3", "W14"])
