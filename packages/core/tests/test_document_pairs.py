@@ -4,7 +4,11 @@ or as its owner decided."""
 import pytest
 from test_query_semantics import column, join, run, snapshot, table
 
-from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
+from core.knowledge.document_definitions import (
+    CalculationLack,
+    DocumentDefinition,
+    ReadCalculation,
+)
 from core.query.document_held import document_id
 from core.query.document_pairs import average_over_links, computes
 from core.query.held import HeldDefinition
@@ -805,6 +809,13 @@ def test_review_asks_about_weight_only_for_a_possible_repeated_pair():
         {"kind": "repeat_weight", "subject": "item", "group": "Warehouse"}
     ]
     assert d.model_dump_json() == before
+    # What it asks still comes after it: an answer to the one is none to the other.
+    d.calculation.still_asks = [CalculationLack(name="spare", why="which_rows", asks="Spares too?")]
+    assert questions(view, d) == [
+        {"kind": "repeat_weight", "subject": "item", "group": "Warehouse"},
+        {"kind": "missing", "ask": "Spares too?"},
+    ]
+    d.calculation.still_asks = []
     day = {"table": "shop.items", "column": "value", "op": ">=", "value": "2031-05-01"}
     d.calculation.held["since"] = {"rows": day, "says": "From 1 May 2031."}
     assert not questions(view, d)  # nor of one counted from a day on, which is no such average

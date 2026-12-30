@@ -28,6 +28,7 @@ from test_row_values import FIRST, _definition, _departments
 from core.documents.bearings import Bearing
 from core.documents.definition_rules import Rule, changing, of_days
 from core.knowledge.document_definitions import (
+    CalculationLack,
     DocumentDefinition,
     ReadCalculation,
     RuleLeft,
@@ -227,10 +228,11 @@ def test_who_may_not_read_all_it_was_read_with_is_told_the_rules_they_may_and_no
     """What a reading noted beside a calculation may be in the words of any of those documents;
     what the rules left to the question are in is kept with each of them."""
     word, rules = SAID[lang], RULES[lang]
+    asks = [CalculationLack(name="annex", why="other", asks=rules.memo)]
     told = [RuleLeft(says=rules.memo, of=["memo"])]
     for noted in (
         {"left_out": [rules.memo], "grounds": [rules.memo]},
-        {"left_out": [rules.memo], "rows_told": told},
+        {"still_asks": asks, "rows_told": told},
         {"left_out": [rules.memo], "rows_told": []},
     ):
         d = with_left(lang, (rules.guide, ""), **noted)
@@ -318,6 +320,21 @@ def test_a_rule_that_names_what_a_person_may_not_see_is_not_told_them(lang, of_d
     assert held_over(whole, sold) == both
 
 
+@LANGUAGES
+def test_nor_is_what_is_asked_of_it_by_a_name_they_may_not_see(lang):
+    rules = RULES[lang]
+    asks = [
+        CalculationLack(name=name, why="other", asks=says)
+        for name, says in (("day", rules.by_name), ("rebate", rules.day), ("day", rules.day))
+    ]
+    d = with_left(lang, still_asks=asks)
+    kept = visible(HOTEL, DataScope(denied_columns=frozenset({"hotel.stays.rebate"})))
+    for view, theirs in ((kept, asks[2:]), (HOTEL, asks)):
+        _, [given] = scoped(view, [d], lambda _: True)
+        assert given.calculation.still_asks == theirs
+        assert given.calculation.held == d.calculation.held
+
+
 def held_over(view, d: DocumentDefinition) -> list[str]:
     """What is told beside the calculation of a definition to whoever is given the view."""
     _, [given] = scoped(view, [d], lambda _: True)
@@ -331,10 +348,10 @@ def held_over(view, d: DocumentDefinition) -> list[str]:
 def test_a_calculation_stored_before_leaves_nothing_and_is_written_as_it_was():
     [held] = held_in(asked(SAID["en"].ask, guide(SAID["en"]))).values()
     stored = guide(SAID["en"]).calculation.model_dump(mode="json")
-    assert not {"not_in_it", "asked", "rows_told"} & stored.keys()
+    assert not {"not_in_it", "asked", "rows_told", "still_asks"} & stored.keys()
     read = ReadCalculation.model_validate_json(json.dumps(stored), context=STORED)
     assert (read.not_in_it, read.asked) == ([], []) and read.model_dump(mode="json") == stored
-    assert read.rows_told is None
+    assert (read.rows_told, read.still_asks) == (None, [])
     # A rule kept before it was told which of them are of a day is one of the number.
     stored["not_in_it"] = [{"says": RULES["en"].guide}]
     read = ReadCalculation.model_validate_json(json.dumps(stored), context=STORED)

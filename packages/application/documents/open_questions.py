@@ -23,6 +23,8 @@ from pydantic import BaseModel
 
 from application.artifacts import ArtifactNotFound
 from application.documents.document_store import JsonFiles
+from core.documents import asked_before
+from core.documents.asked_before import Became, RuleTold, open_still
 from core.documents.bearings import BEARING
 from core.documents.definition_rules import Rule
 from core.documents.given_rules import plain
@@ -57,11 +59,14 @@ class Found:
     defined: list[list[Picked]]
     read_with: Collection[tuple[str, str]]
 
-    def answers(self) -> list[Answer] | None:
-        """What answers each question; None where one of them stands."""
+    def answers(self, beside: Collection[int] = ()) -> list[Answer] | None:
+        """What answers each question that something does; None where one stands that is not of
+        `beside` (by its place): those are asked on, whatever the definition is held to."""
         each = zip(self.questions, self.picked, self.defined, strict=True)
         answers = [Answer(question, picked or defined) for question, picked, defined in each]
-        return answers if all(answer.picked for answer in answers) else None
+        if any(not answer.picked and n not in beside for n, answer in enumerate(answers)):
+            return None
+        return [answer for answer in answers if answer.picked]
 
 
 class _At(BaseModel):
@@ -219,6 +224,35 @@ class OpenQuestions:
             None if p is None else [Picked(said[at.document, at.statement], at.quote) for at in p]
             for p in kept.picked
         ]
+
+
+def asked_on(
+    files: JsonFiles,
+    client: Callable[[], Any],
+    model: str,
+    prefix: str,
+    d: DocumentDefinition,
+    rules: Sequence[RuleTold],
+    before: Sequence[CalculationLack],
+    now: Sequence[CalculationLack],
+) -> list[CalculationLack]:
+    """Of what a definition asked before it was told the rows of `rules`, what neither they answer
+    nor `now` asks again (core.documents.asked_before): kept by all that was asked, as what is
+    picked is. All of it where the model does not say, and one of a name that is asked now once."""
+    questions, since = ([Question(x.name, x.asks) for x in each] for each in (before, now))
+    definition = {"word": d.word, "definition": own_words(d), "document": d.document_name}
+    asked = asked_before.request(definition, rules, questions, since, model)
+    key = f"{prefix}/answers/{fingerprint([asked])}.json"
+    try:
+        said = Became.model_validate_json(files.get_json(key))
+    except ArtifactNotFound, ValueError:
+        if (said := asked_before.read(client(), asked)) is not None:
+            files.put_json(key, said.model_dump_json())
+        else:
+            log.warning("document.asked_before_unwritten")
+    left = range(len(before)) if said is None else open_still(said, rules, len(before), len(now))
+    names = {plain(x.name) for x in now}
+    return [before[n] for n in left if plain(before[n].name) not in names]
 
 
 def _is_in(said: Said, words: str) -> bool:

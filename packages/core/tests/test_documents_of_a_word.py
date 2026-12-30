@@ -864,6 +864,31 @@ def test_its_owner_is_asked_which_of_the_two_the_document_means(said):
         assert {"kind": "missing", "ask": "?"} in questions(HOTEL, d) or not read or read.held
 
 
+# ---- a word that is computed while its owner is asked something of it ----------------------
+
+
+# What the handbook leaves open of its stays.
+OPEN = {
+    "Stay price": "Are the stays of the staff counted too?",
+    "숙박 단가": "직원이 묵은 숙박도 셉니까?",
+    "宿泊単価": "従業員の宿泊も数えますか。",
+}
+
+
+def asks_still(d: DocumentDefinition, *asks: str, **more: Any) -> DocumentDefinition:
+    left = [CalculationLack(name=f"q{n}", why="which_rows", asks=a) for n, a in enumerate(asks)]
+    read = d.calculation.model_copy(update={"still_asks": left, **more})
+    return d.model_copy(update={"calculation": read})
+
+
+@LANGUAGES
+def test_its_owner_is_asked_what_it_asks_still(said):
+    d = asks_still(guide(said), OPEN[said.word], "", OPEN[said.word], "x" * 501)
+    assert questions(HOTEL, d) == [{"kind": "missing", "ask": OPEN[said.word]}]
+    # Before all else of it, that its document says two things.
+    assert [q["kind"] for q in questions(HOTEL, worked_apart(d))] == ["example_apart"]
+
+
 # ---- a person who may read some of the documents ----------------------------------------
 
 
