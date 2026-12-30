@@ -17,6 +17,8 @@ from packages.apps.answerer.tests.test_agent import (
     tool,
 )
 from packages.apps.answerer.tests.test_agent import Model as Written
+from packages.apps.answerer.tests.test_document_streaming import SectionModel, snapshots
+from packages.apps.answerer.tests.test_source_answer_continuity import document
 
 BY_USER = {
     "answerable": True,
@@ -204,3 +206,87 @@ def test_an_earlier_result_is_read_again_by_its_id_and_no_other_is(
     assert '["U12", "90"]' in results[0]["content"][0]["text"]
     # No question was asked of the data again, and no figure of the reply was in doubt.
     assert after.question_ids == [] and after.model_calls == 3
+
+
+def test_a_follow_up_cites_the_result_it_was_given_without_reading_it_again(
+    app, client, as_user, connected, enabled, answered
+):
+    """Told to read an earlier result where it is given, it cited it, was refused for not
+    having read it, read it again and wrote the same answer: two responses more."""
+    turn, _, _ = answered
+    (data,) = turn.question_ids
+    id = followed(client, as_user, connected, turn, "그래서 누가 가장 많이 결제했어?")
+    model = Model(
+        tool("compose_answer", {"sections": [{"text": WRONG, "references": [data]}]}),
+        mended(RIGHT),
+    )
+    run(app, model, connected, id)
+    after = enabled.get(connected, id, "alice")
+    assert after.status == "completed", after.error
+    assert [c.name for c in after.calls] == ["compose_answer"] and not after.question_ids
+    ((said,), (cited,)) = after.answer_sections, after.answer_sections[0]["references"]
+    # Its words are held to that result all the same, as this turn's own are.
+    assert said["text"] == RIGHT and after.text == f"**계산 결과**\n{RIGHT}"
+    assert (said["kinds"], cited["id"]) == (["calculation"], data)
+    assert cited["knowledge_version"] == turn.knowledge_version and after.model_calls == 2
+
+
+def test_an_earlier_result_cited_beside_this_turn_s_own_is_held_to_as_well(
+    app, client, as_user, connected, enabled, answered, source_queries
+):
+    turn, _, _ = answered
+    (data,) = turn.question_ids
+    source_queries.result = QueryResult(
+        ["User", "결제 건수"], [["U77", "5"]], 10, types=("varchar", "bigint")
+    )
+    id = followed(client, as_user, connected, turn, "다른 기간은 어때?")
+    sections = [
+        {"text": "그 기간에는 U77이 5건을 결제했습니다.", "references": ["{own}"]},
+        {"text": WRONG, "references": [data]},
+    ]
+
+    class Comparing(Model):
+        """Cites the result its own question gave by the ID it came with."""
+
+        async def complete(self, model_id, messages, tools, output_tokens, *, forced=None):
+            reply = await super().complete(model_id, messages, tools, output_tokens, forced=forced)
+            use = reply.content[0].get("toolUse", {})
+            if use.get("name") == "compose_answer":
+                own = enabled.get(connected, id, "alice").question_ids[0]
+                use["input"] = json.loads(json.dumps(use["input"]).replace("{own}", own))
+            return reply
+
+    model = Comparing(
+        tool("ask", {"question": "사용자별 결제 건수"}, "again"),
+        tool("compose_answer", {"sections": sections}, "compose"),
+        mended(RIGHT),
+    )
+    run(app, model, connected, id)
+    after = enabled.get(connected, id, "alice")
+    assert after.status == "completed", after.error
+    assert [s["text"] for s in after.answer_sections] == [sections[0]["text"], RIGHT]
+
+
+@pytest.mark.parametrize(("said", "ended"), [(RIGHT, "completed"), (WRONG, "failed")])
+def test_a_section_shown_as_it_is_written_cites_an_earlier_result_it_says_right(
+    app, client, as_user, connected, enabled, answered, said, ended
+):
+    """An answer from documents is shown section by section, and nothing puts one right
+    after: one that says an earlier result wrong is never shown. Citing that result ended
+    the whole turn until 2026-12-31, however right the words."""
+    turn, _, _ = answered
+    (data,) = turn.question_ids
+    app.state.document_chat = True
+    doc = document(app, connected)
+    id = followed(client, as_user, connected, turn, "가격은 얼마고, 누가 가장 많이 결제했어?")
+    model = SectionModel(doc.id)
+    model.sections[1] = {"text": said, "references": [data]}
+    events = run(app, model, connected, id)
+    last = snapshots(events)[-1]
+    assert last["status"] == ended, last.get("error")
+    shown = [s["kinds"] for s in last["published_sections"]]
+    assert shown == ([["source"], ["calculation"]] if ended == "completed" else [])
+    assert WRONG not in json.dumps(snapshots(events), ensure_ascii=False)
+    after = enabled.get(connected, id, "alice")
+    assert [c.name for c in after.calls][:2] == ["get_document_evidence", "begin_answer"]
+    assert not after.question_ids and after.first_result_at is not None

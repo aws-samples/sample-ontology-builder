@@ -306,7 +306,12 @@ class ModelTools:
             try:
                 sections = resolve(turn, args)
             except ValueError as error:
-                return {"tool_error": True, "message": str(error)}
+                # Beside what is wrong with it, all that its sections may cite.
+                return {
+                    "tool_error": True,
+                    "message": f"{error}. Write every section again.",
+                    "host_answer_references": list(references(turn).values()),
+                }
             return {
                 "status": "grounded_answer",
                 "sections": [section.model_dump(mode="json") for section in sections],

@@ -17,7 +17,6 @@ from collections.abc import (
     Callable,
     Collection,
     Iterable,
-    Iterator,
     Mapping,
     Sequence,
 )
@@ -28,7 +27,7 @@ from mcp_contract.views import answer_view
 
 from application.questions.agent_context import compacted, gathered, size
 from application.questions.agent_models import AgentTurn
-from application.questions.agent_words import RESULT, tool_results, untrusted
+from application.questions.agent_words import handed, tool_results, untrusted
 from application.questions.answer_grounding import AnswerSection, rendered
 from application.questions.comparison_amounts import comparison
 from core import prompts
@@ -154,7 +153,7 @@ def results_read(
         among = {k: result.get(k) for k in WORDS} if table or parts else result
         told.append(json.dumps(among, ensure_ascii=False))
 
-    for given in _handed(messages):
+    for given in handed(messages):
         for earlier in given.pop("earlier_conversation", None) or []:
             asked.append(str(earlier.get("question", "")))
             told.append(str(earlier.get("answer", "")))
@@ -175,15 +174,6 @@ def results_read(
 
 # What the host puts before the question that the person said.
 SAID = ("original_question", "user_clarification")
-
-
-def _handed(messages: Sequence[dict[str, Any]]) -> Iterator[dict[str, Any]]:
-    """What the host put before the question: the conversation so far, a choice made."""
-    for block in messages[0].get("content", []) if messages else []:
-        if matched := RESULT.match(str(block.get("text", ""))):
-            given = json.loads(matched.group(1))
-            if isinstance(given, dict):
-                yield given
 
 
 def earlier_results(
@@ -355,7 +345,7 @@ async def hold(
     }
     # A follow-up may compare two already-visible answers. Use only the
     # association the writer was given, never text fetched from an older record.
-    for given in _handed(turn.messages):
+    for given in handed(turn.messages):
         for previous in given.get("earlier_conversation") or []:
             returned = previous.get("results") or []
             if len(returned) == 1 and (key := returned[0].get("question_id")):

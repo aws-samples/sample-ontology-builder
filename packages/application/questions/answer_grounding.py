@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from application.questions.agent_words import tool_results
+from application.questions.agent_words import handed, tool_results
 from application.questions.question_store import Question
 
 
@@ -40,7 +40,16 @@ class AnswerSection(BaseModel):
     references: list[dict]
 
 
-def references(turn) -> dict[str, dict]:
+# Why a section of a composed answer is refused, as its writer is told.
+UNREAD = "Read the evidence before citing its exact returned reference ID"
+MIXED = "Separate source claims, project definitions and calculations into their own sections"
+BUDGET = 16_000
+
+
+def references(turn, *, earlier: bool = True) -> dict[str, dict]:
+    """What a section of the turn's answer may cite, by the ID it is cited by. `earlier`:
+    with the earlier turns' data results it was given (earlier_read); without them, what
+    the turn itself read."""
     found = {id: {"id": id, **value} for id, value in turn.graph_references.items()}
     for value in found.values():
         if value["kind"] == "source":
@@ -80,7 +89,28 @@ def references(turn) -> dict[str, dict]:
             part,
             {"id": part, "kind": "calculation", "knowledge_version": turn.knowledge_version},
         )
+    for id, version in earlier_read(turn).items() if earlier else ():
+        found.setdefault(id, {"id": id, "kind": "calculation", "knowledge_version": version})
     return found
+
+
+def earlier_read(turn) -> dict[str, int | None]:
+    """The earlier turns' data results this one was given with the conversation
+    (agent_run.results_of: as this person may see them), by ID, each with the version it was
+    computed on. The agent is told to read one there, or whole with get_question, and until
+    2026-12-31 only one read again could be cited: of nine follow-ups composed in the
+    conversations kept, three cited a result they had been given, were refused, read it again
+    and wrote the same answer. One given by its ID alone, for want of room, has not been
+    read."""
+    versions = getattr(turn, "earlier_results", None) or {}
+    return {
+        result["question_id"]: versions[result["question_id"]]
+        for told in (handed(turn.messages) if versions else ())
+        for previous in told.get("earlier_conversation") or []
+        for result in previous.get("results") or []
+        if result.get("question_id") in versions
+        and set(result) - {"question_id", "definitions_changed_since"}
+    }
 
 
 def parts_read(turn) -> list[str]:
@@ -123,29 +153,53 @@ def quoted_by_results(turn) -> dict[str, int]:
     return found
 
 
-def resolve(turn, body: dict) -> list[AnswerSection]:
+def standing(turn, body: dict) -> tuple[list[AnswerSection], list[str]]:
+    """The sections of a composed answer whose basis holds, and what is wrong with the
+    others: every one of them, by its place and what it cites. Told the first alone and not
+    where, a writer put it right and was refused again for the next (2026-12-31: one answer
+    of seven sections had three wrong)."""
     draft = GroundedAnswer.model_validate(body)
     known = references(turn)
-    sections = []
-    for piece in draft.sections:
-        if any(ref not in known for ref in piece.references):
-            raise ValueError("Read the evidence before citing its exact returned reference ID")
-        proofs = [known[ref] for ref in dict.fromkeys(piece.references)]
-        if len({p["kind"] for p in proofs}) > 1:
-            raise ValueError(
-                "Separate source claims, project definitions and calculations "
-                "into their own sections"
-            )
-        sections.append(
-            AnswerSection(
-                text=piece.text,
-                references=proofs,
-                kinds=sorted({p["kind"] for p in proofs}),
-            )
-        )
-    if sum(len(s.text) for s in sections) > 16000:
+    sections, unread, mixed = [], [], []
+    for number, piece in enumerate(draft.sections, 1):
+        cited = list(dict.fromkeys(piece.references))
+        proofs = [known[ref] for ref in cited if ref in known]
+        kinds = sorted({p["kind"] for p in proofs})
+        if missing := [ref[:120] for ref in cited if ref not in known]:
+            unread.append(f"section {number} cites {', '.join(missing)}")
+        if len(kinds) > 1:
+            each = ", ".join(f"{p['id']} ({p['kind']})" for p in proofs)
+            mixed.append(f"section {number} cites {each}")
+        if not missing and len(kinds) == 1:
+            sections.append(AnswerSection(text=piece.text, references=proofs, kinds=kinds))
+    wrong = [f"{why}: {'; '.join(at)}" for why, at in ((UNREAD, unread), (MIXED, mixed)) if at]
+    return sections, wrong
+
+
+def resolve(turn, body: dict) -> list[AnswerSection]:
+    sections, wrong = standing(turn, body)
+    if wrong:
+        raise ValueError(". ".join(wrong))
+    if sum(len(s.text) for s in sections) > BUDGET:
         raise ValueError("Answer exceeds its display budget")
     return sections
+
+
+def left_to_read(turn, body: dict) -> bool:
+    """Whether a refused answer cites what the turn was told of and has not read: that can
+    be read before it is written again. An ID found nowhere in what it was given was made
+    up, and there is nothing to read for it."""
+    known = references(turn)
+    try:
+        draft = GroundedAnswer.model_validate(body)
+    except ValueError:
+        return False
+    missing = {ref for piece in draft.sections for ref in piece.references} - set(known)
+    told = (
+        [str(m.get("content")) for m in turn.messages if m.get("role") == "user"] if missing else []
+    )
+    refused = f"{UNREAD}: "
+    return any(ref in words for ref in missing for words in told if refused not in words)
 
 
 def rendered(sections: list[AnswerSection], language="ko") -> str:

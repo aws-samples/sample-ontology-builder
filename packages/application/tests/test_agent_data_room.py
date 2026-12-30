@@ -100,9 +100,11 @@ def test_the_documents_leave_room_for_the_data_question():
     # Told once the documents were spent, it asked the data part, then answered.
     assert "documents_spent" in model.told and len(asks(turn)) == 1
     assert turn.documents_spent
-    # No document call ran after the documents were spent.
+    # No document call ran after the documents were spent: the turn's last response wrote
+    # its answer, from both.
     names = [c.name for c in turn.calls]
-    assert names.index("ask") == len(names) - 1 or names[names.index("ask") + 1 :] == []
+    assert names[names.index("ask") + 1 :] == ["compose_answer"]
+    assert turn.text == "자료로 정리한 답."
     assert turn.model_calls <= DEFAULT.model_calls and spent(turn) <= DEFAULT.tool_calls
 
 
@@ -114,7 +116,8 @@ def test_an_evidence_batch_is_one_call():
     searches = [c for c in turn.calls if c.name == "search_documents"]
     # Each response's four reads counted as one call: more were read than the limit.
     assert len(reads) == 4 * len(searches) and len(turn.calls) > DEFAULT.tool_calls
-    assert spent(turn) == 2 * len(searches) + len(asks(turn))
+    composed = [c for c in turn.calls if c.name == "compose_answer"]
+    assert spent(turn) == 2 * len(searches) + len(asks(turn)) + len(composed)
 
 
 def test_a_data_question_called_at_the_wrap_up_is_kept_when_no_data_was_read():

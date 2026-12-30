@@ -8,7 +8,7 @@ It flags, it never rewrites: a false alarm costs a log line, not an answer.
 
 import json
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from typing import Any
 
 # snake_case tokens are identifiers in any prose a person would write; a file's name, which
@@ -39,6 +39,15 @@ def untrusted(value: object) -> str:
     text = json.dumps(value, ensure_ascii=False, allow_nan=False)
     text = text.replace("<", "\\u003c").replace(">", "\\u003e")
     return f"<untrusted_tool_result>\n{text}\n</untrusted_tool_result>"
+
+
+def handed(messages: Sequence[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    """What the host put before the question: the conversation so far, a choice made."""
+    for block in messages[0].get("content", []) if messages else []:
+        if matched := RESULT.match(str(block.get("text", ""))):
+            given = json.loads(matched.group(1))
+            if isinstance(given, dict):
+                yield given
 
 
 def _names(value: Any, out: set[str]) -> None:

@@ -11,7 +11,7 @@ import json
 import pytest
 
 from adapters.models.agent_streaming import StreamingClaudeAgentModel
-from packages.apps.answerer.tests.test_agent import Model, create, run, tool, tool_results
+from packages.apps.answerer.tests.test_agent import Model, create, run, tool
 from packages.apps.answerer.tests.test_document_streaming import snapshots
 from packages.apps.answerer.tests.test_source_answer_continuity import document, project
 
@@ -46,8 +46,8 @@ class Provider:
 
 
 class Writer(Model):
-    """Reads the document and begins its answer, twice if told to write it again; each
-    composition is the provider's next, read by the host's streaming parser."""
+    """Reads the document and begins its answer; each composition is the provider's next,
+    read by the host's streaming parser."""
 
     def __init__(self, document_id, *compositions):
         super().__init__(
@@ -57,7 +57,6 @@ class Writer(Model):
                 "read-source",
             ),
             tool("begin_answer", {}, "begin-source-answer"),
-            tool("begin_answer", {}, "begin-source-answer-again"),
         )
         self.provider = Provider(compositions)
 
@@ -94,10 +93,10 @@ def test_a_section_its_schema_refuses_is_written_again_not_the_end_of_the_turn(
     assert [s["text"] for s in ended["published_sections"]] == [PRICE]
     assert PRICE in events[-2]["question"]["answer"]["message"]
     # Told, as compose_answer's tool error its arguments' schema gives the answer composed
-    # unstreamed (mcp_contract.agent), and asked once again: two compositions.
-    (told,) = [r for r in tool_results(model.requests) if r.get("tool_error")]
-    assert told["message"] == "도구 이름 또는 인자가 허용되지 않습니다."
-    assert len(model.provider.requests) == 2
+    # unstreamed (mcp_contract.agent), and asked once again at once: two compositions.
+    first, again = (json.dumps(r, ensure_ascii=False) for r in model.provider.requests)
+    told = "도구 이름 또는 인자가 허용되지 않습니다."
+    assert told in again and told not in first and len(model.requests) == 2
     # What it refused was never shown.
     shown = json.dumps(snapshots(events), ensure_ascii=False)
     assert "x" * 100 not in shown and "confidence" not in shown

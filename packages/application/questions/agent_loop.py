@@ -23,6 +23,7 @@ from application.questions.agent_context import (
     answered_text,
     compact,
     gathered,
+    gathered_by_id,
     model_messages,
     model_result,
     read_anything,
@@ -57,7 +58,15 @@ from application.questions.agent_words import (
     untrusted,
     versions_read,
 )
-from application.questions.answer_grounding import AnswerSection, references, rendered, resolve
+from application.questions.answer_grounding import (
+    BUDGET,
+    AnswerSection,
+    left_to_read,
+    references,
+    rendered,
+    resolve,
+    standing,
+)
 from application.questions.emf import say
 from application.questions.outside_parts import found_values, settled_against
 from application.questions.question_store import AnsweredScope
@@ -122,7 +131,16 @@ GATHERED_NOTES = {
         "so far.",
         "ja": "この質問の作業上限に達したため、ここまでに確認した結果で回答しました。",
     },
+    # Sections of the answer whose basis did not hold were left out (_answer_standing).
+    "basis": {
+        "ko": "근거를 확인하지 못한 설명은 제외했습니다.",
+        "en": "Explanations whose basis could not be confirmed were left out.",
+        "ja": "根拠を確認できなかった説明は除きました。",
+    },
 }
+# The compositions of one turn refused for what they cite before it is answered with what
+# stands of the last: each writes the whole answer again, about half a minute.
+REFUSED_AT_MOST = 2
 # A turn that read documents but could not compose from them says which it read.
 READ_NOTES = {
     "ko": "답을 정리하지 못했습니다. 이 질문에서 확인한 자료는 다음과 같습니다.",
@@ -913,7 +931,7 @@ class AgentLoop:
         self, turn: AgentTurn, model: StreamingComposingAgentModel, schemas: list[dict[str, Any]]
     ) -> ModelReply:
         pieces: list[dict[str, Any]] = []
-        known = references(turn)
+        known = references(turn, earlier=False)
         # A section is shown as written: nothing after the composition may change it. Of
         # what may still change a composed section, a calculation's (sections_held: the
         # rows a cut result shows, never said as its count) depends on the calculations
@@ -957,6 +975,12 @@ class AgentLoop:
             await self.check(turn)
             index = len(pieces) - 1
             part = verified[-1]
+            if "calculation" in part.kinds:
+                # An earlier turn's result, the only one such a turn may cite. Nothing puts
+                # a section right once it is shown: one in doubt is never shown.
+                results = await self._results(turn)
+                if await asyncio.to_thread(results.doubts, part.text):
+                    raise ValueError("A section says what its earlier result does not")
             public = PublishedSection(
                 id=f"{turn.composition_id}:{index}",
                 index=index,
@@ -1266,7 +1290,9 @@ class AgentLoop:
                     break
                 forced = (
                     "compose_answer"
-                    if turn.final_compose == "due" or turn.composition_pending
+                    if turn.final_compose == "due"
+                    or turn.composition_pending
+                    or self._last_composes(turn, schemas)
                     else None
                 )
                 if forced:
@@ -1742,15 +1768,32 @@ class AgentLoop:
             and read_anything(turn.messages)
         )
 
+    def _last_composes(self, turn: AgentTurn, schemas: list[dict[str, Any]]) -> bool:
+        """Whether the next response has to be the final composition: it is the turn's last,
+        and an answer resting on documents is taken from compose_answer alone. A begin_answer
+        there, or an answer in prose, left no response to compose in (2026-12-31: an answer
+        refused twice, then begun a third time with the last call)."""
+        return bool(
+            turn.source_revisions
+            and reserved(schemas)
+            and turn.model_calls + reserved(schemas) >= turn.limits.model_calls
+            and read_anything(turn.messages)
+        )
+
     async def _results(self, turn: AgentTurn) -> Results:
         """The data results the turn's words describe, and what else its writer was given.
         One whose rows the transcript does not hold whole is read as it is stored. So are
-        the conversation's earlier ones, when the turn read none of its own: its words are
-        of those."""
-        if self._read is None or self._read[0] != len(turn.messages):
+        the conversation's earlier ones, when the turn read none of its own (its words are
+        of those) and when a section of its answer cites one."""
+        named = {str(r.get("id")) for s in turn.answer_sections for r in s.get("references") or []}
+        earlier = [id for id in turn.earlier_results if id in named]
+        if self._read is None or self._read[0] != (len(turn.messages), *earlier):
             found, cut = results_read(turn.messages, turn.question)
             if not found.tables and not cut:
                 cut = dict.fromkeys(turn.earlier_results)
+            for id in earlier:
+                if all(table.reference != id for table in found.tables):
+                    cut.setdefault(id, None)
 
             def stored(id: str) -> Table | None:
                 try:
@@ -1766,7 +1809,7 @@ class AgentLoop:
 
             read = await asyncio.gather(*(asyncio.to_thread(stored, id) for id in cut))
             tables = [*found.tables, *(table for table in read if table is not None)]
-            self._read = len(turn.messages), replace(found, tables=tables)
+            self._read = (len(turn.messages), *earlier), replace(found, tables=tables)
         return self._read[1]
 
     async def _ask_shortly(
@@ -1881,6 +1924,8 @@ class AgentLoop:
             await self._coverage_ready(turn)
             said(turn)
             return
+        if await self._answer_standing(turn):
+            return
         found = gathered(turn.messages)
         language = turn.response_language or "ko"
         if not found:
@@ -1897,6 +1942,60 @@ class AgentLoop:
         turn.coverage_repair_attempted = True
         await self._coverage_ready(turn)
         said(turn)
+
+    async def _answer_standing(self, turn: AgentTurn) -> bool:
+        """Answer with what stands of the turn's last refused composition: its sections whose
+        basis holds, in their order, then each data answer none of them cites, as it came, and
+        that the rest was left out. False when none stands. The whole of it was dropped for
+        one section until 2026-12-31, and the person was shown the results' rows as text."""
+        last = next((c for c in reversed(turn.calls) if c.name == "compose_answer"), None)
+        if last is None or last.status != "failed":
+            return False
+        try:
+            stood, wrong = standing(turn, last.arguments)
+        except ValueError:  # its shape was refused, not what it cites
+            return False
+        kept: list[AnswerSection] = []
+        for section in stood:
+            if sum(len(s.text) for s in kept) + len(section.text) <= BUDGET:
+                kept.append(section)
+        if not kept:
+            return False
+        left_out = bool(wrong) or len(kept) < len(stood)
+        named = {ref["id"] for section in kept for ref in section.references}
+        known = references(turn)
+        for id, answer in gathered_by_id(turn.messages).items():
+            if id in known and id not in named:
+                kept.append(
+                    AnswerSection(text=answer, kinds=["calculation"], references=[known[id]])
+                )
+        language = turn.response_language or "ko"
+        await self._composed(
+            turn, [section.model_dump(mode="json") for section in kept], rendered(kept, language)
+        )
+        if left_out:
+            notes = GATHERED_NOTES["basis"]
+            turn.text += "\n\n" + notes.get(language, notes["ko"])
+        turn.coverage_repair_attempted = True
+        await self._coverage_ready(turn)
+        said(turn)
+        return True
+
+    async def _composed(self, turn: AgentTurn, sections: list[dict[str, Any]], text: str) -> None:
+        """`sections`, read as `text`, are the turn's answer: their words held to the results
+        they cite."""
+        turn.answer_sections, turn.text = sections, text
+        if cuts := row_cuts(turn.messages):
+            # Each section citing a result cut at its rows shown never says them as
+            # its count (agent_counts).
+            turn.answer_sections = sections_held(sections, cuts)
+            turn.text = rendered(
+                [AnswerSection.model_validate(s) for s in turn.answer_sections],
+                turn.response_language or "ko",
+            )
+        if not turn.published_sections:
+            await self._figures_checked(turn)
+            await self._script_checked(turn)
 
     async def _tools(self, turn: AgentTurn) -> bool:
         content = turn.messages[-1]["content"]
@@ -2075,6 +2174,17 @@ class AgentLoop:
         turn.messages.append({"role": "user", "content": results})
         for use in uses:
             next(c for c in turn.calls if c.id == use["toolUseId"]).result = None
+        refused = [c for c in turn.calls if c.name == "compose_answer" and c.status == "failed"]
+        if refused and any(refused[-1].id == use["toolUseId"] for use in uses):
+            if (
+                len(refused) >= REFUSED_AT_MOST
+                and not turn.published_sections
+                and await self._answer_standing(turn)
+            ):
+                return False
+            # Written again at once, told what each section may cite: a response that has
+            # nothing to read only asks to begin again. What it has yet to read, it reads.
+            begin_answer = not left_to_read(turn, refused[-1].arguments)
         if begin_answer:
             turn.final_compose = "due"
             turn.composition_pending = True
@@ -2082,8 +2192,6 @@ class AgentLoop:
             return True
         if grounded:
             call_id, result = grounded
-            turn.answer_sections = result["sections"]
-            turn.text = result["message"]
             if turn.published_sections:
                 final = result["sections"]
                 if len(final) != len(turn.published_sections) or any(
@@ -2094,17 +2202,7 @@ class AgentLoop:
                     for part, section in zip(turn.published_sections, final, strict=True)
                 ):
                     raise ValueError("The completed answer differs from its published sections")
-            if cuts := row_cuts(turn.messages):
-                # Each section citing a result cut at its rows shown never says them as
-                # its count (agent_counts).
-                turn.answer_sections = sections_held(result["sections"], cuts)
-                turn.text = rendered(
-                    [AnswerSection.model_validate(s) for s in turn.answer_sections],
-                    turn.response_language or "ko",
-                )
-            if not turn.published_sections:
-                await self._figures_checked(turn)
-                await self._script_checked(turn)
+            await self._composed(turn, result["sections"], result["message"])
             if not await self._coverage_ready(turn, call_id):
                 return True
             said(turn)
