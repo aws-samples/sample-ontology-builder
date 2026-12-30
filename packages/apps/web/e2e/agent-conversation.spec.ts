@@ -2957,6 +2957,8 @@ for (const width of [390, 1440]) {
           { sequence: 1, source: 'agent', kind: 'preface', text: '두 매장 자료를 확인하겠습니다.' },
         ],
       });
+      const said = page.locator('.question-thread').getByText('두 매장 자료를 확인하겠습니다.');
+      await expect(said).toBeVisible();
       await c.finish(
         [grades, counts],
         '북부 매장은 평점이 높고 남부 매장은 주문이 많습니다.\n\n| 매장 | 평점 | 주문 수 |\n|---|---:|---:|\n| 북부 | 3.789 | 23 |\n| 남부 | 3.126 | 27 |',
@@ -2970,7 +2972,6 @@ for (const width of [390, 1440]) {
       await expect(thread.getByRole('table')).toHaveCount(3);
       await expect(thread.locator('.agent-answer-tail')).toContainText('3.789');
       // What it said first stays where it was said: taken away, all under it would move up.
-      const said = thread.getByText('두 매장 자료를 확인하겠습니다.');
       await expect(said).toBeVisible();
       expect((await said.boundingBox())!.y).toBeLessThan(
         (await thread.locator('.stored-report').boundingBox())!.y,
