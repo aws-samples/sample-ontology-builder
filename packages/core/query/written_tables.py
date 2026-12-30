@@ -51,6 +51,16 @@ _PLACES = (*_RANKS, "번호", "순번", "연번", "순서", "no", "place", "posi
 _BY = ("by", "기준")
 # A sign in a heading that may say what nothing here reads ("순위 ▲").
 _UNREAD = re.compile(r"[^\w\s$₩€£¥%.,:()-]")
+# What a heading or a cell says of a gap of two percentages (readings.py shows it as "-23.3 pp"):
+# the words that say so, and each of them by itself.
+_GAP = re.compile(
+    r"(?:%|\uff05|퍼센트|パーセント)\s?(?:p(?![a-z])|포인트|ポイント)|(?<![a-z])pp(?![a-z])"
+    r"|percentage[\s-]points?(?![a-z])",
+    re.IGNORECASE,
+)
+_A_POINT = re.compile(
+    r"%|pp?|pt|percentage|points?|퍼센트|포인트|퍼센트포인트|パーセント|ポイント|パーセントポイント"
+)
 
 
 class ReadBack(NamedTuple):
@@ -139,7 +149,7 @@ def _reworded(table: Table, i: int, said: str, cells: Sequence[str], caption: st
             word in above
             # An ending may follow it ("평균은"), of a word that is not one letter ("분기").
             or (len(word) > 1 and not word.isascii() and any(w.startswith(word) for w in above))
-            or all(a is not None and _is_unit(word, a.unit, a.percent) for a in amounts)
+            or all(a is not None and _is_unit(word, a.unit, a.percent, a.points) for a in amounts)
             for word in _WORD.findall(left)
         )
     if (added := apart(name, said)) is None:
@@ -148,7 +158,10 @@ def _reworded(table: Table, i: int, said: str, cells: Sequence[str], caption: st
     units = {
         word
         for word in _WORD.findall(added)
-        if all(_is_unit(word, "USD" if "$" in value else "", "%" in value) for value in raw)
+        if all(
+            _is_unit(word, "USD" if "$" in value else "", "%" in value, says_points(value))
+            for value in raw
+        )
     }
     words = " ".join(word for word in _WORD.findall(added) if word not in units)
     phrase = " ".join(word for word in _WORD.findall(said) if word not in units)
@@ -162,8 +175,10 @@ def _numbered(heading: str) -> bool:
     return any(c.isdigit() for c in heading)
 
 
-def _is_unit(word: str, unit: str, percent: bool) -> bool:
+def _is_unit(word: str, unit: str, percent: bool, points: bool) -> bool:
     """Whether a word of a heading is the unit an amount is written in."""
+    if points and _A_POINT.fullmatch(word):
+        return True
     money = currency(word)
     if word == "%":
         return percent
@@ -207,6 +222,11 @@ def _rows(
                 whole.add(n)
     times = Counter(meant.values())
     return {n for n in whole if times[meant[n]] == 1}, meant
+
+
+def says_points(text: str) -> bool:
+    """Whether `text` says it is what two percentages are apart, and not points of any kind."""
+    return _GAP.search(text) is not None
 
 
 def says_places(heading: str) -> bool:
@@ -348,6 +368,11 @@ def _shown(table: Table, i: int, row: int, heading: str, cell: str) -> bool:
     held, written = table.exact[i].get(row), amount(cell)
     if held is None or written is None:
         return False
+    if says_points(str(value)) or says_points(name):
+        # A gap of two percentages is so many points, never so many percent of anything.
+        alone = not written.percent and not written.unit
+        in_points = written.points or (alone and says_points(heading + name))
+        return in_points and written.shows(held)
     percent = "%" in f"{value}{name}"
     if (written.percent and not percent) or (
         percent and not written.percent and "%" not in heading + name

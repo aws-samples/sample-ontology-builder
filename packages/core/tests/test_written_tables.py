@@ -1045,3 +1045,67 @@ def test_only_what_stands_above_a_table_is_over_it():
         ("", "\n\n## Lyon\n\nNone."),
     ):
         assert not given.doubts(before + "\n".join(lines) + after), before
+
+
+POINTS = Table(
+    ["지점", "앞", "뒤", "증감"],
+    [["북부", "73.33%", "50%", "-23.33 pp"], ["남부", "70%", "69%", "-1 pp"]],
+)
+
+
+@pytest.mark.parametrize(
+    ("heading", "cell", "right"),
+    [
+        *(
+            ("증감", cell, True)
+            for cell in (
+                "-23.33 pp",
+                "-23.33pp",
+                "-23.33%p",
+                "-23.33 %p",
+                "\u221223.3%p",
+                "-23.33포인트",
+                "-23.33%포인트",
+                "-23.33퍼센트포인트",
+                "-23.33ポイント",
+                "-23.3 points",
+                "-23.3 percentage points",
+            )
+        ),
+        # The heading says so for every cell under it, and nothing says so of a bare number.
+        *(
+            ("증감(" + unit + ")", "-23.33", True)
+            for unit in ("%p", "%포인트", "pp", "퍼센트포인트")
+        ),
+        ("증감(%p)", "-23.33%p", True),
+        ("증감", "-23.33", False),
+        ("증감(%)", "-23.33", False),
+        # Another amount, another sign, or a share of something.
+        ("증감", "-13.33%p", False),
+        ("증감", "23.33%p", False),
+        ("증감", "-23.33%", False),
+        ("증감", "-23.33원", False),
+        ("증감(%p)", "-23.33%", False),
+        ("증감", "-23.33%pq", False),
+    ],
+)
+def test_a_gap_of_two_percentages_is_read_back_in_points(heading, cell, right):
+    """2026-12-31: a result that keeps one stopped the check of a table written from it."""
+    other = cell.replace("23.33", "1").replace("23.3", "1").replace("13.33", "1")
+    lines = [["북부", "73.33%", "50%", cell], ["남부", "70%", "69%", other]]
+    back = read_back(POINTS, ["지점", "앞", "뒤", heading], lines, "", False)
+    assert (0 in back.lines) is right
+
+
+def test_points_are_no_unit_of_a_share_and_other_points_are_their_own():
+    shares = Table(["지점", "전환율"], [["북부", "23.33%"], ["남부", "1%"]])
+    lines = [["북부", "23.33%p"], ["남부", "1%"]]
+    assert read_back(shares, ["지점", "전환율"], lines, "", False).lines == {1}
+    # The points of a card, a hundred of which are no percentage of anything.
+    card = Table(["회원", "적립 포인트"], [["가", "1200"], ["나", "35"]])
+    lines = [["가", "1,200포인트"], ["나", "35"]]
+    assert read_back(card, ["회원", "적립 포인트"], lines, "", False).lines == {0, 1}
+    # A column that says it is in points and keeps its numbers alone.
+    named = Table(["지점", "증감(%p)"], [["북부", "-23.33"], ["남부", "-1"]])
+    lines = [["북부", "-23.33%p"], ["남부", "-1%"]]
+    assert read_back(named, ["지점", "증감(%p)"], lines, "", False).lines == {0}

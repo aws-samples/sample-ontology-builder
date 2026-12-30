@@ -229,7 +229,7 @@ def exactly(value: Any) -> Decimal | None:
     """The number a cell shows (shown_number), every digit of it."""
     if shown_number(value) is None or len(str(value)) > 80:
         return None
-    return Decimal(re.sub(r"[$,%\s]", "", str(value)).replace("\u2212", "-"))
+    return Decimal(re.sub(r"[$,%\s]|pp\s*$", "", str(value)).replace("\u2212", "-"))
 
 
 @dataclass(frozen=True)
@@ -240,6 +240,7 @@ class Amount:
     scale: Decimal
     percent: bool
     unit: str  # the mark of a currency, or the letters after it
+    points: bool = False  # said as what two percentages are apart (_POINTS)
 
     def shows(self, held: Decimal) -> bool:
         """Whether `held` is written so, at the digits it is written to: half a digit rounds
@@ -264,10 +265,11 @@ def amount(cell: str) -> Amount | None:
     whole, part, *marks, percent = number.groups()
     ahead = _AHEAD.fullmatch(cell[: number.start()])
     after = cell[number.end() :].strip()
+    points = _POINTS.fullmatch(cell[number.end() :].rstrip()) is not None
     if (
         ahead is None
         or (whole[0] == "0" and len(whole) > 1)
-        or (after and not after.isalpha())
+        or (after and not after.isalpha() and not points)
         or sum(map(bool, (ahead[2], after))) > 1
         or (ahead[1] and ahead[3])
     ):
@@ -278,6 +280,7 @@ def amount(cell: str) -> Amount | None:
         scale=Decimal(int(_scale(next((m for m in marks if m), "")))),
         percent=bool(percent),
         unit=ahead[2] or after,
+        points=points,
     )
 
 
