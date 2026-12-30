@@ -385,3 +385,47 @@ def test_a_told_number_of_places_is_held_once_the_figure_asks_them():
         assert not [n for n in held if n.code.startswith("told.")]
         unheld = said(SHOP, compile_plan(SHOP, plain, today_is=T).sql, spec=plain)
         assert [n.params["number"] for n in unheld if n.code == "told.number_unheld"] == ["3"]
+
+
+@pytest.mark.parametrize(
+    ("places", "expected"), [(0, -0.21), (1, -0.208), (3, -0.20833), (6, -0.20833333)]
+)
+def test_two_shares_are_subtracted_before_rounding_to_points(places, expected):
+    from core.query.readings import spec_readings
+
+    def orders(user, paid):
+        filters = [Condition(table="dw.orders", column="user_id", op="=", value=user)]
+        if paid:
+            filters.append(Condition(table="dw.orders", column="amt", op=">", value="0"))
+        return Measure(
+            table="dw.orders", aggregation="count", label=f"{user} {paid}", filters=filters
+        )
+
+    rows = _orders(("u1", 1.0), ("u2", 1.0), *[("u1", 0.0)] * 2, *[("u2", 0.0)] * 7)
+    measures = [
+        orders("u1", False),
+        orders("u1", True),
+        orders("u2", False),
+        orders("u2", True),
+        Measure(label="first", derive=Derived(op="ratio", of=1, other=0), decimals=0),
+        Measure(label="second", derive=Derived(op="ratio", of=3, other=2), decimals=1),
+        Measure(label="gap", derive=Derived(op="difference", of=5, other=4), decimals=places),
+    ]
+    spec = _asked(measures=measures)
+    assert spec_readings(SHOP, spec, ["gap", "first", "second"]) == [
+        "percentage_points",
+        "percent",
+        "percent",
+    ]
+    # 12.5% minus 33 1/3%, not 12.5 minus 33.
+    got = _ran(loaded(SHOP, rows), compile_plan(SHOP, spec, today_is=T).sql)
+    assert compare(interpret(SHOP, spec, rows), got) is None
+    assert got[0][:7] == (3, 1, 8, 1, 0.33, 0.125, expected)
+    assert spec_readings(SHOP, spec, ["unrelated"]) == ["number"]
+    for op, other, unit in [
+        ("change_rate", 4, "percent"),
+        ("difference", 0, "number"),
+        ("difference", 6, "number"),
+    ]:
+        last = Measure(label="gap", derive=Derived(op=op, of=5, other=other), decimals=places)
+        assert spec_readings(SHOP, _asked(measures=[*measures[:-1], last]), ["gap"]) == [unit]

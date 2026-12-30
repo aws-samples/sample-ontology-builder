@@ -24,6 +24,7 @@ export default {
   language: { label: '화면 언어' },
   theme: { label: '화면 테마', system: '시스템', light: '라이트', dark: '다크' },
   loading: '불러오는 중',
+  points: '{{value}}%p',
   justNow: '방금',
   close: '닫기',
   configFailed: '설정을 불러오지 못했습니다: {{message}}',

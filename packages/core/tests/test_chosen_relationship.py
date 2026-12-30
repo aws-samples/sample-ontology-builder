@@ -440,10 +440,7 @@ def test_what_the_code_places_is_read_by_the_one_chosen_for_it(option):
     alone = {"answerable": True, "measures": [COUNTED], "filters": [{"definition": "dgood"}]}
     chosen = [took(answered(alone, known=known), option)]
     doubted, _ = again(chosen, alone, known=known, client=Reviews(False, False), check=True)
-    assert (doubted.status, doubted.refusal.code) == (
-        "not_answerable",
-        "review.relationship_unconfirmed",
-    )
+    assert (doubted.status, doubted.refusal.code) == ("not_answerable", "review.figure")
 
     known = ours()
     spec = by_country(way)

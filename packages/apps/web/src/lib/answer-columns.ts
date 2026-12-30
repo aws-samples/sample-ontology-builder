@@ -83,6 +83,7 @@ export function answerColumns(
     // unresolved. Preserve its digits rather than rounding a fraction as units.
     const undecided =
       readings[index] !== 'percent' &&
+      readings[index] !== 'percentage_points' &&
       readings[index] !== 'usd' &&
       /%\s*[)\]]?\s*$/u.test(label.normalize('NFKC'));
     const decimals = requestedDecimals(answer, label);
@@ -97,15 +98,21 @@ export function answerColumns(
         grain: null,
       };
     }
-    // sql_readings marks unscaled shares only. Keep their digits in both
+    // A display-only answer may omit its spec. Keep the server's units in both
     // views, respecting any key role or text type on the returned column.
     if (
       sqlReadings &&
-      readings[index] === 'percent' &&
+      (readings[index] === 'percent' || readings[index] === 'percentage_points') &&
       (!answer.column_schema || role === 'measure' || role === 'unknown') &&
       (!told || engineNumber(told))
     )
-      return { kind: 'measure', numeric: true, reading: 'percent', grain: null, compact: false };
+      return {
+        kind: 'measure',
+        numeric: true,
+        reading: readings[index],
+        grain: null,
+        compact: false,
+      };
     const dimension = dimensionOf(label);
     if (dimension?.time_grain) {
       return { kind: 'time', numeric: false, reading: 'number', grain: dimension.time_grain };

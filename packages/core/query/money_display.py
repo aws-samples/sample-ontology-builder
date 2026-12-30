@@ -235,4 +235,7 @@ def _is_amount(
 def with_usd(readings: Sequence[str], width: int, dollars: set[int]) -> list[str]:
     """Add a reading at its SQL projection without overriding a fractional reading."""
     prior = readings if len(readings) == width else [""] * width
-    return ["usd" if i in dollars and r != "percent" else r for i, r in enumerate(prior)]
+    return [
+        "usd" if i in dollars and r not in ("percent", "percentage_points") else r
+        for i, r in enumerate(prior)
+    ]

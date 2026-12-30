@@ -35,9 +35,15 @@ _NUMBER = re.compile(
     r"|\s(thousand|million|billion|trillion)\b|([KMB])(?![A-Za-z0-9])))?"
     "(\\s?(?:%|\uff05|퍼센트|パーセント|percent\\b))?"
 )
-# A cell as it is shown: a number, an amount, a share.
+# What follows a number that says how far two percentages are apart: 23.3%p, 23.3 pp,
+# 23.3 percentage points, a 23.3-point fall, 23.3%포인트, 23.3ポイント.
+_POINTS = re.compile(
+    r"[\s-]?(?:p(?:p|t|\.p\.)?(?![A-Za-z])|(?:percentage[\s-])?points?(?![A-Za-z])|포인트|ポイント)"
+)
+# A cell as it is shown: a number, an amount, a share, a gap of two shares (readings.py).
 _CELL = re.compile(
-    "([-+\u2212]?)\\s*\\$?\\s*(\\d{1,3}(?:,\\d{3})+|\\d+)?(\\.\\d+)?(?:[eE]([-+]?\\d+))?\\s*(%?)"
+    "([-+\u2212]?)\\s*\\$?\\s*(\\d{1,3}(?:,\\d{3})+|\\d+)?(\\.\\d+)?(?:[eE]([-+]?\\d+))?"
+    "\\s*(?:%|pp)?"
 )
 # The marks an amount of money is written with, each with the currencies it may stand for.
 MONEY = {
@@ -81,6 +87,7 @@ class Number:
     half: float
     plain: float  # its digits, a scale aside ("3만" may be 3 of something)
     percent: bool = False
+    points: bool = False  # said as what two percentages are apart (_POINTS)
     whole: bool = True
 
     @property
@@ -89,12 +96,12 @@ class Number:
 
     @cached_property
     def readings(self) -> list[tuple[float, float]]:
-        """What it may stand for, each with its rounding: a share is kept as a fraction or
-        a percentage, whichever way it is said."""
+        """What it may stand for, each with its rounding: a share, or a gap of two, is kept as
+        a fraction or a percentage, whichever way it is said."""
         among = [(self.value, self.half)]
         if self.plain != self.value:
             among.append((self.plain, self.half * self.plain / self.value))
-        if self.percent:
+        if self.percent or self.points:
             among.append((self.value / 100, self.half / 100))
         elif self.value < 1 and not self.whole:
             among.append((self.value * 100, self.half * 100))
@@ -145,6 +152,7 @@ def numbers(
                 half=0.5 * scale / 10 ** (len(part) - 1 if part else 0),
                 plain=plain,
                 percent=bool(percent),
+                points=_POINTS.match(text, m.end()) is not None,
                 whole=not part,
             )
         )
@@ -206,13 +214,13 @@ def worked(arithmetic: str) -> float | None:
 
 
 def shown_number(value: Any) -> float | None:
-    """The number a cell shows ("$1,220.85", "34.42%"), or None: it shows other text."""
+    """The number a cell shows ("$1,220.85", "34.42%", "-23.3 pp"), or None: other text."""
     if value is None or isinstance(value, bool):
         return None
     found = _CELL.fullmatch(str(value).strip())
     if found is None or not (found.group(2) or found.group(3)):
         return None
-    sign, whole, part, power, _ = found.groups()
+    sign, whole, part, power = found.groups()
     size = float((whole or "0").replace(",", "") + (part or "")) * 10.0 ** int(power or 0)
     return size if sign in {"", "+"} else -size
 

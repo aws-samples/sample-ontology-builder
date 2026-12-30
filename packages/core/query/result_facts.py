@@ -82,6 +82,7 @@ def column_extremes(
     rows: Sequence[Sequence[Any]],
     shares: Collection[int] = frozenset(),
     dollars: Collection[int] = frozenset(),
+    points: Collection[int] = frozenset(),
 ) -> list[dict[str, Any]]:
     """Each numeric column's highest and lowest value and the row holding each, a share's
     said as a percentage, as its rows are (`shares`). A value several rows share says how
@@ -89,6 +90,8 @@ def column_extremes(
     A column every row holds the same value in has no highest row."""
 
     def shown(value: Any, index: int) -> str:
+        if index in points:
+            return display_text(str(value), "percentage_points")
         return display_text(
             str(value), "percent" if index in shares else "usd" if index in dollars else ""
         )

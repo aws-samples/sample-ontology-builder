@@ -12,8 +12,9 @@ const whole = () => numberFormat({ maximumFractionDigits: 0 });
 const decimal = () => numberFormat({ maximumFractionDigits: 2 });
 const significant = (digits: number) => numberFormat({ maximumSignificantDigits: digits });
 
-/** How a value reads: a number as it is, or a share of a whole as a percentage. */
-export type Reading = 'number' | 'percent' | 'usd';
+/** How a value reads: a number as it is, a share of a whole as a percentage, or the gap of two
+ * shares in percentage points. */
+export type Reading = 'number' | 'percent' | 'percentage_points' | 'usd';
 
 /**
  * A share as a percentage: `digits` significant digits below 100% (0.0457 -> "4.57%",
@@ -26,6 +27,10 @@ function percentText(share: number, digits: number, fraction: number): string {
       : { style: 'percent', maximumSignificantDigits: digits },
   ).format(share);
 }
+
+/** A gap of two shares, written as a share is, with its unit in the reader's language where the
+ * sign was: "-23.3%" -> "-23.3%p" / "-23.3 pp" / "-23.3ポイント". */
+const inPoints = (share: string) => i18n.t('common:points', { value: share.replace(/\s*%$/, '') });
 
 /** Keep the source decimal string for Intl, including values above Number.MAX_SAFE_INTEGER. */
 const numericText = (value: string): value is `${number}` => toNumber(value) !== null;
@@ -74,6 +79,7 @@ export const SHORT = { notation: 'compact', useGrouping: true } as const;
  */
 export function compactKo(value: number, reading: Reading = 'number'): string {
   if (reading === 'usd') return usd(value);
+  if (reading === 'percentage_points') return inPoints(percentText(value, 3, 0));
   if (reading === 'percent') return percentText(value, 3, 0);
   if (Math.abs(value) >= SHORT_FROM) {
     return numberFormat({ ...SHORT, maximumSignificantDigits: 3 }).format(value);
@@ -93,6 +99,7 @@ export function wholeDigits(value: string): string {
 /** Full digits with separators, for a tooltip or a table cell. */
 export function fullKo(value: number, reading: Reading = 'number'): string {
   if (reading === 'usd') return usd(value);
+  if (reading === 'percentage_points') return inPoints(percentText(value, 6, 2));
   if (reading === 'percent') return percentText(value, 6, 2);
   return fullNumber(value);
 }
@@ -108,12 +115,14 @@ export function answerNumber(
   if (!numericText(value)) return value;
   if (decimals != null) {
     if (full && fractionPlaces(value) > 100) return value;
-    return numberFormat({
-      style: reading === 'usd' ? 'currency' : reading === 'percent' ? 'percent' : 'decimal',
+    const gap = reading === 'percentage_points';
+    const text = numberFormat({
+      style: reading === 'usd' ? 'currency' : reading === 'percent' || gap ? 'percent' : 'decimal',
       currency: 'USD',
       minimumFractionDigits: decimals,
       maximumFractionDigits: full ? 100 : decimals,
     }).format(value);
+    return gap ? inPoints(text) : text;
   }
   if (reading === 'usd') return usd(value);
   const n = Number(value);

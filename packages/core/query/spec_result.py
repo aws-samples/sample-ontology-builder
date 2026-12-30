@@ -97,7 +97,7 @@ def after_review(
     attempt: int,
     reading: int,
     replayed: bool,
-    relationship_refusal: Callable[[], Refusal],
+    refusal: Refusal,
     diagnostic: str,
 ) -> RetryReading | FinishedReading:
     """A doubted answer is read once more, told why; a doubt of the second is the later paths'.
@@ -106,11 +106,10 @@ def after_review(
     a person picked it (`replayed`). `attempt`: the turns other mistakes took before this
     reading; `reading`: its number among them all."""
     if state.roles_locked:
-        refusal = relationship_refusal()
         refused = found.model_copy(
             update={
                 "status": "not_answerable",
-                "message": KO[refusal.code],
+                "message": KO[refusal.code].format(**refusal.params),
                 "refusal": refusal,
                 "rows": [],
                 "columns": [],

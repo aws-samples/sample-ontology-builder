@@ -44,7 +44,7 @@ def shown_rounded(snapshot: KnowledgeSnapshot, spec: QuerySpec, plan: Plan) -> P
             raise Unsupported("plan.unplanned", field=f"measures[{i}].decimals")
     assert shown is not None
     readings = spec_readings(snapshot, spec, [m.label for m in spec.measures])
-    finer = {i for i, r in enumerate(readings) if r == "percent"}
+    finer = {i for i, r in enumerate(readings) if r in ("percent", "percentage_points")}
     finer |= percentages_unsaid(snapshot, spec)
     places = {f"m{i}": d + 2 if i in finer else d for i, d in asked.items()}
     outputs = tuple(

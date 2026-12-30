@@ -783,3 +783,19 @@ def test_only_the_sign_at_the_end_names_a_percentage():
     named = ["Rate (%)", "점유율(%)", "稼働率\uff08\uff05\uff09", "rate %", "rate [%]", "%"]
     assert all(named_percent(x) for x in named)
     assert not any(named_percent(x) for x in ["% of plan, times", "percent", "rate", ""])
+
+
+def test_a_percentage_already_scaled_or_of_unknown_unit_cannot_make_a_gap_in_points():
+    fraction = made_of(("m0", "/", "m1"), total("hours"), total("open_hours"), label="share (%)")
+    scaled = made_of((("m0", "/", "m1"), "*", 100), *fraction.measures, label="scaled (%)")
+    other = Measure(label="unknown (%)", table="yard.shift", column="score", aggregation="avg")
+    for side in (scaled.measures[-1], other):
+        gap = Measure(label="gap (%)", derive=Derived(op="difference", of=2, other=3))
+        asked = QuerySpec(answerable=True, measures=[*fraction.measures, side, gap])
+        assert spec_readings(KNOWN, asked, ["share (%)", side.label, gap.label]) == [
+            "percent",
+            "number",
+            "number",
+        ]
+    explicit = made_of((("m2", "-", "m2"), "*", 100), *fraction.measures)
+    assert spec_readings(KNOWN, explicit, ["Named (%)"]) == ["number"]

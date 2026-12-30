@@ -28,6 +28,7 @@ export default {
   language: { label: '表示言語' },
   theme: { label: '表示テーマ', system: 'システム', light: 'ライト', dark: 'ダーク' },
   loading: '読み込み中',
+  points: '{{value}}ポイント',
   justNow: 'たった今',
   close: '閉じる',
   configFailed: '設定を読み込めませんでした: {{message}}',

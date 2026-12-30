@@ -601,3 +601,18 @@ def test_reference_to_a_parent_expands_only_its_own_parts():
         asyncio.run(hold(said, read(msg), writer))
         assert bool(writer.requests) is not correct
         assert bool(said.answer_sections) is correct
+
+
+def test_a_fractional_gap_is_given_to_the_writer_in_points():
+    rows = [["first", "-0.233"], ["second", "0.125"]]
+    asked = question(rows, ["name", "gap"], column_readings=["", "percentage_points"])
+    view = answer_view("p", asked)
+    assert view["rows"] == [["first", "-23.3 pp"], ["second", "12.5 pp"]]
+    assert view["column_extremes"][0]["lowest"] == "-23.3 pp"
+    assert view["column_extremes"][0]["highest"] == "12.5 pp"
+    incomplete = question(
+        rows, ["name", "gap"], column_readings=["", "percentage_points", "number"]
+    )
+    assert answer_view("p", incomplete)["rows"] == rows
+    assert rows[0][1] == "-0.233"
+    assert read(transcript(view)).doubts("The gap was -23.3 pp.") == []
