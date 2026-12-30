@@ -295,4 +295,4 @@ def test_a_long_reading_is_compared_letter_by_letter_too():
     """Python's own comparison leaves out of a long text the letters it holds often."""
     told = " ".join(f"{n} orders of the region were approved" for n in range(100, 110))
     assert len(plain(told)) > 200
-    assert taken_from(told, told) and taken_from(f"{told} and paid", told)
+    assert taken_from(f"Of this year: {told}", told)

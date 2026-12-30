@@ -122,6 +122,14 @@ def test_the_jobs_listed_by_their_fees_can_be_counted_twice():
     assert told(rows, dimensions=[FEE]) == ([("web", 5)], ["fees"])
 
 
+def test_what_is_only_listed_is_not_counted_twice():
+    known = world("two of a few")
+    known.table(FEES).columns.append(column("channel", "string", "code"))
+    rows = {**ROWS, FEES: [(*fee, "web") for fee in ROWS[FEES]]}
+    c, got = result(known, {"answerable": True, "measures": [], "dimensions": [FEE]}, rows)
+    assert got == [("web",)] and warned(c) == []
+
+
 def test_a_fee_times_what_its_own_level_is_worth_is_still_one_fee():
     known = world("two of a few")
     known.table(FEES).columns.append(column("level", "string", "identifier"))

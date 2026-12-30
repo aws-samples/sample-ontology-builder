@@ -208,7 +208,7 @@ def counted_once(path: Path, figures: Sequence[BoundMeasure]) -> bool:
         theirs = bool(amounts) and all(c.via[:1] == path for c in amounts)
         return m.agg in _SAME_AGAIN or (theirs and named == _key(m.table))
 
-    return bool(figures) and all(map(once, figures))
+    return all(map(once, figures))
 
 
 def _part(snapshot: KnowledgeSnapshot, spec: BoundSpec) -> BoundSpec | None:
