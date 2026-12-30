@@ -5635,15 +5635,37 @@ def _lost_conditions(snapshot: KnowledgeSnapshot, before: QuerySpec, after: Quer
     )
 
 
+def _readings(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, options: Sequence[Option]
+) -> list[QuerySpec | None]:
+    """The spec read as each option says (_edited), each in the place of the others: the reading
+    its writer took is a condition of the spec already, and gives way to the one read
+    (kept_conditions.without_readings). None for one no edit says; for all of them where what the
+    spec holds of the word cannot be told from the rest of it."""
+    from core.query.kept_conditions import without_readings
+
+    edits = [_edited(snapshot, spec, o) for o in options]
+    # What an option keeps the rows by is written after the spec's own conditions (_edited).
+    own = len(spec.filters)
+    held = [c for e in edits if e for c in e.filters[own:] if isinstance(c, Condition)]
+    apart = without_readings(snapshot, spec, held)
+    if apart is None:
+        return [None for _ in options]
+    return edits if apart == spec else [_edited(snapshot, apart, o) for o in options]
+
+
 def _options_agree(
     question: str, snapshot: KnowledgeSnapshot, given: Answer, options: dict[str, Any]
 ) -> Answer | None:
     """For a question the spec asked back itself (its own clarify, a reading of a word),
     the answer when every option reads the same rows, the first said
-    (clarify.options_agree). Each reading is the spec edited as it says (_edited),
+    (clarify.options_agree). Each reading is the spec edited as it says (_readings),
     compiled and run on the QuerySpec path alone: no model call, no later path, each run
     within its own scan caps. A reading no edit says, or a spec with no figure to edit,
-    is not compared: asked back. Logged: clarify.options_compared."""
+    is not compared: asked back. Nor is one that says itself that its fields hold less than
+    was asked (left to a later path for its shape): what its readings agree on is a part of
+    the answer, not the answer, and a later path's reading of the word could still differ by
+    the rest. Logged: clarify.options_compared."""
     asked = given.clarification
     if (
         given.status != "needs_clarification"
@@ -5651,11 +5673,13 @@ def _options_agree(
         or given.spec is None
         or given.spec.answerable
         or given.spec.clarify is None
+        or given.spec.unsupported
+        or given.spec.refused_for
         or not given.spec.measures
         or not 2 <= len(asked.options) <= AGREE_OPTIONS
     ):
         return None
-    edits = [_edited(snapshot, given.spec, o) for o in asked.options]
+    edits = _readings(snapshot, given.spec, asked.options)
     if None in edits:
         log.info(
             "clarify.options_compared options=%d edited=%d outcome=unedited elapsed_ms=0",

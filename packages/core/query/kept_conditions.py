@@ -7,6 +7,11 @@ condition still holds its rows. A rewrite that cannot keep one is refused (its c
 says so), never answered without it. A part rewritten to count another table keeps the measure's
 whole shape too (lost_shape): what its metric divides by, the metric's own conditions and time, and
 every other part of the measure (an average per upload is never split into a sum per service).
+
+The readings of one word are the exception among themselves: each stands in the place of the others
+(without_readings). The spec already keeps its rows by the one its writer took, and another kept
+beside that one would count what both say, which "agrees" with the first wherever the first is the
+narrower.
 """
 
 from collections.abc import Iterable
@@ -14,7 +19,7 @@ from collections.abc import Iterable
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.plan.errors import ResolveError
 from core.query.plan.resolve_tables import join_path
-from core.query.spec import Condition, Measure, QuerySpec
+from core.query.spec import Condition, ConditionTree, Measure, QuerySpec
 from core.query.spec import required as required_of
 
 
@@ -44,6 +49,42 @@ def unkept(
         for c in required
         if c not in held or (start is not None and not _reaches(snapshot, start, c.table))
     ]
+
+
+def without_readings(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, readings: Iterable[Condition]
+) -> QuerySpec | None:
+    """`spec` before any of `readings`, what the options of a question back keep its rows by, is
+    taken: without its own condition that one of them is, so that each can be read in the place of
+    the others. None where another condition of the spec, or one of a metric it counts by, reads a
+    column of theirs: whether it is a reading of the word too is not known, and it would stay under
+    every one of them."""
+    from core.query.default_filter import _conditions, _values
+
+    def at(table: str, column: str) -> tuple[str, str]:
+        return snapshot.table_aliases.get(table, table), column
+
+    said = [(at(c.table, c.column), _values(c)) for c in readings]
+
+    def one_of_them(c: Condition | ConditionTree) -> bool:
+        return (
+            isinstance(c, Condition)
+            and c.op in ("=", "in")
+            and c.code_set is None
+            and (at(c.table, c.column), _values(c)) in said
+        )
+
+    apart = spec.model_copy(update={"filters": [c for c in spec.filters if not one_of_them(c)]})
+    metrics = {m.id: m for m in snapshot.metrics}
+    counted = [metrics[m.metric] for m in spec.measures if m.metric in metrics]
+    counted += [
+        metrics[below]
+        for below in (*(m.divide_by for m in spec.measures), *(m.divide_by for m in counted))
+        if below in metrics
+    ]
+    held = {at(c.table, c.column) for c in _conditions(apart)}
+    held |= {at(m.table, f.column) for m in counted for f in m.filters}
+    return None if held & {column for column, _ in said} else apart
 
 
 # What a part may change of the measure it was rewritten from: the table it counts and

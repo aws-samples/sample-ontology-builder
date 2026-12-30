@@ -303,6 +303,8 @@ Code also reads the spec itself. If the model calls a word another name but work
 
 These words are asked before a question goes on to a later path too, because that path would read them by a guess of its own. Only words the person wrote are asked there, since no figure of the spec rests on them, and none is where the spec also says that the data lacks something the question needs.
 
+A question whose reply would change nothing is not put to the person. Where it offers two or three options, code reads each of them in the place of the others and runs it, with no model call. When all of them give the same rows, the question is answered and the answer says so (`clarify.options_agree`). A spec that says its fields hold less than was asked is not compared this way, because its rows are only a part of the answer. The person is then asked before the question goes on to a later path.
+
 Code reads the SQL of the answer as well, whichever path wrote it. Where it counts each value of a column as a number set for it (a weight, a score, a multiplier), rows of a value with no number would be left out of the sum or the average without a word. One query counts those rows, only among the rows the answer reads and never reading more than the answer did, and the person is asked what number the value counts as. Knoria never assumes one. It is not asked when any of these holds; the answer then says how many rows were left out (`figure.values_unnumbered`):
 
 - The text that gives the numbers names the value too ("Critical is not scored")
