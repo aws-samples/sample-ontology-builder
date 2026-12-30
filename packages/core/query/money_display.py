@@ -14,6 +14,7 @@ from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from core.knowledge.sql import is_number
 from core.query.exact_numbers import decimal_rounded
 from core.query.ratios import _guarded
+from core.query.sentences import sentences
 
 _USD = re.compile(r"(?:USD|US\s*dollars?|U\.S\.\s*dollars?|미국\s*달러|미화|米ドル)", re.I)
 _PLACES = r"(?:to |with |using |rounded to |with exactly )?(?:two|2) decimal (?:places|digits)"
@@ -74,11 +75,10 @@ def _rule_target(statement: str, about: str) -> str:
         re.I,
     ):
         return ""
-    for sentence in re.split(
-        r"(?<=[.!?。])\s+|[;\n]", unicodedata.normalize("NFKC", statement.strip())
-    ):
+    parts = unicodedata.normalize("NFKC", statement).split(";")
+    for sentence in (part[a:b] for part in parts for a, b in sentences(part)):
         found = next(
-            (m for rule in (_RULE, *_ASIAN_RULES) if (m := rule.fullmatch(sentence.strip()))), None
+            (m for rule in (_RULE, *_ASIAN_RULES) if (m := rule.fullmatch(sentence))), None
         )
         if found:
             target = _name(found["subject"] or about).removeprefix("all ").removeprefix("the ")

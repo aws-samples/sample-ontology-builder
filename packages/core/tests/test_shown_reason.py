@@ -119,6 +119,13 @@ def test_a_sentence_still_naming_the_spec_s_fields_goes_whole():
     )
 
 
+def test_only_the_sentence_goes_where_none_has_a_space_after_it():
+    """Japanese and Chinese write none: the whole explanation went for one word of the spec."""
+    said = "売上は日ごとに集計しました。順位は offset=2 で表しました。期間は全体です。"
+    assert shown(said) == "売上は日ごとに集計しました。期間は全体です。"
+    assert shown("매출을 셌습니다.누적은 derive로 구했습니다.") == "매출을 셌습니다."
+
+
 @pytest.mark.parametrize("word", sorted(spec_words()))
 def test_no_field_of_the_spec_is_ever_shown(word):
     # Every field, a new one too: walked from the models, never listed.

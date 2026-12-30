@@ -11,10 +11,9 @@ hold it ("도착 지연 운항 건수" holds "운항 건수"); no word for a who
 (2026-12-03, hardcoding audit B25).
 """
 
-import re
-
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.notes import Note
+from core.query.sentences import without
 from core.query.spec import QuerySpec
 
 
@@ -51,10 +50,10 @@ def defined_rows_unsaid(
             text = text.replace(name, " ")
         return any(name in text for name in over)
 
-    parts = re.split(r"(?<=[.!?。])\s+", spec.reason)
-    kept = [p for p in parts if p and not names_it(p)]
     assumed = [
         a.model_copy(update={"meaning": said[0].text}) if names_it(a.meaning) else a
         for a in spec.assumed_terms
     ]
-    return spec.model_copy(update={"reason": " ".join(kept), "assumed_terms": assumed})
+    return spec.model_copy(
+        update={"reason": without(spec.reason, names_it), "assumed_terms": assumed}
+    )

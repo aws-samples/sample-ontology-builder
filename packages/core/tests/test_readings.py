@@ -253,6 +253,7 @@ def test_usd_rule_applies_to_the_projected_amount_across_sql_paths():
         "Amounts are displayed in US dollars to two decimal places.",
         "금액은 달러(USD) 기준이며 소수 둘째 자리까지 씁니다.",
         "Revenue is reported in USD to two decimal places.",
+        "税は別に記します。金額は米ドルで小数第2位まで表示します。例外はありません。",
     ):
         data._document_rules = [{"kind": "rule", "says": rule, "about": "DVD"}]
         result = Answer(

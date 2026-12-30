@@ -209,6 +209,7 @@ from core.query.scope_selection import (
     ScopeSelection,
     scope_selection,
 )
+from core.query.sentences import without
 from core.query.service_choice import (
     SERVICE_OPTIONS,
     empty_elsewhere,
@@ -7283,7 +7284,6 @@ def _pretty(sql: str) -> str:
 
 
 _ISO_DAY = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)")
-_SENTENCE = re.compile(r"(?<=[.!?。])\s+|(?<=다\.)\s*")
 
 
 def _off_the_days(text: str, said: Sequence[Said], counted: _Recount) -> str:
@@ -7293,18 +7293,18 @@ def _off_the_days(text: str, said: Sequence[Said], counted: _Recount) -> str:
     a figure that may be 0): claims the rows it shows do not hold."""
     first = [s for s in quoted_in(text, said) if s.kind == "first_reading"]
     text = without_sentences(text, first) if first else text
-    kept = []
-    for sentence in (p for p in _SENTENCE.split(text) if p.strip()):
-        days = []
+
+    def of_another_day(sentence: str) -> bool:
         for found in _ISO_DAY.findall(sentence):
             try:
-                days.append(date.fromisoformat(found))
+                day = date.fromisoformat(found)
             except ValueError:
                 continue
-        if any(not counted.start <= d <= counted.end for d in days):
-            continue
-        kept.append(sentence.strip())
-    return " ".join(kept)
+            if not counted.start <= day <= counted.end:
+                return True
+        return False
+
+    return without(text, of_another_day)
 
 
 def _off_the_recount(notes: list[Note], said: Sequence[Said], counted: _Recount) -> list[Note]:

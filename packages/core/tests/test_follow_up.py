@@ -18,6 +18,8 @@ from core.query.follow_up import own_words, refers_back
         "그 기기들의 최근 패치 날짜는 언제야?",
         "Show me those devices by model",
         "では先月は?",
+        # A Japanese sentence has no space before the next.
+        "東京の店舗を担当しています。では、大阪の店舗の先月の売上はいくらでしたか。",
         "방금 결과를 모델별로 나눠줘",
     ],
 )

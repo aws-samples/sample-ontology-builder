@@ -16,6 +16,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from core.query.sentences import of, sentences
+
 SaidKind = Literal[
     "not_filtered",
     "not_converted",
@@ -65,7 +67,6 @@ def quoted(text: str, said: Iterable[Said]) -> list[Said]:
     return [s for s in said if s.quote.strip() and spans(text, s.quote)]
 
 
-_SENTENCE = re.compile(r"(?<=[.!?。])\s+")
 # Where a clause ends, within a line: a sentence's stop, a comma, a line's end.
 _CLAUSE_END = re.compile(r"[.。!?](?=\s|$)|,|\uff0c|\n")
 
@@ -76,17 +77,14 @@ def without_sentences(text: str, cut: Iterable[Said]) -> str:
     places = [p for s in cut for p in spans(text, s.quote)]
     if not places:
         return text
-    kept, at = [], 0
-    stripped = text.strip()
-    offset = text.find(stripped) if stripped else 0
-    for sentence in _SENTENCE.split(stripped):
-        start = stripped.find(sentence, at)
-        end = start + len(sentence)
-        at = end
-        if any(a < offset + end and offset + start < b for a, b in places):
-            continue
-        kept.append(sentence)
-    return " ".join(kept)
+    return of(
+        text,
+        (
+            (start, end)
+            for start, end in sentences(text)
+            if not any(a < end and start < b for a, b in places)
+        ),
+    )
 
 
 def _clause(text: str, start: int, end: int) -> tuple[int, int]:

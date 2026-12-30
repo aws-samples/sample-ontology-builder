@@ -37,6 +37,7 @@ from core.query.asked_words import READER
 from core.query.intent import PAYLOAD_KEYS, fitted_catalog
 from core.query.notes import plain
 from core.query.over_columns import INNER_NAME
+from core.query.sentences import without
 from core.query.spec import Clarification, Option, QuerySpec, RelativePeriod
 
 _IDENT = r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*"
@@ -53,7 +54,6 @@ _GLOSS_REST = re.compile(r"""=\s*('[^']*'|"[^"]*"|[^\s,)]+)|[\d\s,/·:~+\-'"=]|�
 _KEY = re.compile(r"[a-z][a-z0-9_]*")
 # A question back is shown whole: past this many characters it is no question of a person's.
 MOST_ASKED = 4000
-_SENTENCE = re.compile(r"(?<=[.!?。])\s+|\n+")
 
 _SAID = {
     "ko": {"data_until": "데이터가 있는 마지막 날", "today": "오늘"},
@@ -267,13 +267,9 @@ def shown_reason(reason: str, spec: QuerySpec, snapshot: KnowledgeSnapshot) -> s
 
     text = _TOKEN.sub(said_word, text)
     # What still names a field of the spec is not said: its sentence goes, whole.
-    kept = [
-        s.strip()
-        for s in _SENTENCE.split(text)
-        if s.strip() and not any(is_word(t) for t in _TOKEN.findall(s))
-    ]
+    kept = without(text, lambda s: any(is_word(t) for t in _TOKEN.findall(s)))
     # The catalog's names last, so a label is never read as a spec's word.
-    said = _TOKEN.sub(lambda m: labels.get(m.group(0), m.group(0)), " ".join(kept))
+    said = _TOKEN.sub(lambda m: labels.get(m.group(0), m.group(0)), kept)
     # A label beside the gloss it was written with says it once: 매출액(매출액).
     said = re.sub(r"([^\s(]+(?: [^\s(]+)*)\(\1\)", r"\1", said)
     said = re.sub(r"\s{2,}", " ", said)
