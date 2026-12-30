@@ -67,9 +67,11 @@ from core.query.plan.days_said import (
 )
 from core.query.plan.errors import PlanBug, ResolveError, Unsupported
 from core.query.plan.expression import (
+    as_given,
     columns_of,
     condition_columns,
     expression_one_rows,
+    number_of,
     one_rows_in,
     sql_type_of,
 )
@@ -194,8 +196,8 @@ def _value_type(m: BoundMeasure) -> str:
         return "DOUBLE"
     if m.between is not None:
         return "BIGINT"  # whole days, hours or minutes
-    if m.expression is not None:
-        return sql_type_of(m.expression, m.label)
+    if (made := number_of(m)) is not None:
+        return sql_type_of(made, m.label)
     if m.target is None:  # every other figure reads a column (resolve: measure.needs_column)
         raise PlanBug("bug.no_target", measure=m.label)
     return sql_type(m.target.type)
@@ -663,6 +665,7 @@ def grain_keys(spec: BoundSpec) -> list[GrainKey]:
                 dimension=d.index,
                 bins=d.bins,
                 labels=d.labels,
+                given=d.given,
                 source=frozenset({d.source}),
                 who="value" if who else None,
             )
@@ -1177,6 +1180,8 @@ def _key_outputs(keys: list[GrainKey]) -> list[Output]:
             if k.presence or k.bins or k.labels or k.who == "kind"
             else who_type(k.column)
             if k.who == "value"
+            else sql_type_of(as_given(k.column, (k.given,)), k.label)
+            if k.given is not None
             else sql_type(k.column.type)
         )
         outputs.append(

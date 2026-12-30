@@ -33,6 +33,7 @@ from core.query.plan.as_of import as_of_its_end
 from core.query.plan.bound import (
     Additivity,
     BoundDimension,
+    BoundGiven,
     BoundJoin,
     BoundMeasure,
     BoundSpec,
@@ -43,6 +44,7 @@ from core.query.plan.bound import (
 )
 from core.query.plan.conditions import columns_written, group_labels, labels_checked
 from core.query.plan.errors import PartUnmet, ResolveError, Unsupported
+from core.query.plan.expression import as_given, sql_type_of
 from core.query.plan.periods import check_quote
 from core.query.plan.resolve_fields import (
     Placed,
@@ -99,6 +101,7 @@ from core.query.spec import (
     Derived,
     Dimension,
     Expression,
+    GivenIn,
     InnerQuery,
     Labels,
     Mapped,
@@ -133,6 +136,7 @@ _NOT_DERIVED = (
     "denominator_scope",
     "when_missing",
     "ranked_by",
+    "given_in",
 )
 
 
@@ -508,6 +512,8 @@ def _inner_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) -> s
             return "date"
         if _named_groups(d):
             return "string"
+        if d.given_in is not None:
+            return _type_given(snapshot, d.table, d.column, [d.given_in])
         known = next((c for c in _table(snapshot, d.table).columns if c.name == d.column), None)
         return known.type if known else "string"
     m = inner.measures[index]
@@ -528,11 +534,23 @@ def _inner_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) -> s
     if agg == "list":
         return "string"
     if agg in ("min", "max", "first", "last") and table and target:
+        if m.given_in:
+            return _type_given(snapshot, table, target, m.given_in)
         # A row's own value (a first purchase's kind, a first day): its column's type, as
         # phase 1 reads it (compiler/over.py).
         known = next((c for c in _table(snapshot, table).columns if c.name == target), None)
         return known.type if known else "double"
     return "double"
+
+
+def _type_given(
+    snapshot: KnowledgeSnapshot, table: str, column: str, given: Sequence[GivenIn]
+) -> str:
+    """The type of a column's values in the unit they are given in (definition table
+    measure.given_in)."""
+    turns = [BoundGiven(c.table, c.column, g.op, g.by) for g in given for c in g.columns]
+    kept = bound_column(_table(snapshot, table), column)
+    return sql_type_of(as_given(kept, turns), column)
 
 
 def _derived_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, d: Derived) -> str:

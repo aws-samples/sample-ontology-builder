@@ -52,6 +52,7 @@ from core.query.plan.bound import (
     BoundFigure,
     BoundFormula,
     BoundGap,
+    BoundGiven,
     BoundHaving,
     BoundInside,
     BoundJoin,
@@ -91,14 +92,17 @@ from core.query.plan.conditions import (
 from core.query.plan.errors import PlanRefusal, ResolveError, Unsupported
 from core.query.plan.expression import (
     EXPRESSION_AGGREGATIONS,
+    MOST_SCALE,
     Things,
     apart_from_time,
+    as_given,
     bound_expression,
     columns_of,
     condition_columns,
     exact,
     expression_one_rows,
     kind_of,
+    numbers_read,
     one_rows_in,
     sql_type_of,
 )
@@ -149,6 +153,7 @@ from core.query.spec import (
     Dimension,
     Expression,
     FigureFormula,
+    GivenIn,
     Measure,
     Overall,
     Period,
@@ -530,6 +535,7 @@ def _measure(
         raise ResolveError(
             "median.scale", measure=m.label, column=target.name, column_label=target.label
         )
+    given = _given(m, source, expression if expression is not None else target, agg)
     by = None
     if agg in ("first", "last"):
         # The value on the row of the smallest (largest) `by` (definition table agg.first_last).
@@ -652,6 +658,7 @@ def _measure(
         if m.overall is not None
         else None,
         weighed=m.repeats is not None,
+        given=given,
     )
     if time is not None:
         return TimedMeasure(time=time, **common)
@@ -691,6 +698,26 @@ def _whole(
     if agg not in _READS_EVERY_VALUE or not valued or another:
         raise Unsupported("plan.unplanned", field=f"{source}.when_missing")
     return True
+
+
+def _given(
+    m: Measure, source: SpecPath, value: BoundExpression | None, agg: str
+) -> tuple[BoundGiven, ...]:
+    """Definition table measure.given_in: the columns whose values the figure reads each in the
+    unit they are given in. Every one is a column of numbers its number of each row is made of,
+    said once: a count reads none of them, and a list is their text."""
+    given = tuple(BoundGiven(c.table, c.column, g.op, g.by) for g in m.given_in for c in g.columns)
+    if not given:
+        return ()
+    named = [(g.table, g.column) for g in given]
+    read = {(c.table.id, c.name) for c in numbers_read(value) if is_number(c.type)} if value else ()
+    none = agg in ("count", "count_distinct", "list")
+    if value is None or none or len({*named}) < len(named) or not {*named} <= {*read}:
+        raise Unsupported("plan.unplanned", field=f"{source}.given_in")
+    kind, scale = kind_of(as_given(value, given), m.label)  # refused past what a decimal holds
+    if agg == "median" and kind == "decimal" and scale == MOST_SCALE:
+        raise ResolveError("expression.too_precise", measure=m.label, scale=str(scale + 1))
+    return given
 
 
 def _expression(
@@ -873,6 +900,8 @@ def _dimension(
     question: str | None = None,
     things: Things | None = None,
 ) -> BoundDimension:
+    if d.given_in is not None:
+        return _dimension_given(snapshot, counted, i, d, d.given_in)
     if d.rows_in is not None:
         if d.via:
             raise Unsupported("plan.unplanned", field=f"dimensions[{i}].via")
@@ -959,6 +988,25 @@ def _dimension(
                 ):
                     name = None
     return BoundDimension(i, d.label, column, None, False, source, name=name, code_domain=domain)
+
+
+def _dimension_given(
+    snapshot: KnowledgeSnapshot, counted: str, i: int, d: Dimension, said: GivenIn
+) -> BoundDimension:
+    """Definition table measure.given_in, of a breakdown: by a column of numbers as they are given
+    or by ranges of them, whose edges are given so too. Of nothing else is a unit said."""
+    made = d.rows_in or d.labels or d.time_grain or d.fill or d.membership
+    named = [(c.table, c.column) for c in said.columns]
+    if made or named != [(d.table, d.column)]:
+        raise Unsupported("plan.unplanned", field=f"dimensions[{i}].given_in")
+    column = _reached(snapshot, counted, d.table, d.column, via=d.via, field=f"dimensions.{i}")
+    if not is_number(column.type) or d.bins == []:
+        raise ResolveError("dimension.bins", dimension=d.label)
+    given = BoundGiven(d.table, d.column, said.op, said.by)
+    edges = tuple(sorted(set(d.bins or ())))
+    return BoundDimension(
+        i, d.label, column, None, False, f"dimensions[{i}]", bins=edges, given=given
+    )
 
 
 def naming_domain(snapshot: KnowledgeSnapshot, domain_id: str | None) -> bool:

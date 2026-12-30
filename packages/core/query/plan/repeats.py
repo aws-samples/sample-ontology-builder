@@ -49,7 +49,8 @@ def _over(m: Measure, column: str, aggregation: Aggregation) -> Measure:
 
 def _plain(d: Dimension) -> bool:
     """A breakdown an inner row holds and the outer question reads back as it is."""
-    return bool(d.column) and not (d.bins or d.labels or d.rows_in or d.membership or d.fill)
+    made = d.bins or d.labels or d.rows_in or d.membership or d.fill or d.given_in
+    return bool(d.column) and not made
 
 
 def counted_once(spec: QuerySpec) -> QuerySpec:
@@ -83,7 +84,8 @@ def counted_once(spec: QuerySpec) -> QuerySpec:
         if m.derive is not None:
             outer.append(m)
         elif _once(m) and (m.table, m.repeats) == (table, first.repeats):
-            if m.aggregation != "avg" or said - {"table", "aggregation", "expression", "repeats"}:
+            of_each = {"table", "aggregation", "expression", "repeats", "given_in"}
+            if m.aggregation != "avg" or said - of_each:
                 raise refused
             outer.append(_over(m, f"m{len(inner)}", "avg"))
             each = Repeats(subject=subject, count="each")

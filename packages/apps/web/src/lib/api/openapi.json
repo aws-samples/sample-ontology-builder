@@ -26356,6 +26356,58 @@
     "title": "GeoColumns",
     "description": "A table's one pair of coordinate columns, degrees of WGS 84 (SRID 4326): where each\nrow is, for a relation realized as a distance (RelationRealization). Found by the\nanalysis (analysis/geo.py) from what the model read the columns as and their values'\nranges, only when the table holds exactly one such pair."
    },
+   "GivenColumn": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column"
+     }
+    },
+    "type": "object",
+    "required": [
+     "table",
+     "column"
+    ],
+    "title": "GivenColumn",
+    "description": "A column of GivenIn, by its name alone: what reads it is the figure's own fields, which say\nby which path."
+   },
+   "GivenIn": {
+    "properties": {
+     "columns": {
+      "items": {
+       "$ref": "#/components/schemas/GivenColumn"
+      },
+      "type": "array",
+      "minItems": 1,
+      "title": "Columns"
+     },
+     "op": {
+      "type": "string",
+      "enum": [
+       "/",
+       "*"
+      ],
+      "title": "Op"
+     },
+     "by": {
+      "type": "integer",
+      "exclusiveMinimum": 1.0,
+      "title": "By"
+     }
+    },
+    "type": "object",
+    "required": [
+     "columns",
+     "op",
+     "by"
+    ],
+    "title": "GivenIn",
+    "description": "The columns a figure or a breakdown reads that are kept in another unit than readers are\ngiven them in, as a document says (query/kept_units.py), and what turns a value as it is kept\ninto one as it is given: the cents of a till, divided by 100. Never the model's to write."
+   },
    "Group": {
     "properties": {
      "name": {

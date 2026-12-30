@@ -74,10 +74,11 @@ _NOT_LABELLED = (
     "derive",
     "overall",
     "reading",
+    "given_in",
 )
 # The fields a breakdown by labels does not take: its value is the label each row's
 # conditions choose (dim.labels).
-_NOT_LABELLED_ROW = ("column", "via", "rows_in", "bins", "time_grain", "fill")
+_NOT_LABELLED_ROW = ("column", "via", "rows_in", "bins", "time_grain", "fill", "given_in")
 
 
 def _placed(things: Things | None, field: str, at: SpecPath) -> Things | None:

@@ -9535,6 +9535,34 @@ export interface components {
             /** Lng */
             lng: string;
         };
+        /**
+         * GivenColumn
+         * @description A column of GivenIn, by its name alone: what reads it is the figure's own fields, which say
+         *     by which path.
+         */
+        GivenColumn: {
+            /** Table */
+            table: string;
+            /** Column */
+            column: string;
+        };
+        /**
+         * GivenIn
+         * @description The columns a figure or a breakdown reads that are kept in another unit than readers are
+         *     given them in, as a document says (query/kept_units.py), and what turns a value as it is kept
+         *     into one as it is given: the cents of a till, divided by 100. Never the model's to write.
+         */
+        GivenIn: {
+            /** Columns */
+            columns: components["schemas"]["GivenColumn"][];
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "/" | "*";
+            /** By */
+            by: number;
+        };
         /** Group */
         Group: {
             /** Name */

@@ -479,6 +479,17 @@ class BoundOverall:
 
 
 @dataclass(frozen=True)
+class BoundGiven:
+    """A column of numbers kept in one unit and given in another, and what turns the one into the
+    other (spec GivenIn)."""
+
+    table: str
+    column: str
+    op: Literal["/", "*"]
+    by: int
+
+
+@dataclass(frozen=True)
 class TimedMeasure:
     """A measure that takes a period: its time dimension is not optional."""
 
@@ -529,6 +540,10 @@ class TimedMeasure:
     whole: bool = False
     # Counted over the question's rows, not each group's (definition table measure.overall).
     overall: BoundOverall | None = None
+    # The columns it reads that are each read in the unit they are given in (definition table
+    # measure.given_in): `target` and `expression` are as its spec writes them, and what is
+    # aggregated is expression.as_given.
+    given: tuple[BoundGiven, ...] = ()
     # What a subject its rows repeat weighs is decided (spec Repeats): at each of them.
     weighed: bool = False
     # A count of the things its rows are of, each once.
@@ -567,6 +582,7 @@ class TimelessMeasure:
     count_all_inputs: bool = False
     whole: bool = False
     overall: BoundOverall | None = None
+    given: tuple[BoundGiven, ...] = ()
     weighed: bool = False
     once: BoundOnce | None = None
 
@@ -958,12 +974,15 @@ class BoundDimension:
     # A label of each row chosen by conditions on it (definition table dim.labels); `column`
     # is then the first column they read, of the row's own reading.
     labels: BoundLabels | None = None
+    # What turns the column's values, a number's, into the unit they are given in (definition
+    # table measure.given_in): `bins` are in it too.
+    given: BoundGiven | None = None
 
     @property
     def plain(self) -> bool:
-        """By a column as it is: no bucket, range, label or presence."""
+        """By a column as it is: no bucket, range, label or presence, nor another unit of it."""
         made = self.grain is not None or self.labels is not None or self.rows_in is not None
-        return not (made or self.bins)
+        return not (made or self.bins or self.given)
 
 
 @dataclass(frozen=True)
