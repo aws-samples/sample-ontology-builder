@@ -319,7 +319,7 @@ def _read(text: str, tables: Sequence[Table]) -> list[_Unit]:
 
 
 # A number behind the letters of its cell ("USD1", "Q1"), which `numbers` takes for a word's.
-_LETTERED = re.compile(r"(\D*[A-Za-z_])(\d{1,15})(\D*)")
+_LETTERED = re.compile(r"(\D*[A-Za-z_])(\d[\d,]*(?:\.\d+)?)(\D*)")
 # A quarter, a half or a week, said without its year; and what a column of dates is called by
 # what they are counted in: a number under it is a date.
 _PART_OF_YEAR = re.compile(r"Q[1-4]|H[12]|W[1-5]?\d", re.IGNORECASE)
@@ -402,10 +402,9 @@ def _nobodys(
             theirs |= columns_of(table, headings, [cells for _, cells in lines], "").keys()
     found = set()
     for at in set(range(len(headings))) - theirs if theirs else ():
-        written = [cells[at] for _, cells in lines]
+        places = [place(cells[at]) for _, cells in lines if any(map(str.isdigit, cells[at]))]
         if _DATES.fullmatch(folded(headings[at])) or (
-            says_places(headings[at])
-            and all(place(cell) for cell in written if any(map(str.isdigit, cell)))
+            says_places(headings[at]) and sum(map(bool, places)) * 2 > len(places)
         ):
             continue
         given = _said_beside(folded(headings[at]), known)
@@ -424,22 +423,19 @@ def _nobodys(
 
 def _by_itself(unit: _Unit, number: Number, cell: str) -> bool:
     """Whether a cell is a figure: a number and no more than a unit."""
-    words = re.findall(r"[^\W\d_]+", cell)
-    return _around(unit, number)[1] and len(words) <= 1 and len("".join(words)) <= A_UNIT
+    return _around(unit, number)[1] and len("".join(re.findall(r"[^\W\d_]+", cell))) <= A_UNIT
 
 
 def _is_there(
     unit: _Unit, number: Number, theirs: Collection[int], tables: Sequence[Table]
 ) -> bool:
-    """Whether a number is of its line's row: the one the words name, or of those that have
-    what they name; or the one that has the most of the line's other figures (`theirs`: the
-    columns a result has); or any where the line says neither."""
-    beside = [n for n in unit.numbers if n is not number and _cell_at(unit, n) in theirs]
-    for table, own, names in zip(tables, unit.rows, unit.names, strict=True):
+    """Whether a number is of its line's row: of those that have what the words name; or the
+    one that has the most of the line's other figures (`theirs`: the columns a result has);
+    or any where the line says neither."""
+    beside = [n for n in unit.numbers if _cell_at(unit, n) in theirs]
+    for table, names in zip(tables, unit.names, strict=True):
         rows = set(range(len(table.rows)))
-        if any(unit.rows):
-            rows = set(own)
-        elif any(unit.names):
+        if any(unit.names):
             rows = (
                 rows.intersection(*(table.rows_of[name] for *_, name in names)) if names else set()
             )
@@ -450,7 +446,7 @@ def _is_there(
             return True
         # A month apart from its year is in the row's text.
         whole = re.compile(rf"(?<!\d)0*{number.value:.0f}(?!\d)")
-        if len(rows) == 1 and number.whole:
+        if len(rows) == 1:
             [row] = rows
             if any(whole.search(str(table.rows[row][i])) for i in table.names):
                 return True
@@ -463,7 +459,8 @@ def _comes_to(unit: _Unit, number: Number, tables: Sequence[Table]) -> bool:
     sum or the average of a column."""
     beside = [n for n in unit.numbers if _cell_at(unit, n) not in unit.nobodys]
     for table, names in zip(tables, unit.names, strict=True):
-        if not table.whole or (not names and any(table.holding(n) for n in beside)):
+        of_all = not any(unit.names) and not any(table.holding(n) for n in beside)
+        if not table.whole or not (names or of_all):
             continue
         every = set(range(len(table.rows)))
         rows = every.intersection(*(table.rows_of[name] for *_, name in names))
@@ -490,8 +487,8 @@ def _lettered(lines: Sequence[tuple[_Unit, str]], at: int) -> Iterator[tuple[_Un
     for unit, m in said:
         cells = [0, *(k.end() for k in _PIPE.finditer(unit.said))]
         start = unit.said.index(m[0], cells[at + unit.said.lstrip().startswith("|")]) + unit.start
-        value = float(m[2])
-        yield unit, Number(start, start + len(m[0]), value, 0.5, value)
+        for number in numbers(m[2]):
+            yield unit, replace(number, start=start, end=start + len(m[0]))
 
 
 @dataclass(frozen=True)
@@ -1587,9 +1584,9 @@ def _held_by_nothing(
 
 def _worked_out(read: list[_Unit], borne: list[list[Number]], tables: Sequence[Table]) -> set[int]:
     """Where the numbers stand, of columns nobody has, that arithmetic gives in one way for
-    most of their column: from the same two cells of the line and those beside it, as a share
-    of a column's sum, a sum of the line's own, or one that grows downwards. In any other way
-    a few numbers give a small one by chance."""
+    their whole column, or for five in six of it: from the same two cells of the line and
+    those beside it, as a share of a column's sum, a sum of the line's own, or one that grows
+    downwards. A few small numbers give another by chance, and most of a short column too."""
     totals = [sum(column.values()) for t in tables if t.whole for column in t.values.values()]
     columns: dict[tuple[int, int], list[tuple[int, Number]]] = {}
     for at, unit in enumerate(read):
@@ -1597,7 +1594,7 @@ def _worked_out(read: list[_Unit], borne: list[list[Number]], tables: Sequence[T
             if (cell := _cell_at(unit, n)) in unit.nobodys:
                 columns.setdefault((unit.top, cell), []).append((at, n))
     found: set[int] = set()
-    for (top, cell), numbers_of in columns.items():
+    for (_, cell), numbers_of in columns.items():
         if all(any(read[at].rows) for at, _ in numbers_of):
             continue
         ways: dict[Any, set[int]] = {}
@@ -1605,7 +1602,6 @@ def _worked_out(read: list[_Unit], borne: list[list[Number]], tables: Sequence[T
             near = {
                 (k - at, _cell_at(read[k], m)): m
                 for k in range(at - 1, min(at + 2, len(read)))
-                if read[k].top == top
                 for m in borne[k]
                 if _cell_at(read[k], m) not in read[k].nobodys
             }
@@ -1617,16 +1613,16 @@ def _worked_out(read: list[_Unit], borne: list[list[Number]], tables: Sequence[T
                 ("share", where, k)
                 for where, m in own
                 for k, total in enumerate(totals)
-                if n.percent and total and n.says(m.value / total * 100)
+                if total and n.says(m.value / total * 100)
             ]
             said += [
                 ("across", i, k)
                 for i, k in combinations(range(len(own)), 2)
-                if k > i + 1 and n.says(sum(m.value for _, m in own[i : k + 1]))
+                if n.says(sum(m.value for _, m in own[i : k + 1]))
             ]
             for way in said:
                 ways.setdefault(way, set()).add(n.start)
-        found |= {n for each in ways.values() if len(each) * 2 > len(numbers_of) for n in each}
+        found |= {n for each in ways.values() if len(each) * 6 >= len(numbers_of) * 5 for n in each}
     return found
 
 

@@ -37,7 +37,7 @@ MOST_ROWS = 200
 # "1st"), whatever word says it is shared. A sign, a percent sign, a currency or any other unit
 # makes a figure of it.
 _PLACE = re.compile(r"(#|no\.?|第|제)? ?(\d{1,6}) ?(\.|st|nd|rd|th|위|등|번째?|位|番目?)?")
-_ENDINGS = frozenset({"st", "nd", "rd", "th"})
+_ENDINGS = frozenset({"st", "nd", "rd"})
 _SHARED = re.compile(r"공동|동률|동점|同率|タイ|\btied?\b")
 _MEDAL = re.compile(
     "\U0001f947(?=\\s*1(?!\\d))|\U0001f948(?=\\s*2(?!\\d))|\U0001f949(?=\\s*3(?!\\d))"
@@ -260,7 +260,7 @@ def place(cell: str) -> Place | None:
     """The place a cell says; None when it says anything else."""
     text = _MEDAL.sub("", _plain(cell))
     alone = _SHARED.sub("", text)
-    said = _PLACE.fullmatch(alone.strip(" ()"))
+    said = _PLACE.fullmatch(alone.strip(" ():;,/·・、"))
     if said is None:
         return None
     before, number, after = said.groups(default="")
