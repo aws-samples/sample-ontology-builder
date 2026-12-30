@@ -22,7 +22,8 @@ rule by itself was read to the machines with no place, two of them (2026-12-30: 
 definitions, and 19 of 23 wrong answers of that business counted those two). Where the data has
 such rows, and others (`Uncounted.told`), a definition left open is read again with which rows they
 are, in the words the rule was read to (`Uncounted.said`; application.documents.
-calculation_readings). It is held as any other is then, and bears the rule out or does not.
+calculation_readings). It is held as any other is then, but is no proof of the rule: what it was
+told, it was told (`Uncounted.told_to`, core.query.uncounted_evidence).
 
 What the model writes, code holds (`_held`): the clause that says it stands in the statement, the
 condition is of the columns of one table, and a code it names is one the column holds. What does
@@ -139,9 +140,13 @@ class Uncounted(BaseModel):
     out: Condition | ConditionTree
     # The same as its reader wrote it, on the catalog's names.
     said: str = Field(default="", exclude_if=lambda v: not v)
-    # The words of the calculations that leave them out, and the tables those count.
+    # The words of the calculations that leave them out with none of these rows told them, and
+    # the tables that any count without them.
     by: list[str] = []
     tables: list[Counted] = []
+    # The definitions that waited for them as they were read, each by a digest of what its document
+    # says of it (core.query.uncounted_evidence.waiting): they were told them then.
+    told_to: list[str] = Field(default=[], exclude_if=lambda v: not v)
     data: RowsOut | None = Field(default=None, exclude_if=lambda v: v is None)
     # What the data was read with (application.documents.statement_uncounted).
     on: str = Field(default="", exclude_if=lambda v: not v)

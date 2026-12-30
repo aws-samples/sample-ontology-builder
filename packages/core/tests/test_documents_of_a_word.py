@@ -42,6 +42,7 @@ from core.query.definition_choice import (
     with_document_held,
 )
 from core.query.definition_meaning import compared, forms_of, one_of_documents
+from core.query.definition_notes import MOST_ASKED, MOST_SAID
 from core.query.definitions_read import read_with
 from core.query.document_held import document_id
 from core.query.held import HeldDefinition, held_in
@@ -862,6 +863,88 @@ def test_its_owner_is_asked_which_of_the_two_the_document_means(said):
         d = ours.model_copy(update={"calculation": read})
         assert questions(HOTEL, worked_apart(d)) == asks
         assert {"kind": "missing", "ask": "?"} in questions(HOTEL, d) or not read or read.held
+
+
+# ---- a word that is computed while its owner is asked something of it ----------------------
+
+
+# What the handbook leaves open of its stays.
+OPEN = {
+    "Stay price": "Are the stays of the staff counted too?",
+    "숙박 단가": "직원이 묵은 숙박도 셉니까?",
+    "宿泊単価": "従業員の宿泊も数えますか。",
+}
+
+
+def asks_still(d: DocumentDefinition, *asks: str, **more: Any) -> DocumentDefinition:
+    left = [CalculationLack(name=f"q{n}", why="which_rows", asks=a) for n, a in enumerate(asks)]
+    read = d.calculation.model_copy(update={"still_asks": left, **more})
+    return d.model_copy(update={"calculation": read})
+
+
+def told_open(view: KnowledgeSnapshot, question: str) -> list[dict]:
+    said = used_definition_notes(view, question)
+    return [n.params for n in said if n.code == "figure.document_left_open"]
+
+
+@LANGUAGES
+@ORDERS
+def test_an_answer_by_a_word_whose_owner_is_asked_something_tells_what(said, order):
+    """It is computed as it is read, and the figure may be another once that is said."""
+    ours, theirs, ask = guide(said), memo(said, said.again), OPEN[said.word]
+    d = asks_still(ours, ask)
+    view = asked(said.ask, d)
+    assert held_in(view) == held_in(asked(said.ask, ours)) != {}
+    assert told_open(view, said.ask) == [{"word": said.word, "asks": ask}]
+    assert ask in " ".join(n.text for n in used_definition_notes(view, said.ask))
+    # Nothing of it is said to who asks of something else, nor where nothing is asked.
+    assert told_open(view, "2026-12-30?") == told_open(asked(said.ask, ours), said.ask) == []
+    # Of a word two documents define alike, what each leaves open; alike once.
+    for other, more in (
+        (theirs, []),
+        (asks_still(theirs, "2?"), ["2?"]),
+        (asks_still(theirs, ask), []),
+    ):
+        told = told_open(asked(said.ask, *[d, other][::order]), said.ask)
+        assert [x["asks"] for x in told] == [ask, *more][:: order if more else 1]
+    # Of what is computed by nothing, its owner alone is asked.
+    left = ReadCalculation(why="open", lacks=d.calculation.still_asks)
+    assert told_open(asked(said.ask, d.model_copy(update={"calculation": left})), said.ask) == []
+
+
+@LANGUAGES
+def test_as_much_of_it_is_said_as_an_answer_has_room_for(said):
+    asks = ["a" * 400, "a" * 400, " ", "b?", "c?", "d?"]
+    view = asked(said.ask, asks_still(guide(said), *asks))
+    assert told_open(view, said.ask) == [
+        {"word": said.word, "asks": " / ".join(["a" * MOST_SAID, "b?", "c?"])}
+    ]
+    assert MOST_ASKED == 3
+
+
+@LANGUAGES
+def test_what_a_person_defines_or_may_not_read_is_asked_of_no_one_by_an_answer(said):
+    mine = TermKnowledge(
+        term=said.word, meaning="-", source="glossary", added_by="u",
+        added_at="2026-12-30T00:00:00Z",
+    )  # fmt: skip
+    ask = OPEN[said.word]
+    d = asks_still(guide(said), ask, rules_of={"guide": 1, "memo": 1}, taken_from=[])
+    view = apply_changes(snapshot([STAYS]), [TermAdd(term=mine)])
+    assert told_open(asked(said.ask, d, view=view), said.ask) == []
+    # It may be in the words of any document it was read with.
+    for reads, told in (("guide", []), ("guide memo", [{"word": said.word, "asks": ask}])):
+        theirs = asked(said.ask, d, reads=reads)
+        assert held_in(theirs) != {} and told_open(theirs, said.ask) == told
+        assert (ask in shown(theirs, said.ask)) == bool(told)
+
+
+@LANGUAGES
+def test_its_owner_is_asked_what_it_asks_still(said):
+    d = asks_still(guide(said), OPEN[said.word], "", OPEN[said.word], "x" * 501)
+    assert questions(HOTEL, d) == [{"kind": "missing", "ask": OPEN[said.word]}]
+    # Before all else of it, that its document says two things.
+    assert [q["kind"] for q in questions(HOTEL, worked_apart(d))] == ["example_apart"]
 
 
 # ---- a person who may read some of the documents ----------------------------------------

@@ -247,6 +247,14 @@ class ReadCalculation(BaseModel):
     # word says less by them: who is given that sentence and not what is computed is told them
     # beside it (rules_beside). Additive: absent, none, or read before they were kept.
     in_it: list[RuleLeft] = Field(default=[], exclude_if=lambda v: not v)
+    # Of one held, the rules it was told the rows of, as each was read to them by itself (query/
+    # document_uncounted): what it holds of those rows it holds for having been told, and that
+    # bears nothing of the rule out. None: no rule of it was read so, or whether it was told them
+    # was not kept yet. Told to no question.
+    rows_told: list[RuleLeft] | None = Field(default=None, exclude_if=lambda v: v is None)
+    # Of one held once it was told them, what it had asked before and neither those rules nor
+    # their rows answer: it is what the word is computed by, and its owner is asked that still.
+    still_asks: list[CalculationLack] = Field(default=[], exclude_if=lambda v: not v)
 
     # Of the rules it was read with, the numbers of those something of it is of, by any of the
     # readings it was held by (document_calculation.held_to_words); of what is not held, those
@@ -296,10 +304,15 @@ class ReadCalculation(BaseModel):
         """The documents whose words may be in it, a word's meaning apart: those it stands on, those
         that alone say a rule told beside it, and, where anything else stands beside what is
         computed, each it was read with."""
-        asked = any(q.name or q.asks for q in self.settled)
+        asked = self.still_asks or any(q.name or q.asks for q in self.settled)
         beside = self.left_out or self.grounds or self.read_anew or asked
         rules = [at for rule in self.not_in_it for at in rule.of]
         return [*dict.fromkeys([*self.stands_on, *rules, *(self.rules_of if beside else [])])]
+
+    def decided_on(self) -> dict[str, Any]:
+        """What a person's decision on how it is counted holds for: all of it but that decision
+        (`pair`), and whether it was told a rule's rows, known only once those are read."""
+        return self.model_dump(mode="json", exclude={"pair", "rows_told"})
 
 
 class RulesBeside(NamedTuple):
@@ -1648,11 +1661,13 @@ def _as_theirs(
     if not all(map(reads, read.stands_on)):
         return d.model_copy(update={"calculation": None})
     rules = _rules_as_theirs(d, reads, told)
-    beside: dict[str, Any] = rules._asdict()
+    asks = [q for q in read.still_asks if told(f"{q.name}\n{q.asks}")]
+    beside: dict[str, Any] = {**rules._asdict(), "still_asks": asks, "rows_told": None}
     if not all(map(reads, read.told_by)):
         asked = [q.model_copy(update={"name": "", "asks": ""}) for q in read.settled]
         beside |= {"left_out": [], "grounds": [], "read_anew": None, "settled": asked}
-    elif rules == RulesBeside.of(read):
+        beside |= {"still_asks": []}
+    elif rules == RulesBeside.of(read) and asks == read.still_asks and read.rows_told is None:
         return d
     return d.model_copy(update={"calculation": read.model_copy(update=beside)})
 

@@ -68,9 +68,7 @@ def definition_basis(definition: DocumentDefinition) -> str:
             definition.formula,
             definition.quotes,
             definition.citations,
-            definition.calculation.model_dump(mode="json", exclude={"pair"})
-            if definition.calculation
-            else None,
+            definition.calculation.decided_on() if definition.calculation else None,
         ]
     )
 

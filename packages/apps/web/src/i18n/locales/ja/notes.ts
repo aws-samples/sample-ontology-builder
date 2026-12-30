@@ -545,6 +545,8 @@ export default {
       "'{{word}}' について文書が定める次の規則が、この回答に適用されているか確認できませんでした: {{rules}}",
     document_example_apart:
       "文書の規則と計算例とで '{{word}}' の計算が異なります。例の数値で、規則では {{by_rule}}、例に書かれた結果は {{written}} です。どちらが正しいかはまだ決まっていません。",
+    document_left_open:
+      "'{{word}}' について文書が定めていない点があり、決まるとこの数値は変わることがあります: {{asks}}",
     definition_value_unseen:
       "'{{word}}' の定義は {{column}} が {{values}} の行を見ます。分析したデータにそのような行がないため、この条件に合うものはありません。",
     values_unnumbered:

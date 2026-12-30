@@ -6,7 +6,9 @@ uncounted_rows).
 It is read last. A rule is asked of only where two calculations or more were read with it, this
 document's or another's, and carry it out already: of any other nothing would bear out what is
 read. Or where a definition it rules was left open: which rows those are may be all it asks, and it
-is read again with them (document_uncounted.Uncounted.told; document_pipeline._calculate).
+is read again with them (document_uncounted.Uncounted.told; document_pipeline._calculate). One read
+so bears nothing of the rule out: which those were is kept with it (Uncounted.told_to), and each
+says so itself (ReadCalculation.rows_told).
 What was read of a rule stays while the statements and the catalog are those it was read of.
 What the calculations hold moves by itself (a definition read again, a document added or gone), and
 is compared with it again then, by a query or two of the table and no call of the model.
@@ -51,7 +53,7 @@ from core.query.document_uncounted import (
     asking,
     read,
 )
-from core.query.uncounted_evidence import Carried, carried, read_out, read_with, waited_for
+from core.query.uncounted_evidence import Carried, carried, read_out, read_with, waiting
 
 log = logging.getLogger(__name__)
 
@@ -88,7 +90,7 @@ def told(
     return {
         (x.statement, x.said)
         for x in (kept.kept if kept is not None else ())
-        if x.told and waited_for(definitions, analysis.document_id, texts.get(x.statement, ""))
+        if x.told and waiting(definitions, analysis.document_id, texts.get(x.statement, ""))
     }
 
 
@@ -133,15 +135,25 @@ def left_of(
         return Left()
     # In the order the documents say them: they are registered under ids drawn anew each time.
     before, every = load_uncounted(*at), sorted(definitions(), key=as_written)
+    texts = {s.id: s.text for s in analysis.statements}
+    told_to = {x.statement: x.told_to for x in (before.kept if before else ())}
 
     def borne_out(place: int) -> bool:
-        found = read_with(every, analysis.document_id, analysis.statements[place].text)
-        return len({plain(word) for word, _ in found}) >= CALCULATIONS
+        s = analysis.statements[place]
+        found = read_with(every, analysis.document_id, s.text, told_to.get(s.id, ()))
+        return len({plain(one.word) for one in found if not one.told}) >= CALCULATIONS
 
     waited = {
         s.text
         for s in (analysis.statements[i] for i in rules)
-        if waited_for(every, analysis.document_id, s.text)
+        if waiting(every, analysis.document_id, s.text)
+    }
+    # What is held by its rows waits for them no more, and is read with them each time: it is asked
+    # of again with other tables too, though nothing else says it.
+    waited |= {
+        texts[x.statement]
+        for x in (before.kept if before else ())
+        if x.told and x.told_to and x.statement in texts
     }
     places = [i for i in rules if borne_out(i) or analysis.statements[i].text in waited]
     if not places and before is None:
@@ -153,8 +165,7 @@ def left_of(
     of = (every, snapshot, shown, basis)
     if before is None or before.basis != basis:
         return Left(before, tuple(places), {}, bool(before), waited, *of)
-    texts = {s.id: s.text for s in analysis.statements}
-    # Told once, its rows are told on: what is held by them is read with them each time.
+    # Told once, its rows are told on.
     waited |= {texts[x.statement] for x in before.kept if x.told and x.statement in texts}
     # One kept before the words it was read to were is read again where they are waited for.
     unsaid = {x.statement for x in before.kept if not x.said and texts.get(x.statement) in waited}
@@ -178,7 +189,21 @@ def _held(
     says: str,
     rule: Uncounted,
 ) -> Carried | None:
-    return carried(snapshot, read_with(definitions, document_id, says), rule.out)
+    return carried(snapshot, read_with(definitions, document_id, says, rule.told_to), rule.out)
+
+
+def _with_those_told(
+    rule: Uncounted,
+    definitions: Sequence[DocumentDefinition],
+    analysis: DocumentAnalysis,
+    says: str,
+) -> Uncounted:
+    """`rule` with the definitions that wait for its rows now among those it was told to, where it
+    is told to them (`told`)."""
+    more = waiting(definitions, analysis.document_id, says) if rule.told else set()
+    if more <= {*rule.told_to}:
+        return rule
+    return rule.model_copy(update={"told_to": sorted({*rule.told_to, *more})})
 
 
 def _others(rule: Uncounted, kept: Iterable[Uncounted]) -> list[Any]:
@@ -247,7 +272,8 @@ def read_uncounted(
             snapshot, left.definitions, analysis.document_id, texts[x.statement], x
         )
         waited = texts[x.statement] in left.waited
-        kept.append(_compared(snapshot, x, found.kept, held, waited, measure, remaining_s))
+        now = _compared(snapshot, x, found.kept, held, waited, measure, remaining_s)
+        kept.append(_with_those_told(now, left.definitions, analysis, texts[x.statement]))
     found = found.model_copy(update={"kept": kept})
     log.info("document.uncounted %s", json.dumps(_said(found)))
     if not current():

@@ -62,6 +62,7 @@ _BY_DOCUMENT = (
     "figure.document_definition_used",
     "figure.document_rules_unfound",
     "figure.document_example_apart",
+    "figure.document_left_open",
 )
 
 

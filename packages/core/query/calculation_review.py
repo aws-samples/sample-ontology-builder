@@ -34,14 +34,14 @@ def questions(view: KnowledgeSnapshot, d: DocumentDefinition) -> list[dict[str, 
         if (most := _ASKED.get(read.why)) is None:
             return []
         return _missing((lack.asks for lack in read.lacks), most)
-    if about := read.held.get("open_classes"):
-        # Held for its other classes: the limit of these is still its owner's to say.
-        return _missing((c["asks"] or c["says"] for c in about), _ASKED["open"])
-    candidate = grouping(view, d)
-    if candidate is None:
-        return []
+    # Held all the same: the limit of its other classes, and what it asked before it was told which
+    # rows a rule leaves out, are still its owner's to say.
+    asks = [c["asks"] or c["says"] for c in read.held.get("open_classes") or []]
+    missing = _missing([*asks, *(lack.asks for lack in read.still_asks)], _ASKED["open"])
+    if asks or (candidate := grouping(view, d)) is None:
+        return missing
     _, subject, group_label = candidate
-    return [{"kind": "repeat_weight", "subject": subject, "group": group_label}]
+    return [{"kind": "repeat_weight", "subject": subject, "group": group_label}, *missing]
 
 
 def _missing(asks: Iterable[str], most: int) -> list[dict[str, str]]:
@@ -284,7 +284,7 @@ def published_copy(view: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDe
 
 
 def _computed(d: DocumentDefinition) -> object:
-    read = d.calculation.model_dump(mode="json", exclude={"pair"}) if d.calculation else None
+    read = d.calculation.decided_on() if d.calculation else None
     return d.document_id, d.word, d.meaning, d.formula, d.quotes, read
 
 

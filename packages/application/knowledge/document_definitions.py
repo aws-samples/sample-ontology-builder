@@ -2317,8 +2317,9 @@ def counted_with(
 def _asks(d: DocumentDefinition) -> str:
     """What a definition was read to leave open: another document may say it (application/
     documents/open_questions)."""
-    read = d.calculation
-    asked = read.lacks if read is not None and read.why == "open" else []
+    if (read := d.calculation) is None:
+        return ""
+    asked = [*(read.lacks if read.why == "open" else []), *read.still_asks]
     return "\n".join(f"{lack.name}\n{lack.asks}" for lack in asked)
 
 

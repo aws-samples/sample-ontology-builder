@@ -84,7 +84,7 @@ from application.documents.document_store import (
 )
 from application.documents.in_time import in_time
 from application.documents.kept_answers import WrittenBy, keep_answers, still_holds
-from application.documents.open_questions import Answer, Found, OpenQuestions
+from application.documents.open_questions import Answer, Found, OpenQuestions, asked_on
 from application.documents.passages import Passages
 from application.documents.source_knowledge import Blocked, blocked_keys
 from application.documents.statement_bearings import load_bearings, sections_of
@@ -102,6 +102,7 @@ from application.knowledge.document_definitions import (
 )
 from application.knowledge.expansion_store import ExpansionRepository
 from core.analysis.athena import QueryResult
+from core.documents.asked_before import RuleTold
 from core.documents.bearings import BEARING, DocumentBearings, parts_of
 from core.documents.definition_rules import (
     LimitSaid,
@@ -124,7 +125,7 @@ from core.documents.definition_rules import (
 )
 from core.documents.given_rules import plain
 from core.documents.model import Document, DocumentAnalysis
-from core.documents.open_answers import Pool, Said
+from core.documents.open_answers import Pool, Question, Said
 from core.documents.other_names import other_names
 from core.knowledge.codes_told import (
     Place,
@@ -204,6 +205,12 @@ def _together(
         return min((at.get(q, 0) for q in d.quotes), default=0), *as_written(d)
 
     return together(sorted(stated, key=stands))
+
+
+def _questions(read: ReadCalculation) -> list[CalculationLack]:
+    """Of what a reading leaves open, what its owner is asked: not what no calculation can hold as
+    it was written, which is nobody's to answer."""
+    return [lack for lack in read.lacks if lack.asks.strip()]
 
 
 def _answered(found: Sequence[Answer], document: str) -> list[str]:
@@ -298,8 +305,10 @@ class _Asked:
     limits: frozenset[LimitSaid] = frozenset()
     picked: tuple[Said, ...] = ()
     answers: dict[str, str] = field(default_factory=dict)
-    # Whether it is read with which rows its rules leave out, where those were read to that.
+    # Whether it is read with which rows its rules leave out, where those were read to that; and
+    # what it had asked before that and asks on, though that reading of it does not.
     told: bool = False
+    still: list[CalculationLack] = field(default_factory=list)
     key: str = ""
     # What it was held to with fewer rules, and with which: of the codes, rows and limits of that
     # reading more are ruled.
@@ -892,7 +901,12 @@ class CalculationReader:
                     found.append(RuleLeft(says=says, of=of, of_day=says in days))
                 return found
 
-            return {"in_it": told(inside), "not_in_it": told(left)}
+            beside: dict[str, Any] = {"in_it": told(inside), "not_in_it": told(left)}
+            if read.held is not None:
+                # It bears out the rules whose rows it was not told, and says which it was.
+                known = rows_of(its)
+                beside["rows_told"] = told({says for says, _ in its.kept.rows}) if known else None
+            return beside
 
         @cache
         def labelled_itself() -> set[Place]:
@@ -942,9 +956,10 @@ class CalculationReader:
             also = ReadCalculation(
                 why="read_together", in_it=result.in_it, not_in_it=result.not_in_it
             )
+            if result.held is not None:
+                also = result.model_copy(update={"still_asks": []}) if result.still_asks else result
             for part in d.parts:
-                once = part is d.parts[0] or result.held is not None
-                readings[id(part)] = result if once else also
+                readings[id(part)] = result if part is d.parts[0] else also
 
         @cache
         def catalog_told() -> tuple[str, dict[tuple[str, str], tuple[str, frozenset[str]]]]:
@@ -1100,17 +1115,21 @@ class CalculationReader:
                     found[at] = told
             return found
 
-        def with_rows(one: _Asked, its: _Ruled) -> _Ruled:
-            """The rules of one that is read with them (`told`) with the rows each leaves out."""
-            if not one.told:
-                return its
-            rows = {
+        def rows_of(its: _Ruled) -> dict[str, str]:
+            """The rows that each of the rules a definition is read with leaves out, by what the
+            rule says, where those were read."""
+            return {
                 rule.says: said
                 for rule, by in zip(its.rules, its.said_by, strict=True)
                 for at in by or [document]
                 if (said := rows_out().get(at, {}).get(rule.says)) is not None
             }
-            return its._replace(kept=its.kept._replace(rows=sorted(rows.items())))
+
+        def with_rows(one: _Asked, its: _Ruled) -> _Ruled:
+            """The rules of one that is read with them (`told`) with the rows each leaves out."""
+            if not one.told:
+                return its
+            return its._replace(kept=its.kept._replace(rows=sorted(rows_of(its).items())))
 
         def prepared(one: _Asked) -> ReadCalculation | None:
             """Finds the rules a definition is read with, and where what is read of all that is
@@ -1434,10 +1453,74 @@ class CalculationReader:
         for d in these:
             keep(d, ReadCalculation(why="ambiguous_dependency", detail=waits_on[id(d)]))
 
+        def by_rows(one: _Asked, read: ReadCalculation) -> list[str]:
+            """The rows it was told of each rule that it carries out, for whoever reviews it."""
+            inside = {rule.says for rule in read.in_it}
+            rows = with_rules[id(one.d)].kept.rows
+            return [f"{says}: {said}" for says, said in rows if says in inside]
+
+        def left_open(
+            one: _Asked, was: ReadCalculation, now: ReadCalculation
+        ) -> list[CalculationLack] | None:
+            """What a definition asked before it was told the rows of its rules, and is open still
+            (open_questions.asked_on); None where there was no time to ask."""
+            if not (before := _questions(was)):
+                return []
+            if time.monotonic() >= until:
+                return None
+            its = with_rules[id(one.d)]
+            rows = dict(its.kept.rows)
+            rules = {
+                r.says: RuleTold(r.says, r.shown(), rows[r.says])
+                for r in its.rules
+                if r.says in rows
+            }
+            return asked_on(
+                self.files,
+                self.client,
+                self.model,
+                prefix,
+                one.d,
+                [*rules.values()],
+                before,
+                now.lacks,
+            )
+
+        def each_left_open(
+            told: Sequence[tuple[_Asked, ReadCalculation, ReadCalculation]],
+        ) -> list[list[CalculationLack]]:
+            """`left_open` of each: all that one asked where that could not be told."""
+            nonlocal failed, left
+            found = [_questions(was) for _, was, _ in told]
+            pool = ThreadPoolExecutor(READ_AT_ONCE)
+            try:
+                calls = [pool.submit(left_open, *each) for each in told]
+                for n, call in enumerate(in_time(calls, spare)):
+                    try:
+                        still = call.result() if call else None
+                    except Exception as error:
+                        failed += 1
+                        log.warning("document.asked_before_failed error=%s", type(error).__name__)
+                        continue
+                    if still is None:
+                        left += 1
+                    else:
+                        found[n] = still
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
+            return found
+
         def tell_rows() -> None:
             """Reads once more each definition left open that a rule leaves rows out of, with which
-            rows those are where the rule was read to them by itself. One still held to nothing
-            asks what it asks then; where that is nothing, what it asked before."""
+            rows those are where the rule was read to them by itself.
+
+            What it asked before is not answered by its asking it no more: a guide left the trial
+            moves out, and a figure that had asked of those and of the moves called off was held
+            once it was told the first, the other in it or not as it happened (2026-12-30 review).
+            So what neither the rules nor their rows answer (`left_open`) is asked on: with what it
+            asks then, unless that asks the same, or, where it is held to something, beside that
+            (ReadCalculation.still_asks). One held to nothing that asks nothing asks what it asked
+            before."""
             nonlocal failed
             again: list[tuple[_Asked, ReadCalculation]] = []
             for one in asked:
@@ -1453,23 +1536,29 @@ class CalculationReader:
                     log.warning("document.rows_failed error=%s", type(error).__name__)
             to_read.extend(one for one, _ in again if settled(one, kept_of(one)) is False)
             read_all()
-            held = 0
+            told = []
             for one, was in again:
                 now = readings[id(one.d.parts[0])]
+                asks = now.why == "open" and _questions(now)
+                if now.held is None and not asks:
+                    keep(one.d, was)
+                elif now is not was:
+                    told.append((one, was, now))
+            held = asks_on = 0
+            for (one, _, now), still in zip(told, each_left_open(told), strict=True):
                 if now.held is None:
-                    if now.why != "open" or not any(lack.asks for lack in now.lacks):
-                        keep(one.d, was)
+                    one.still = still
+                    keep(one.d, now.model_copy(update={"lacks": [*now.lacks, *still]}))
+                    asks_on += len(still)
                     continue
                 held += 1
-                inside = {rule.says for rule in now.in_it}
-                rows = [
-                    f"{says}: {said}"
-                    for says, said in with_rules[id(one.d)].kept.rows
-                    if says in inside
-                ]
-                keep(one.d, now.model_copy(update={"grounds": [*now.grounds, *rows]}))
+                asks_on += len(still)
+                grounds = [*dict.fromkeys([*now.grounds, *by_rows(one, now)])]
+                keep(one.d, now.model_copy(update={"grounds": grounds, "still_asks": still}))
             if again:
-                log.info("document.rows_told asked=%d held=%d", len(again), held)
+                log.info(
+                    "document.rows_told asked=%d held=%d asks_on=%d", len(again), held, asks_on
+                )
 
         tell_rows()
 
@@ -1523,17 +1612,24 @@ class CalculationReader:
         def answer_open() -> None:
             """Looks for what the definitions read here leave open in what else the documents
             say, and reads once more those with nothing left open. One that is held to nothing
-            then asks what it asked."""
+            then asks what it asked.
+
+            So of one that is held and asks something still (ReadCalculation.still_asks): with
+            what is found for any of that it is read once more, and what nothing answers it asks
+            on. Held to nothing then, it is what it was."""
             nonlocal failed, left
             if stated(document) is None:  # read with none of its rules, and again with them
                 return
-            opened: dict[int, ReadCalculation] = {}
+            # What each was read to, what it asks, and from which of that on nothing has to answer.
+            opened: dict[int, tuple[ReadCalculation, list[CalculationLack], int]] = {}
             for one in asked:
                 was = readings.get(id(one.d.parts[0]))
-                if was is None or was.why != "open" or not one.key or not was.lacks:
+                if was is None or not one.key:
                     continue
-                if all(lack.why != "operation" for lack in was.lacks):
-                    opened[id(one)] = was
+                lacks = was.lacks if was.why == "open" else was.still_asks
+                must = len(lacks) - len(one.still) if was.held is None else 0
+                if lacks and all(lack.why != "operation" for lack in lacks[:must]):
+                    opened[id(one)] = was, lacks, must
             if not opened:
                 return
             began, of = time.monotonic(), [one for one in asked if id(one) in opened]
@@ -1553,8 +1649,8 @@ class CalculationReader:
 
             def look(one: _Asked) -> Found | Literal[False] | None:
                 """What is found for what one leaves open; False where there was no time to ask."""
-                rules = with_rules[id(one.d)].rules
-                return not late() and questions.look(one.d, one.named, rules, opened[id(one)].lacks)
+                rules, (_, lacks, _) = with_rules[id(one.d)].rules, opened[id(one)]
+                return not late() and questions.look(one.d, one.named, rules, lacks)
 
             looked: list[tuple[_Asked, Found]] = []
             again: list[tuple[_Asked, list[Answer]]] = []
@@ -1584,9 +1680,12 @@ class CalculationReader:
                     log.warning("document.answers_failed error=%s", type(error).__name__)
             finally:
                 pool.shutdown(wait=False, cancel_futures=True)
+            named_before = {id(one): one.named for one, _ in looked}
             for one, found in looked:
+                _, lacks, must = opened[id(one)]
                 try:
-                    if (answers := found.answers()) and with_answers(one, answers):
+                    answers = found.answers(range(must, len(lacks)))
+                    if answers and with_answers(one, answers):
                         again.append((one, answers))
                 except Exception as error:
                     failed += 1
@@ -1594,18 +1693,22 @@ class CalculationReader:
             to_read.extend(one for one, _ in again if settled(one, kept_of(one)) is False)
             read_all()
             held = 0
+            read_with_answers = set()
             for one, answers in again:
-                now, was = readings[id(one.d.parts[0])], opened[id(one)]
+                now, (was, lacks, _) = readings[id(one.d.parts[0])], opened[id(one)]
                 if now.held is None or not as_held(one, now):
                     keep(one.d, was)
                     continue
                 held += 1
-                keep(
-                    one.d,
-                    now.model_copy(
-                        update={"grounds": [*now.grounds, *_answered(answers, document)]}
-                    ),
-                )
+                read_with_answers.add(id(one))
+                answered = {answer.question for answer in answers}
+                more = [*by_rows(one, now), *_answered(answers, document)]
+                grounds = [*dict.fromkeys([*now.grounds, *more])]
+                still = [x for x in lacks if Question(x.name, x.asks) not in answered]
+                keep(one.d, now.model_copy(update={"grounds": grounds, "still_asks": still}))
+            for one, _ in looked:  # what it was, it was with the words it named then
+                if id(one) not in read_with_answers:
+                    one.named = named_before[id(one)]
             log.info(
                 "document.answers asked=%d called=%d shared=%d answered=%d held=%d unshown=%d "
                 "seconds=%.1f",
@@ -1636,6 +1739,7 @@ class CalculationReader:
                 keep(d, ReadCalculation(why="ambiguous_dependency", detail=on))
             elif of := [o.word for o in named if otherwise(held, o)]:
                 lacks = [CalculationLack(name=word, why="operation") for word in of]
+                lacks += held.still_asks
                 keep(
                     d,
                     ReadCalculation(why="open", lacks=lacks, written_with=held.written_with),

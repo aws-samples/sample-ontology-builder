@@ -70,6 +70,10 @@ def test_what_a_document_s_own_case_comes_to_is_said_whole_in_each_language(lang
     said = web["figure.document_example_apart"]
     assert sorted(re.findall(r"\{\{(\w+)\}\}", said)) == ["by_rule", "word", "written"]
     assert "\u2014" not in said
+    # So is what its definition leaves open, by the questions its owner is asked.
+    said = web["figure.document_left_open"]
+    assert sorted(re.findall(r"\{\{(\w+)\}\}", said)) == ["asks", "word"]
+    assert "\u2014" not in said
 
 
 def test_a_note_is_its_code_and_values_and_says_itself_in_korean():
