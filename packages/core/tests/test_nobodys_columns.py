@@ -261,6 +261,7 @@ def test_what_a_heading_of_places_may_have_beside_its_name():
         "#",
         "No.",
         "no:",
+        "(No.)",
         "# 순위",
         "순위:",
         "(Rank)",
@@ -585,6 +586,11 @@ def test_a_date_taken_apart_is_in_the_row_s_own_text():
     for digit in (0, 1):
         cells = [[lot[4:][digit], v] for lot, v in lots]
         assert doubted(["Which", "Value"], cells, [table]) == every(lots), digit
+    # Nor is what stands after a figure's point in the text.
+    parts = zip(ORDERS.rows, (6, 3, 9, 4, 1, 7, 8), strict=True)
+    fees = [[row[0], f"{row[1]}.{k}", str(k)] for row, k in parts]
+    table = Table(["Order", "Value"], [row[:2] for row in fees], question="Value by Order")
+    assert doubted(["Order", "Value", "Fee"], fees, [table]) == every(fees)
 
 
 def test_a_heading_that_is_a_part_of_a_column_s_name_is_that_column_s():
@@ -906,6 +912,8 @@ HELD = Table(["Depot", "Value", "Visits"], VALUES, question="Value and Visits by
         (["Depot", "Value (Fee)", "Visits"], ("{0}", "{1}({k})", "{2}"), True),
         (["Depot", "Value\uff08Rank\uff09", "Visits"], ("{0}", "{1}\uff08{k}\uff09", "{2}"), False),
         (["Depot", "Value\uff08Fee\uff09", "Visits"], ("{0}", "{1}\uff08{k}\uff09", "{2}"), True),
+        (["Depot (Rank)", "Value", "Visits"], ("{0} ({k})", "{1}", "{2}"), False),
+        (["Depot (Fee)", "Value", "Visits"], ("{0} ({k})", "{1}", "{2}"), True),
         (["Depot", "Value (USD) (Rank)", "Visits"], ("{0}", "{1} ({k})", "{2}"), False),
         (["Depot", "Value\uff08Rank\uff09\uff08USD\uff09", "Visits"],
          ("{0}", "{1}\uff08{k}\uff09", "{2}"), True),
