@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_plan_qualifying import FEES, JOBS, ROWS, SENDS, knowledge, result, selected
+from test_plan_qualifying import FEES, JOBS, LIMITS, ROWS, SENDS, knowledge, result, selected
 from test_query_semantics import column, join, table
 
 VISITS = "studio.visits"
@@ -17,6 +17,7 @@ AGE = {"column": {"table": JOBS, "column": "age"}}
 # What the analysis can have found of the fees of one job.
 FOUND = {
     "one each": ("1:1", True, 0),
+    "said to be one each, not measured": ("1:1", None, 0),
     "one each, read the other way": ("N:1", True, 0),
     "two of a few": ("N:1", False, 1),
     "not measured": ("N:1", None, 0),
@@ -121,8 +122,61 @@ def test_the_jobs_listed_by_their_fees_can_be_counted_twice():
     assert told(rows, dimensions=[FEE]) == ([("web", 5)], ["fees"])
 
 
-@pytest.mark.parametrize("change", ["part of the key", "of a job's visits", "its own window"])
-def test_a_fee_read_for_more_than_one_row_or_of_other_days_is_still_warned_of(change):
+def test_a_fee_times_what_its_own_level_is_worth_is_still_one_fee():
+    known = world("two of a few")
+    known.table(FEES).columns.append(column("level", "string", "identifier"))
+    priced = join(FEES, LIMITS, ("level", "level"))
+    priced.id, priced.parent_unique = "priced", True
+    known.joins.append(priced)
+    worth = {"column": {"table": LIMITS, "column": "lo", "via": [SENDS, "priced"]}}
+    spec = selected(sibling=True)
+    spec["measures"][1] = of_jobs({"left": AMOUNT, "op": "*", "right": worth})
+    c, got = result(known, spec, {**ROWS, FEES: [(*fee, "weak") for fee in ROWS[FEES]]})
+    # A fee of the level "weak" is worth 2 of itself, and job a has two fees of 7.
+    assert "EXISTS" in c.sql and got == [(1, 28)] and warned(c) == []
+
+
+BOOKED = {"table": FEES, "column": "booked", "via": [SENDS]}
+OPENED = {"table": JOBS, "column": "opened"}
+SOON = {"column": BOOKED, "anchor": OPENED, "start_days": 0, "end_days": 7}
+SPAN = {"start": OPENED, "end": BOOKED}
+GAP = {"by": "opened", "per": "team"}
+# Two fees of job a, booked 1 and 8 days after it was opened, and one of each other job.
+OF_DAYS = {
+    "fees within a week": ({**of_jobs(AMOUNT), "window": SOON}, 157, False),
+    "jobs with a fee within a week": ({"aggregation": "count", "window": SOON}, 3, True),
+    "longest wait for a fee": ({"aggregation": "max", "between": SPAN}, 12, False),
+    "average wait for a fee": ({"aggregation": "avg", "between": SPAN}, 4.6, True),
+    # The jobs were opened 3, 4 and 12 days apart. Job a, read twice, is 0 days from itself.
+    "least time between jobs": ({"aggregation": "min", "gap": GAP}, 0, True),
+}
+
+
+@pytest.mark.parametrize("name", OF_DAYS)
+def test_days_read_from_a_job_and_its_fees_are_warned_of_where_a_second_reading_counts(name):
+    figure, wanted, twice = OF_DAYS[name]
+    known = world("two of a few")
+    known.table(FEES).columns += [
+        column("channel", "string", "code"),
+        column("booked", "date", "time"),
+    ]
+    known.table(JOBS).columns += [
+        column("opened", "date", "time"),
+        column("team", "string", "identifier"),
+    ]
+    booked, opened = (2, 9, 5, 20, 21), (1, 4, 8, 20)
+    rows = {
+        **ROWS,
+        FEES: [(*f, "web", f"2025-04-{d:02}") for f, d in zip(ROWS[FEES], booked, strict=True)],
+        JOBS: [(*j, f"2025-04-{d:02}", "red") for j, d in zip(ROWS[JOBS], opened, strict=True)],
+    }
+    asked = {"table": JOBS, "label": "It", **figure}
+    c, got = result(known, {"answerable": True, "measures": [asked], "dimensions": [FEE]}, rows)
+    assert got == [("web", pytest.approx(wanted))] and warned(c) == (["fees"] if twice else [])
+
+
+@pytest.mark.parametrize("change", ["part of the key", "of a job's visits"])
+def test_a_fee_read_for_more_than_one_row_is_still_warned_of(change):
     known = world("two of a few")
     fees = next(j for j in known.joins if j.id == SENDS)
     amount, counted, wanted = AMOUNT, JOBS, 464
@@ -133,7 +187,7 @@ def test_a_fee_read_for_more_than_one_row_or_of_other_days_is_still_warned_of(ch
         known.table(JOBS).key_columns = ["job", "site"]
         rows[JOBS] = [(job, age, site) for job, age in ROWS[JOBS] for site in ("east", "west")]
         wanted = 928
-    elif change == "of a job's visits":
+    else:
         visit = [column(n, "string", "identifier") for n in ("visit", "job")]
         known.tables.append(
             table(VISITS, visit, key_columns=["visit"], key_verified=True, role="dimension")
@@ -145,15 +199,6 @@ def test_a_fee_read_for_more_than_one_row_or_of_other_days_is_still_warned_of(ch
         counted, rows[VISITS] = VISITS, [("v1", "a"), ("v2", "a"), ("v3", "b")]
         wanted = 128
     figure = {**of_jobs(amount), "table": counted}
-    if change == "its own window":
-        known.table(FEES).columns.append(column("booked", "date", "time"))
-        known.table(JOBS).columns.append(column("opened", "date", "time"))
-        rows[FEES] = [(*fee, "2025-04-02") for fee in ROWS[FEES]]
-        rows[JOBS] = [(*job, "2025-04-01") for job in ROWS[JOBS]]
-        booked = {"table": FEES, "column": "booked", "via": [SENDS]}
-        opened = {"table": JOBS, "column": "opened"}
-        soon = {"column": booked, "anchor": opened, "start_days": 0, "end_days": 7}
-        figure["window"] = soon
     assert fees.parent_repeats == 1
     c, got = result(known, {"answerable": True, "measures": [figure]}, rows)
     assert got == [(wanted,)] and warned(c) == ["fees"]

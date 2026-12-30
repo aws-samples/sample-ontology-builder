@@ -340,7 +340,7 @@ def _compiled(
         plan = plan_funnel(bound)
     else:
         if not members:
-            bound = qualifying_rows(view, spec, bound)
+            bound = qualifying_rows(view, bound)
         plan = plan_derived(bound) if made_after(bound) else plan_single(bound)
     if members:
         plan = with_members(plan, members, snapshot)

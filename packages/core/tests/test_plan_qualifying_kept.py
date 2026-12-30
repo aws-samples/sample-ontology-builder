@@ -91,7 +91,7 @@ def kept(known, spec):
     """Whether the SQL is, to the letter, the one of the joins."""
     query = QuerySpec.model_validate(spec)
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr("core.query.plan.qualifying_rows", lambda _snapshot, _asked, bound: bound)
+        patch.setattr("core.query.plan.qualifying_rows", lambda _snapshot, bound: bound)
         joined = compile_plan(known, query).sql
     return compile_plan(known, query).sql == joined
 
@@ -205,14 +205,6 @@ def test_a_substitute_for_the_job_a_check_is_of_keeps_the_join():
     assert kept(known, spec)
 
 
-def test_tables_that_reach_the_checks_by_two_relationships_keep_their_joins():
-    known, spec, _ = world(measures=[JOB_COUNT, AMOUNT])
-    assert not kept(known, spec)
-    known.table(CHECKS).columns.append(column("fee_ref", "string", "identifier"))
-    related(known, "vouches", FEES, CHECKS, ("fee", "fee_ref"))
-    assert kept(known, {**spec, "filters": [SIGNED, PASSED]})
-
-
 def test_a_breakdown_two_tables_share_by_their_values_adds_a_fee_once():
     known, spec, rows = world(measures=[AMOUNT, JOB_COUNT], dimensions=[CHANNEL])
     known.joins = [j for j in known.joins if j.id != SENDS]
@@ -289,18 +281,34 @@ def test_what_a_fee_is_multiplied_by_has_to_be_reached_by_a_key():
     assert not kept(known, spec) and result(known, spec, rows)[1] == [(114,)]
 
 
-def test_a_condition_that_names_another_relationship_keeps_the_join_in_every_part():
-    """The question names the checks of a job. A fee has checks of its own by another relationship,
-    which its part of the answer follows: which of the two is meant is not settled here."""
-    known, spec, rows = world(measures=[JOB_COUNT, AMOUNT], filters=[SIGNED, PASSED])
+@pytest.mark.parametrize("named", [2, 1, 0])
+def test_a_fee_with_checks_of_its_own_is_added_once_by_those(named):
+    """The question names the checks of a job, in all of its conditions or in some. A fee has
+    checks of its own by another relationship, which its part of the answer reads, and says."""
+    asked = [SIGNED, PASSED]
+    filters = [c if i < named else {**c, "via": []} for i, c in enumerate(asked)]
+    known, spec, rows = world(measures=[JOB_COUNT, AMOUNT], filters=filters)
     known.table(CHECKS).columns.append(column("fee_ref", "string", "identifier"))
     related(known, "vouches", FEES, CHECKS, ("fee", "fee_ref"))
     rows[CHECKS] = [(*check, "f1") for check in rows[CHECKS]]
-    assert kept(known, spec) and result(known, spec, rows)[1] == [(3, 28)]
-    # Where no condition names one, each table's own nearest is followed. Four checks name f1.
-    unnamed = [{**c, "via": []} for c in (SIGNED, PASSED)]
-    spec["filters"] = unnamed
-    assert not kept(known, spec) and result(known, spec, rows)[1] == [(3, 7)]
+    c, got = result(known, spec, rows)
+    # Four of the checks that name f1 pass. It is of 7.
+    assert not kept(known, spec) and got == [(3, 7)]
+    said = {n.params["subject"] for n in c.notes if n.code == "membership.has"}
+    assert said == {"jobs", "fees"}
+
+
+def test_a_level_a_fee_has_itself_is_read_beside_the_checks_of_its_job():
+    """The question names the level of a job's checks. A fee that has a level of its own is asked
+    of that, and of its job's checks only whether one is signed."""
+    level = {"table": LIMITS, "column": "lo", "op": "<=", "value": "1", "via": [TESTS, READS]}
+    known, spec, rows = world(measures=[JOB_COUNT, AMOUNT], filters=[SIGNED, level])
+    known.joins = [j for j in known.joins if j.id != SENDS]
+    known.table(FEES).columns.append(column("level", "string", "identifier"))
+    related(known, "graded", FEES, LIMITS, ("level", "level"))
+    rows[FEES] = [(*fee, "weak" if fee[0] == "f1" else "ok") for fee in rows[FEES]]
+    # The lowest of "ok" is 1 and of "weak" 2: of 7, 7, -2 and 100, all but the first fee.
+    assert not kept(known, spec) and result(known, spec, rows)[1] == [(3, 105)]
 
 
 @pytest.mark.parametrize("asked_as", ["a test", "a condition"])

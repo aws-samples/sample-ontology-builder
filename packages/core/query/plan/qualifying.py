@@ -34,14 +34,11 @@ from core.query.plan.bound import (
     SpecPath,
     TimedMeasure,
 )
-from core.query.plan.conditions import _flat_at
 from core.query.plan.errors import PlanRefusal
 from core.query.plan.expression import columns_of, condition_columns
 from core.query.plan.resolve_tables import bound_column, other_identifier, table_rules
-from core.query.spec import QuerySpec
 
 type Path = tuple[BoundJoin, ...]
-type Reading = tuple[SpecPath, str, str, tuple[str, ...]]
 
 
 def _key(t: BoundTable) -> set[str]:
@@ -199,21 +196,22 @@ def _record(base: BoundTable, figures: Iterable[BoundMeasure]) -> Path | None:
 
 def counted_once(path: Path, figures: Sequence[BoundMeasure]) -> bool:
     """Whether figures stay the same when a counted row is read once for each of the rows its key
-    has in the table at the end of `path`: each of those names that row by its entire key, and
-    the figures are of them alone. An order of two fees has both of them added, each once."""
-    if len(path) != 1 or not figures:
-        return False
-    if {left for left, _ in path[0].pairs} != _key(figures[0].table):
-        return False
-    for m in figures:
+    has in the table at the end of `path`. What is of those rows alone does: each of them names
+    that row by its entire key, so it is joined once. An order of two fees has both of them added,
+    each once."""
+    named = {left for left, _ in path[0].pairs}
+
+    def once(m: BoundMeasure) -> bool:
+        if m.gap is not None:
+            return False  # A row read again is the row before it, and no time has passed.
         amounts = _amounts(m)
         theirs = bool(amounts) and all(c.via[:1] == path for c in amounts)
-        if any((m.rows_in, m.window, m.between, m.gap)) or not (theirs or m.agg in _SAME_AGAIN):
-            return False
-    return True
+        return m.agg in _SAME_AGAIN or (theirs and named == _key(m.table))
+
+    return bool(figures) and all(map(once, figures))
 
 
-def _part(snapshot: KnowledgeSnapshot, spec: BoundSpec) -> tuple[BoundSpec, BoundJoin] | None:
+def _part(snapshot: KnowledgeSnapshot, spec: BoundSpec) -> BoundSpec | None:
     base = spec.tables[0]
     figures = _figures(spec)
     if not _key(base) or base.partition_keys or any(map(_of_the_rows_joined, figures)):
@@ -271,28 +269,7 @@ def _part(snapshot: KnowledgeSnapshot, spec: BoundSpec) -> tuple[BoundSpec, Boun
         kept=tuple(kept),
         rules=(),
     )
-    return replace(spec, filters=tuple(outer), rows_in=(tied,)), join
-
-
-def _follows(asked: QuerySpec, join: BoundJoin, reached: set[Reading]) -> bool:
-    """Whether the conditions name the qualifying relationship, as the plan reads them, or name
-    none or only what comes after it: the plan follows the one there is, or refuses. A path named
-    from one counted table can be implicit on the other (across.via), which then follows a
-    relationship of its own, and no part is moved."""
-    from core.query.plan.held import _READS, _walk
-
-    said: dict[tuple[SpecPath, str, str], set[tuple[str, ...]]] = {}
-    for i, group in enumerate(asked.filters):
-        for c, at in _flat_at(group, f"filters[{i}]"):
-            for x in (x for _, x in _walk(c) if isinstance(x, _READS)):
-                said.setdefault((at, x.table, x.column), set()).add(tuple(x.via))
-    named = {
-        (*what, via[via.index(join.id) + 1 :])
-        for what, ways in said.items()
-        for via in ways
-        if join.id in via
-    }
-    return named <= reached and all(r in named or said[r[:3]] & {(), r[3]} for r in reached)
+    return replace(spec, filters=tuple(outer), rows_in=(tied,))
 
 
 def _by_its_values(spec: BoundSpec) -> bool:
@@ -305,26 +282,15 @@ def _by_its_values(spec: BoundSpec) -> bool:
     )
 
 
-def qualifying_rows(snapshot: KnowledgeSnapshot, asked: QuerySpec, spec: BoundSpec) -> BoundSpec:
+def qualifying_rows(snapshot: KnowledgeSnapshot, spec: BoundSpec) -> BoundSpec:
     """The question with its records qualified before they are added: in every part of the answer,
-    by the relationship its conditions name or the only one there is, or in none."""
+    each by the relationship its own rows are read by, or in none."""
     asked_of = spec.parts or (spec,)
     if spec.roster or not any(m.agg == "sum" for p in asked_of for m in _figures(p)):
         return spec
     parts: list[BoundSpec] = []
     for p in asked_of:
-        moved = _part(snapshot, p)
-        if moved is None:
+        if (moved := _part(snapshot, p)) is None:
             return spec
-        part, join = moved
-        reached = {
-            (at, x.table.id, x.name, tuple(j.id for j in x.via))
-            for at, c in part.rows_in[0].kept
-            for x in condition_columns(c)
-        }
-        if not _follows(asked, join, reached):
-            return spec
-        parts.append(part)
-    if not spec.parts:
-        return parts[0]
-    return replace(spec, parts=tuple(parts))
+        parts.append(moved)
+    return replace(spec, parts=tuple(parts)) if spec.parts else parts[0]
