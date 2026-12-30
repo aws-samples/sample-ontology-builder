@@ -332,6 +332,22 @@ def _state_of_a_day(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measu
     return parted and _calculated(snapshot, measure).aggregation == "count"
 
 
+def _listed_as_asked(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> bool:
+    """Whether the rows a question lists, no figure of them, are of the sense of time it asks for:
+    of a table of what happened, what did; of one kept by the day, those of one day alone, which
+    are how its things stood that day ("the tanks that were too full on the last of May"). Of
+    several days they are no state: one tank is listed for every day it was full."""
+    if spec.records_from is None or spec.measures or spec.over is not None:
+        return False
+    listed = spec.records_from.table
+    if spec.time_sense == "period":
+        return _own_sense(snapshot, listed) == "period"
+    dated = _as_dated(snapshot, spec) if spec.time_sense == "day_state" else None
+    # A figure that reads every row there is, and picks no day of them.
+    every = Measure(table=listed, aggregation="max", label="")
+    return dated is not None and _state_of_a_day(snapshot, dated, every) is True
+
+
 def _of_its_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> bool:
     """Whether the rows of a figure of what happened have a first day and a last one: those of the
     question's period, or of conditions on a date of theirs (_events_of)."""
@@ -962,9 +978,14 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
     (_of_its_days): the water let out in a month beside what stood in the tanks on its last
     day. The question states one sense for all its figures, and theirs is another: each is
     read by its own, as where none is stated, and the answer says its days (`apart`). Both are
-    judged by the days the plan counts them over (_as_dated)."""
+    judged by the days the plan counts them over (_as_dated).
+
+    Rows listed with no figure are read as they are where that is the sense asked for
+    (_listed_as_asked); any other sense of a listing the plan does not plan."""
     if spec.over is not None and spec.time_sense != "unstated":
         return _over_inner(snapshot, spec)
+    if _listed_as_asked(snapshot, spec):
+        return SenseReading(spec.model_copy(update={"time_sense": "unstated"}))
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     measures, notes, read = [], [], []
     by_conditions = _dated_by_conditions(snapshot, spec)

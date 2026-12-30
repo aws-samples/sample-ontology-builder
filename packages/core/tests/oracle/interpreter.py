@@ -158,6 +158,9 @@ AS_OF_AGGREGATIONS = frozenset({"count", "count_distinct"})
 #   conditions say and the question's period does not hold are neither's (a day a condition of
 #   the question fixes on a dated partition is its period, D4a). Where a snapshot's figure is
 #   of several days, or none is one's, what happened is refused as it is by itself.
+#   Rows listed with no figure are of the sense a figure of all of them would be: of an event
+#   table, what happened; of a snapshot, a day's state where they are all of one day. Read so,
+#   which rows are listed is as with no sense; any other sense of a listing is not covered.
 # D30 (definition table join.snapshot_day) A parent row with a dated partition reached by an N:1
 #   join is the one of the child row's own day when the join is aligned by day
 #   (`aligned_on`: the two days equal as text, as each writes its day), else the one of
@@ -4749,11 +4752,14 @@ def _defined(
     counted table counts only the rows where that column holds a value, unless it holds
     the column to a condition itself. An explicit population takes precedence over the
     registered definition (the knowledge's denominator_scope, as the analysis read it). The
-    question's prose is not a compiler input."""
+    question's prose is not a compiler input. A sum divides by what every row holds of it, and is
+    the same of all rows said; of defined rows said, it is what those hold that have a value for
+    the numerator to compare or to add."""
     if other.aggregation not in ("count", "count_distinct"):
-        if scope is not None:
-            raise Undefined("denominator_scope.unsupported", "the denominator is not a count")
-        return []
+        if scope is not None and other.aggregation != "sum":
+            raise Undefined("denominator_scope.unsupported", "neither a count nor a sum")
+        if scope != "defined_rows":
+            return []
     if scope == "all_rows":
         return []
     if scope is None and other.denominator_scope == "all_rows":
@@ -7772,6 +7778,15 @@ def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
         )
         return _read_sense(snapshot, inner)
     tables = {t.id: t for t in snapshot.tables}
+    if not spec.measures:
+        listed = tables.get(spec.records_from.table) if spec.records_from is not None else None
+        if listed is not None and listed.role == "event" and asked == "period":
+            return
+        if listed is not None and asked == "day_state":
+            rows = Measure(table=listed.id, aggregation="max", label="")
+            if _one_day_s(snapshot, tables, _key_day(snapshot, spec), rows):
+                return
+        raise uncovered("sense.listed", asked)
     metric_tables = {x.id: x.table for x in snapshot.metrics}
     figures = {m.table or metric_tables.get(m.metric or "") for m in spec.measures}
     read = False

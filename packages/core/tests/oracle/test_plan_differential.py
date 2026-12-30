@@ -18,6 +18,7 @@ import pytest
 
 from core.query.parent_figures import parent_over_child
 from core.query.plan import compile_plan
+from core.query.settle import by_sense
 from core.query.spec import Condition, Dimension, Measure
 from oracle.engine import differ
 from oracle.generator import (
@@ -42,6 +43,7 @@ from oracle.generator import (
     GIVEN_KINDS,
     INNER_KINDS,
     JOIN_DAY_KINDS,
+    KEPT_AS,
     LAST_ROW_KINDS,
     LIST_KINDS,
     MADE_KINDS,
@@ -95,6 +97,7 @@ from oracle.generator import (
     joined_day_example,
     last_row_example,
     list_example,
+    listed_sense_example,
     made_example,
     median_example,
     one_row_example,
@@ -129,7 +132,7 @@ from oracle.generator import (
     unsupported_ratio_example,
     when_missing_example,
 )
-from oracle.interpreter import TODAY, Undefined, interpret
+from oracle.interpreter import TODAY, Undefined, _read_sense, interpret
 from oracle.known import known
 from oracle.plan_survey import survey_subset
 from oracle.test_role_generator import (
@@ -790,6 +793,34 @@ def test_what_happened_beside_a_day_s_state_answers_as_the_interpreter_counts(ki
     else:
         assert kinds["refused_both"] == n, dict(kinds)
     assert not wrong, wrong[:5]
+
+
+def test_a_listing_is_read_in_the_senses_of_time_the_interpreter_reads_it_in():
+    """Definition table sense.event_day, of rows listed with no figure: a day's state is the rows of
+    one day of a table kept by the day, and what happened over a period the rows of what did. Which
+    rows a listing gives is no definition's here: read in its sense, they are those of none."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(400, N // 2)
+    for i in range(n):
+        ex = listed_sense_example(RandomChooser(SEED * 1_000_003 + i))
+        reading = by_sense(ex.world.snapshot, ex.spec)
+        try:
+            _read_sense(ex.world.snapshot, ex.spec)
+            read = ex.spec.model_copy(update={"time_sense": "unstated"})
+        except Undefined as error:
+            assert error.code == "sense.listed"
+            read = ex.spec
+        kinds.update(f for f in ex.features if f.startswith("listed.") and read is not ex.spec)
+        if reading.refused or reading.spec != read:
+            wrong.append((i, reading.spec.time_sense, read.time_sense, ex.features))
+    print("listed in a sense", dict(kinds))
+    assert not wrong, wrong[:5]
+    senses = {
+        k for k in kinds if k.count(".") == 2 and not k.startswith(("listed.said", "listed.kept"))
+    }
+    assert senses == {"listed.levels.day_state", "listed.pay.period", "listed.logins.period"}
+    assert all(kinds[f"listed.kept.{k}"] >= n // 50 for k in KEPT_AS), dict(kinds)
 
 
 @pytest.mark.parametrize("kind", DAYS_SAID_KINDS)

@@ -258,6 +258,7 @@ def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
             if denominator is None or _metric(snapshot, denominator).aggregation not in (
                 "count",
                 "count_distinct",
+                "sum",
             ):
                 raise Unsupported("plan.unplanned", field=f"measures[{i}].denominator_scope")
         if m.gap is not None and m.between is not None:

@@ -8,6 +8,7 @@ import math
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import duckdb
 import pytest
@@ -26,6 +27,7 @@ from application.knowledge.identifier_store import InMemoryIdentifierRepository
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, load_snapshot
 from application.projects.source_store import CaptureSummary, InMemorySourceRepository, Source
 from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation
+from core.analysis.keys_held import HeldKeys
 from core.analysis.link_relationships import LOW_CARDINALITY_PARENT
 from core.analysis.profile import PartitionPin
 from core.knowledge.reference_readings import read_references
@@ -365,6 +367,40 @@ def test_a_publish_joins_the_rows_of_a_table_that_were_measured_to_name_others_o
     snapshot = load_snapshot(company.artifacts, company.knowledge.list("p")[-1])
     [parcel] = [t for t in snapshot.tables if t.name == "parcel"]
     assert names_another(snapshot, parcel) == ("prv", "parcel_no")
+
+
+def test_only_what_was_measured_of_a_table_s_own_rows_by_its_own_key_is_kept(monkeypatch):
+    """Of the tables of the source this run read: a column measured to hold another table's keys
+    says nothing of its own rows, nor one measured by a key the table no longer has."""
+
+    def held(column, key="no", alike=("day",)):
+        return HeldKeys(
+            column=column, table="t", key=key, found=1.0, keys=9, values=9, alike=list(alike)
+        )
+
+    measured = {
+        "slip": [held("first"), held("seen", alike=()), held("old", key="id"), held("copied")],
+        "yard": [held("hut", alike=())],
+        "elsewhere": [held("first")],
+    }
+
+    def read(artifacts, run, phase, database, name):
+        assert phase == "interpret"
+        if name not in measured:
+            return None  # what was measured of it was not kept
+        return SimpleNamespace(held=measured[name])
+
+    monkeypatch.setattr(table_inputs, "read", read)
+    kept = [
+        SimpleNamespace(
+            id=f"id-{name}", name=name, database="d", source_id=source, key_columns=["no"]
+        )
+        for name, source in (("slip", "s"), ("yard", "s"), ("unread", "s"), ("elsewhere", "other"))
+    ]
+    pipeline = Pipeline.__new__(Pipeline)
+    pipeline.artifacts = None
+    run, known = SimpleNamespace(source_id="s"), SimpleNamespace(tables=kept)
+    assert pipeline._own_rows(run, known) == {"id-slip": ["first", "copied"]}
 
 
 def test_what_was_measured_joins_nothing_the_interpretation_reads_as_another_thing(

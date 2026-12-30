@@ -175,8 +175,47 @@ def test_a_slip_replaced_after_the_period_is_replaced_all_the_same(within):
 def test_the_conditions_are_those_of_the_slip_that_replaces():
     """By a slip that stands: s4 is void, so nothing that stands took the place of s2."""
     standing = [Condition(table=SLIPS, column="state", op="=", value="ok")]
-    rows, _ = counted(asked(rows_in=[LAST.model_copy(update={"filters": standing})]))
+    rows, compiled = counted(asked(rows_in=[LAST.model_copy(update={"filters": standing})]))
     assert rows == [(str(2 + 4 + 8 + 16 + 32),)]
+    assert [n.code for n in compiled.notes] == ["rows_in.unnamed"]
+    # One of several is said as of any rows elsewhere, and that the later slip is another one is
+    # no condition to say.
+    copied = Condition(table=SLIPS, column="copied_no", op="is not null", value="")
+    either = [ConditionTree(any_of=[*standing, copied])]
+    rows, compiled = counted(asked(rows_in=[LAST.model_copy(update={"kept": either})]))
+    assert rows == [(str(2 + 4 + 8 + 16 + 32),)]
+    assert [n.code for n in compiled.notes] == ["rows_in.unnamed", "rows_in.conditions"]
+
+
+def test_a_later_slip_is_looked_for_in_every_partition():
+    """s4 arrived in June: of the slips of May, or of those that arrived last, s2 was replaced."""
+    by_day = slips(
+        column("dt", "string", "time", partition_key=True, label="Arrived"),
+        key_columns=["dt", "slip_no"],
+        grain_columns=["slip_no"],
+        temporal_partition_keys=["dt"],
+        latest_partition={"dt": "2026-06-02"},
+        earliest_partition={"dt": "2026-05-01"},
+    )
+    known = snapshot([by_day, YARD], [ITSELF, OF_A_YARD])
+    arrived = {**ROWS, SLIPS: [(*r, str(r[-1])) for r in ROWS[SLIPS]]}
+    rows, _ = counted(asked(rows_in=[LAST], period=MAY), known, arrived)
+    assert rows == [(str(4 + 16 + 32),)]
+    rows, _ = counted(asked(rows_in=[REPLACED], period=MAY), known, arrived)
+    assert rows == [("3",)]
+
+
+def test_what_has_no_name_for_a_reader_is_said_by_its_own():
+    plain = [c.model_copy(update={"label": ""}) for c in slips().columns]
+    known = snapshot([slips().model_copy(update={"label": "", "columns": plain}), YARD], [ITSELF])
+    _, compiled = counted(asked(rows_in=[LAST]), known)
+    assert compiled.notes[0].params == {"table": "slips", "column": "first_no"}
+    leaf = ConditionTree(thing_rows=REPLACED)
+    beside = Condition(table=SLIPS, column="yard", op="=", value="b")
+    _, compiled = counted(asked(filters=[ConditionTree(any_of=[beside, leaf])]), known)
+    [tree] = [n for n in compiled.notes if n.code == "filter.tree"]
+    told = tree.params["condition"].params["right"].params
+    assert (told["other"], told["column"]) == ("slips", "first_no")
 
 
 def test_one_figure_alone_is_of_the_slips_replaced():
@@ -326,7 +365,15 @@ def test_lines_tied_to_a_slip_by_another_of_its_columns_are_refused():
 def test_the_lines_of_slips_some_of_which_are_never_counted_go_to_the_next_path():
     test_run = slips(column("trial", "string", "code", excludes_rows_when="Y"))
     known = snapshot([test_run, YARD, LINE], [ITSELF, OF_A_SLIP])
-    assert refused(asked(measures=[WEIGHT], rows_in=[LAST]), known) == "plan.unplanned"
+    spec = asked(measures=[WEIGHT], rows_in=[LAST])
+    assert refused(spec, known) == "plan.unplanned"
+    with pytest.raises(PlanRefusal) as error:
+        compile_plan(known, spec, today_is=on(6, 30))
+    assert error.value.params["field"] == "rows_in"
+    # Where no slip names another it is whether the slip of a line is there, whatever the rule.
+    alone = snapshot([test_run, YARD, LINE], [OF_A_SLIP])
+    with_trials = {**WITH_LINES, SLIPS: [(*r, None) for r in WITH_LINES[SLIPS]]}
+    assert counted(spec, alone, with_trials)[0] == [(str(32 + 64),)]
 
 
 def test_of_nobody_said_the_rows_that_name_it_are_all_that_can_be_meant():
@@ -335,10 +382,22 @@ def test_of_nobody_said_the_rows_that_name_it_are_all_that_can_be_meant():
     assert rows == [("60",)]
 
 
-def test_of_nobody_said_and_on_a_condition_it_is_whose_the_slips_are():
+VOID = Condition(table=SLIPS, column="state", op="=", value="void")
+
+
+@pytest.mark.parametrize(
+    "of_a_void_one",
+    [
+        RowsIn(table=SLIPS, filters=[VOID]),
+        RowsIn(table=SLIPS, kept=[ConditionTree(all_of=[VOID])]),  # a condition the code placed
+        RowsIn(table=SLIPS, subject=YARDS, filters=[VOID]),
+        RowsIn(table=SLIPS, subject=YARDS, kept=[ConditionTree(all_of=[VOID])]),
+    ],
+    ids=["nobody said", "nobody said, by the code", "the yard said", "the yard said, by the code"],
+)
+def test_on_a_condition_and_not_of_the_slip_itself_it_is_whose_the_slips_are(of_a_void_one):
     """The slips of the yards with a void one: yard b's, as before the slips named each other."""
-    void = [Condition(table=SLIPS, column="state", op="=", value="void")]
-    rows, compiled = counted(asked(rows_in=[RowsIn(table=SLIPS, filters=void)]))
+    rows, compiled = counted(asked(rows_in=[of_a_void_one]))
     assert rows == [(str(8 + 16 + 32 + 64),)]
     assert "membership.has" in [n.code for n in compiled.notes]
 
@@ -428,6 +487,9 @@ def test_a_relation_with_itself_takes_nothing_from_whom_the_slips_are_of():
 def test_the_writer_is_told_of_it_only_where_the_rows_of_a_table_name_each_other():
     said = "ROWS THAT NAME OTHERS OF THEIR OWN TABLE"
     assert system_for(KNOWN).count(said) == 1
+    # Beside all it is told of any other, and not in its place.
+    other = system_for(snapshot([slips(), YARD], [ITSELF, COPIED, OF_A_YARD]))
+    assert system_for(KNOWN).startswith(other) and len(system_for(KNOWN)) > len(other)
     for joins in ([OF_A_YARD], [ITSELF, COPIED, OF_A_YARD]):
         assert said not in system_for(snapshot([slips(), YARD], joins))
 

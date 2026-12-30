@@ -258,6 +258,22 @@ def test_a_column_measured_to_name_rows_of_its_own_table_joins_it_whatever_it_is
     measured = measure_described_joins(said, linkbench.querier(staff()), own)
     [join] = [j for j in measured.joins if j.child_table == "tpch.employee"]
     assert (join.pairs, join.parent_table) == ([("reports_to", "employee_id")], "tpch.employee")
+    # A column bearing another table's key by name is that one's, whatever its values come to.
+    of_a_genre = [
+        t.model_copy(
+            update={
+                "columns": [
+                    c.model_copy(update={"name": "genre_id"}) if c.name == "reports_to" else c
+                    for c in t.columns
+                ]
+            }
+        )
+        if t.id == "tpch.employee"
+        else t.model_copy(update={"role": "dimension"})
+        for t in said.tables
+    ]
+    named = said.model_copy(update={"tables": of_a_genre})
+    assert proposed(named, {"tpch.employee": ["genre_id"]}) == {("genre_id", "tpch.genre")}
 
 
 def test_a_reading_naming_two_tables_or_a_key_holding_no_value_joins_nothing():

@@ -292,14 +292,17 @@ def _defined_rows(
     counted cancelled ones as no delay). An implicit sum over distinct
     users (ARPU) keeps every user. Explicit defined_rows counts only rows holding the
     summed or compared values, including equality/membership and entity denominators;
-    without such a value, that explicit population is unsupported rather than ignored."""
+    without such a value, that explicit population is unsupported rather than ignored.
+    A sum is divided by as it is, every row's value of it, but for that explicit population:
+    what was carried on the trips whose leftover is known, for a share of it left over."""
+    explicit = scope == "defined_rows"
+    counts = denominator.aggregation in ("count", "count_distinct")
     if (
-        denominator.aggregation not in ("count", "count_distinct")
-        or scope == "all_rows"
+        scope == "all_rows"
+        or not (counts or explicit)
         or (scope is None and _whole_defined(denominator))
     ):
         return []
-    explicit = scope == "defined_rows"
     roles = {c.name: c.role for c in table.columns}
     own = {f.column for f in denominator.filters}
     found: dict[str, Condition] = {}
