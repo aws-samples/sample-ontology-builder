@@ -1558,6 +1558,7 @@ def _spec_path(
     # whichever reading it was, the reading after it (`lacking_spent`) no other check's.
     lacking_told = False
     lacking_spent = 0
+    names_told: list[unheld_names.Unheld] = []  # those of them that are names held nowhere
     # The reading spent on one not in shape (a field no spec has, a list with a bracket too
     # few): it says nothing of the question, so the one after it is read as this one would have
     # been, once, whichever reading it was (2026-12-27: a follow-up whose first was such a one,
@@ -1691,6 +1692,13 @@ def _spec_path(
         if dated_by is not None:
             listed = period_coverage.with_its_periods(question, dated_by, authored.spec)
             authored = replace(authored, spec=listed)
+        if state.why == _NAME_UNHELD and state.kept is not None and state.written is not None:
+            # Told of a name, it left out what the name as stored says too: put back, its
+            # relationship with it.
+            whole = unheld_names.with_the_rest(
+                state.snapshot, state.written, authored.spec, names_told
+            )
+            authored = replace(authored, spec=whole)
         if state.kept is not None:
             # Read again to mend one part of a reading whose roles are locked (AttemptState.
             # mend): it runs only if it keeps the relationships that reading selected; a
@@ -2834,14 +2842,14 @@ def _spec_path(
                 _picked_none, compiled, rows, len(spec.measures), run_sql, state.snapshot
             ),
             unlike_diagnostic=lambda unlike: _UNLIKE.format(said=", ".join(unlike)),
-            empty_diagnostic=lacking or unnamed_told or _EMPTY,
+            empty_diagnostic="" if nowhere and not authored.replayed else lacking or _EMPTY,
             nowhere={f"{n.table}.{n.column}" for n in nowhere},
         )
         if isinstance(checked_rows, FinishedReading):
             return checked_rows.outcome
         if isinstance(checked_rows, RetryReading):
             state = checked_rows.state
-            lacking_told = lacking_told or state.failed in ((spec, lacking), (spec, unnamed_told))
+            lacking_told = lacking_told or state.failed == (spec, lacking)
             continue
         shown_before = authored.replayed and not authored.resumed
         if not (unavailable or shown_before or state.via_repair or client is None):
@@ -2949,10 +2957,10 @@ def _spec_path(
         if left_empty:
             found = found.model_copy(update={"notes": [*found.notes, *left_empty]})
         rendered = found.rows
-        if not unavailable and rendered and _all_empty(rendered, len(spec.measures)):
-            return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)
+        nothing = bool(rendered) and not unavailable and _all_empty(rendered, len(spec.measures))
         told_of = (lacking, unnamed_told, blank_figures.sent_back(blank))
-        if may_tell and (told_empty := [t for t in told_of if t]):
+        told_empty = [t for t in told_of if t] if may_tell and (unnamed_told or not nothing) else []
+        if told_empty:
             why = "items_empty" if lacking else _NAME_UNHELD if unnamed_told else "figure_blank"
             again = replace(
                 state.mend(attempt, spec, "\n\n".join(told_empty), why),
@@ -2961,9 +2969,13 @@ def _spec_path(
             if again.can_read(attempt + 1):
                 # Read once more, told what it leaves out or shows none of: written otherwise,
                 # or kept as the right reading of it. This answer stands should it give none.
-                stands.append(found)
+                if not nothing:
+                    stands.append(found)
+                names_told = nowhere
                 lacking_told, lacking_spent, state = True, 1, again
                 continue
+        if nothing:
+            return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)
         constant = constant_figure(rows.rows, spec)
         if constant is not None:
             label, value = constant

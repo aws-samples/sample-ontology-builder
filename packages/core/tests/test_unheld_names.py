@@ -200,8 +200,15 @@ def test_an_average_of_no_row_is_told_which_name_is_not_held_and_only_once():
     kept = Writes(average("Maple 9"))
     found = by(kept)
     assert len(kept.asked) == 2 and codes(found)[-1] == "filter.value_unheld"
+    assert [f.kind for f in found.fallthrough] == ["empty"]  # a later path's, as it was
     counts = Writes(average("house 2"), moved(named("house 2")))  # the name kept, 0 of it now
     assert by(counts).rows == [["0"]] and len(counts.asked) == 2
+
+
+def test_an_average_of_no_row_is_no_answer_to_stand_where_none_comes_after_it():
+    refuses = {"answerable": False, "unsupported": "other", "reason": "it cannot be told"}
+    found = by(Writes(average("house 2"), refuses))
+    assert found.status == "not_answerable" and found.fallthrough
 
 
 def test_a_breakdown_of_no_row_is_told_of():
@@ -209,6 +216,101 @@ def test_a_breakdown_of_no_row_is_told_of():
                               "time_grain": "month", "label": "month"}]}  # fmt: skip
     engine = Writes(moved(named("2번")) | by_day, RIGHT | by_day)
     assert len(by(engine).rows) == 1 and "'Birch 2'" in engine.told[0]
+
+
+# The condition that stood beside the name.
+
+
+SITE = {"table": "nursery.houses", "column": "site", "op": "=", "value": "Birch lane"}
+MOVED_FROM = JOIN.model_copy(update={"id": "from", "pairs": [("from_no", "house_no")]})
+INTO, FROM = {"via": [JOIN.id]}, {"via": [MOVED_FROM.id]}
+
+
+def two_ways():
+    """Moves from one house into another: which of the two is meant is chosen, and kept."""
+    at = houses().model_copy(
+        update={"columns": [*houses().columns[:2], column("site", "string", "dimension")]}
+    )
+    moves = MOVES.model_copy(
+        update={"columns": [*MOVES.columns[:2], column("from_no", "string", "identifier")]}
+    )
+    rows = {
+        "nursery.houses": [(f"h{i}", n, f"{n.split()[0]} lane") for i, n in enumerate(NAMES, 1)],
+        "nursery.moves": [("m1", "h2", "h1"), ("m2", "h2", "h4"), ("m3", "h1", "h2"),
+                          ("m4", "h4", "h1")],
+    }  # fmt: skip
+    of = snapshot([moves, at], [JOIN, MOVED_FROM])
+    return of, ran(known=of, rows=rows)
+
+
+@pytest.mark.parametrize("where", ["filters", "a figure's own"])
+def test_a_condition_the_stored_name_says_too_is_put_back_and_the_way_chosen_kept(where):
+    """Into house 2 at Birch lane: named "Birch 2", the site is left out of the second writing."""
+
+    def into(*filters):
+        if where == "filters":
+            return moved(*filters)
+        return moved(measures=[moved()["measures"][0] | {"filters": [*filters]}])
+
+    of, run = two_ways()
+    engine = Writes(into(named("house 2") | INTO, SITE | INTO), into(named("Birch 2") | INTO))
+    found = by(engine, of, run, asked="How many moves into house 2 at Birch lane?")
+    assert (found.status, found.rows) == ("answered", [["2"]]), found.message
+    assert codes(found) == ["answer.retried_name_unheld"]
+    held = found.spec.filters or found.spec.measures[0].filters
+    assert {(c.column, c.value) for c in held} == {("name", "Birch 2"), ("site", "Birch lane")}
+
+
+def test_the_thing_said_by_its_number_in_place_of_its_name_is_counted():
+    of, run = two_ways()
+    number = named("h2") | {"column": "house_no"} | INTO
+    engine = Writes(moved(named("house 2") | INTO, SITE | INTO), moved(number))
+    asked = "How many moves into house 2 at Birch lane, h2?"
+    assert by(engine, of, run, asked=asked).rows == [["2"]]
+
+
+def test_a_name_at_another_place_than_the_question_said_counts_nothing():
+    of, run = two_ways()
+    engine = Writes(moved(named("house 2") | INTO, SITE | INTO), moved(named("Cedar 2") | INTO))
+    found = by(engine, of, run, asked="How many moves into house 2 at Birch lane?")
+    assert found.rows == [["0"]]
+
+
+def test_the_other_way_is_still_no_answer_to_the_one_chosen():
+    of, run = two_ways()
+    engine = Writes(moved(named("house 2") | INTO), moved(named("Birch 2") | FROM))
+    found = by(engine, of, run)
+    assert found.rows == [["0"]] and codes(found) == ["filter.value_unheld_near"]
+
+
+def put_back(before, again):
+    of, _ = two_ways()
+    was, now = QuerySpec.model_validate(before), QuerySpec.model_validate(again)
+    away = [unheld_names.Unheld("nursery.houses", "name", ("house 2",), ("Birch 2",), 1, False)]
+    filled = unheld_names.with_the_rest(of, was, now, away)
+    return [
+        [(c.column, c.value) for c in filters]
+        for filters in (filled.filters, *(m.filters for m in filled.measures))
+    ]
+
+
+def test_only_what_the_second_writing_leaves_out_is_put_back():
+    first = moved(named("house 2"), SITE)
+    # What it holds the column to is its own, wherever it says it.
+    other = SITE | {"value": "Birch road"}
+    assert put_back(first, moved(named("Birch 2"), other))[0] == [
+        ("name", "Birch 2"), ("site", "Birch road")
+    ]  # fmt: skip
+    in_figure = moved(measures=[moved()["measures"][0] | {"filters": [named("Birch 2"), SITE]}])
+    assert put_back(first, in_figure)[0] == []
+    # The name that was told of is not: it is held nowhere.
+    assert put_back(first, moved(SITE)) == [[("site", "Birch lane")], []]
+    # Nor anything where the figures are others.
+    plants = {"table": "nursery.moves", "aggregation": "sum", "column": "plants", "label": "n"}
+    assert put_back(first, moved(named("Birch 2"), measures=[plants])) == [
+        [("name", "Birch 2")],
+        [],
+    ]
 
 
 # What is no name written otherwise: nothing told, nothing said, nothing more asked of the data.

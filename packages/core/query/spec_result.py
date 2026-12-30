@@ -56,7 +56,8 @@ def check_rows(
     nowhere: Collection[str] = (),
 ) -> RetryReading | FinishedReading | None:
     """`nowhere`: the columns (table.column) known to hold none of what a condition compares them
-    with, told of and said by their own (unheld_names): not said once more to be written unlike."""
+    with, told of and said by their own (unheld_names): not said once more to be written unlike.
+    `empty_diagnostic`: "" where what left every figure empty is told of by such a one."""
     absent = (
         quoted_absent()
         if quoted(question) and not unavailable and says_nothing(rows.rows, len(spec.measures))
@@ -86,7 +87,8 @@ def check_rows(
     none = None if unavailable else picked_none()
     if none:
         return RetryReading(replace(state, failed=(spec, none), why="picked_none"))
-    if not unavailable and not attempt and rows.rows and all_empty(rows.rows, len(spec.measures)):
+    empty = bool(rows.rows) and all_empty(rows.rows, len(spec.measures))
+    if empty_diagnostic and empty and not unavailable and not attempt:
         return RetryReading(replace(state, failed=(spec, empty_diagnostic), why="empty"))
     return None
 

@@ -16,7 +16,9 @@ never one the code added to them (a project's default filter, a concept a person
 
 The writer is told once, with the names the column does hold (`sent_back`): it writes the one the
 question means as it is stored, asks which is meant, or keeps the condition where the question names
-a thing that is not there. The 0 of such a one is right, and the answer says why (`said`)."""
+a thing that is not there. The 0 of such a one is right, and the answer says why (`said`). A name as
+it is stored often says what the condition beside it said (house 2, and the site Birch): one left
+out for that is put back (`with_the_rest`), as what was to be written again was the name alone."""
 
 import logging
 import re
@@ -25,11 +27,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.analysis.profile import ident, literal
+from core.knowledge.identifiers import canonical_tables
 from core.knowledge.json_columns import read_expr
 from core.knowledge.labels import labelled, table_label
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.query.notes import Note, note
-from core.query.spec import Condition, ConditionTree, QuerySpec, required
+from core.query.spec import Condition, ConditionTree, QuerySpec, column_leaves, required
 from core.query.stored_values import PAD, _text
 from core.query.value_probe import PROBE_BYTES, listed_whole
 from core.query.words import by_pattern, contained_term, is_word_of
@@ -127,6 +130,44 @@ def said(snapshot: KnowledgeSnapshot, missing: Sequence[Unheld]) -> list[Note]:
             params["values"] = ", ".join(near) + (", …" if u.near > SAID else "")
         notes.append(note("filter.value_unheld_near" if near else "filter.value_unheld", **params))
     return notes
+
+
+def with_the_rest(
+    snapshot: KnowledgeSnapshot, before: QuerySpec, again: QuerySpec, missing: Sequence[Unheld]
+) -> QuerySpec:
+    """`again`, what the writer of `before` gave when told of `missing`, with each condition that
+    stood beside those names and is not in it put back where it was: the rows are those both keep,
+    and the relationship it is read by is as it was selected. A column `again` holds to anything is
+    its own to say; so are the conditions of figures that are not those of `before`, one by one."""
+    was = canonical_tables(before, snapshot.table_aliases)
+    now = canonical_tables(again, snapshot.table_aliases)
+    names = {(u.table, u.column) for u in missing}
+
+    def filled(
+        old: Sequence[Condition | ConditionTree],
+        new: Sequence[Condition | ConditionTree],
+        beside: Sequence[Condition | ConditionTree] = (),
+    ) -> list[Condition | ConditionTree]:
+        held = {(c.table, c.column, *c.via) for c in column_leaves([*new, *beside])}
+        left_out = [
+            c
+            for c in old
+            if isinstance(c, Condition)
+            and (c.table, c.column) not in names
+            and (c.table, c.column, *c.via) not in held
+        ]
+        return [*new, *left_out]
+
+    figures = [(m.metric, m.table, m.aggregation, m.column) for m in now.measures]
+    if figures != [(m.metric, m.table, m.aggregation, m.column) for m in was.measures]:
+        return again
+    own = [f for m in now.measures for f in m.filters]
+    measures = [
+        m.model_copy(update={"filters": filled(one.filters, m.filters, now.filters)})
+        for one, m in zip(was.measures, now.measures, strict=True)
+    ]
+    filters = filled(was.filters, now.filters, own)
+    return now.model_copy(update={"filters": filters, "measures": measures})
 
 
 _TOLD = (
