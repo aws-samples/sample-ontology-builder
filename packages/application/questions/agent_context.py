@@ -14,7 +14,7 @@ is not enough are those rows dropped as well.
 """
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from copy import deepcopy
 from typing import Any
 
@@ -397,19 +397,25 @@ def _compact_block(result: dict[str, Any], *, keep_rows: bool) -> int:
 def gathered(messages: list[dict[str, Any]]) -> list[str]:
     """The data answers the turn's tool results hold, in the order received: what a turn
     that cannot continue still answers from."""
-    found: list[str] = []
+    return list(dict.fromkeys(text for _, text in _answers(messages)))
 
-    def take(result: Any) -> None:
+
+def gathered_by_id(messages: list[dict[str, Any]]) -> dict[str, str]:
+    """The same, each by the ID of the data question it answers."""
+    return {id: text for id, text in _answers(messages) if id}
+
+
+def _answers(messages: list[dict[str, Any]]) -> Iterator[tuple[str, str]]:
+    def of(result: Any) -> Iterator[tuple[str, str]]:
         if not isinstance(result, dict):
             return
         if text := answered_text(result):
-            found.append(text)
+            yield str(result.get("question_id") or ""), text
         for part in result.get("part_results") or []:
-            take(part)
+            yield from of(part)
 
     for result in tool_results(messages):
-        take(result)
-    return list(dict.fromkeys(found))
+        yield from of(result)
 
 
 def answered_text(result: dict[str, Any]) -> str:
