@@ -64,6 +64,15 @@ async function fits(page: Page) {
         if (across > 1 && down > 1) said.push('figures lie over one another');
       }),
     );
+    // What is painted beside a result (a light, a fade) is laid within that result.
+    for (const result of thread.querySelectorAll<HTMLElement>('.stored-report-result'))
+      for (const one of result.querySelectorAll<HTMLElement>('*'))
+        for (const painted of ['::before', '::after']) {
+          const { content, position } = getComputedStyle(one, painted);
+          if (content === 'none' || content === 'normal' || position !== 'absolute') continue;
+          const placed = getComputedStyle(one).position === 'static' ? one.offsetParent : one;
+          if (!result.contains(placed)) said.push(`${one.className}${painted} is laid outside`);
+        }
     return said;
   });
   expect(wrong).toEqual([]);

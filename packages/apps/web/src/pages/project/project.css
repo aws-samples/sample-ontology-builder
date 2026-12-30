@@ -1705,8 +1705,7 @@
 }
 
 /* The figure's light: a halo behind the number, opening once as it arrives. */
-.answer-figure::before,
-.report-figures > div::before {
+.answer-figure::before {
   content: '';
   position: absolute;
   z-index: -1;

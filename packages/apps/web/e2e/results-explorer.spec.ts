@@ -104,11 +104,24 @@ const pick = async (page: Page, index: number) => {
   if (await chip.isVisible()) await chip.click();
   else await panel(page).getByRole('combobox', { name: '볼 결과' }).selectOption(IDS[index]);
 };
-/** To the end of what is read there: in a low window its page scrolls, else its own box. */
-const toBottom = (box: Locator) =>
-  box.evaluate((element) => {
-    for (const one of [element, element.parentElement!]) one.scrollTop = one.scrollHeight;
-  });
+/** To the end of what is read there, however long it still grows as it is drawn: in a low
+ * window its page scrolls, else its own box. */
+async function toBottom(box: Locator) {
+  let height = 0;
+  await expect
+    .poll(
+      async () => {
+        const before = height;
+        height = await box.evaluate((element) => {
+          for (const one of [element, element.parentElement!]) one.scrollTop = one.scrollHeight;
+          return element.scrollHeight;
+        });
+        return height === before;
+      },
+      { intervals: [120] },
+    )
+    .toBe(true);
+}
 
 const WINDOWS = [
   { name: 'beside the conversation', width: 1440, height: 1000 },
