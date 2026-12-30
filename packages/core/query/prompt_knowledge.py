@@ -4,6 +4,7 @@ from collections import defaultdict, deque
 from collections.abc import Iterable
 from typing import Any
 
+from core.knowledge.chosen_dates import among_of
 from core.knowledge.date_parts import own_name
 from core.knowledge.json_columns import FieldColumn, field_columns
 from core.knowledge.model import (
@@ -191,9 +192,12 @@ def joined_columns(snapshot: KnowledgeSnapshot) -> dict[str, set[str]]:
 
 def _read_from(table: TableKnowledge, wanted: set[str], snapshot: KnowledgeSnapshot) -> set[str]:
     """The columns of `table` that what is `wanted` and is none of them is read from: the JSON
-    of a field, or of one whose codes a document explains, and the date of a part."""
+    of a field, or of one whose codes a document explains, the date of a part, and the dates one is
+    chosen among."""
     own = {c.name for c in table.columns}
     dates = {own_name(table, name) for name in wanted - own} & own
+    chosen = (among_of(table, name) for name in wanted - own)
+    dates |= {c.name for found in chosen if found is not None for c in found[1]}
     if not any(c.json_fields for c in table.columns):
         return dates
     return dates | {

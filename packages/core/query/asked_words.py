@@ -403,6 +403,22 @@ _SAID: dict[str, dict[str, str]] = {
             "いません。"
         ),
     },
+    # Rows a number is made of with those of another date, whose own no reading said it means
+    # (query/whose_date.py): no answer of this path.
+    "two_dates": {
+        "ko": (
+            "'{word}'을(를) 어느 날짜로 셀지 정하지 못해 이 방법으로는 답하지 않았습니다. 기준이 "
+            "되는 날짜를 질문에 적어 주세요."
+        ),
+        "en": (
+            "It is not settled which date '{word}' is counted by, so it was not answered this "
+            "way. Name the date to count by in the question."
+        ),
+        "ja": (
+            "「{word}」をどの日付で数えるか決められないため、この方法では回答していません。基準に"
+            "する日付を質問に書いてください。"
+        ),
+    },
     # A choice the person made already, asked back again: stopped, not asked a third time
     # (application question_runner).
     "choice_repeated": {

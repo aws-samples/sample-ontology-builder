@@ -35,7 +35,13 @@ from test_held_ways import (
 )
 from test_query_semantics import _ran, column, loaded, snapshot, table
 
-from core.knowledge.model import MetricKnowledge, SameRows, TermKnowledge, TermRef
+from core.knowledge.model import (
+    JoinKnowledge,
+    MetricKnowledge,
+    SameRows,
+    TermKnowledge,
+    TermRef,
+)
 from core.query.join_choice import selected_notes
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
 from core.query.plan.same_rows import reads
@@ -163,6 +169,272 @@ def test_the_one_way_a_parcel_has_says_nothing_of_who_scanned_it():
         ("grade, people · grade", "parcels · sender → people"),
         ("grade, people · grade", "scans · person_id → people"),
     ]
+
+
+SENDER = by("sender", of=PARCELS)
+# By who sent a parcel, their code and their grade: the parcels, and the scans of each's parcels.
+OF_SENDERS = [("p1", "gold", 2, 2), ("p2", "gold", 2, 1), ("p3", "plain", 1, 1), (None, None, 1, 2)]
+
+
+@pytest.mark.parametrize(
+    ("code", "start"),
+    [
+        (SENDER, []),
+        (SENDER, ["of-parcel"]),
+        ({**SENDER, "via": ["of-parcel"]}, ["of-parcel"]),
+    ],
+    ids=["of a parcel", "of a scan", "and so its code"],
+)
+def test_the_grade_beside_a_person_s_code_is_that_person_s_whoever_scanned_it(code, start):
+    """The parcel names one person, and the way to them says nothing of who scanned it: but asked
+    by their code as the parcel holds it, the grade beside it is theirs (2026-12-30: of a table
+    that names two of its own, it was refused, the name of a code it had read)."""
+    known = post(SENT, OF_PARCEL, BY_PERSON)
+    grade = by("grade", *start, "sent")
+    spec = asked(SENT_COUNT, SCANNED, dimensions=[code, grade])
+    assert answered(known, spec, DATA) == OF_SENDERS
+    turned = answered(known, asked(SCANNED, SENT_COUNT, dimensions=[grade, code]), DATA)
+    assert {(person, g, sent, scans) for g, person, scans, sent in turned} == {*OF_SENDERS}
+    [(_, relationship)] = [t for t in told(known, spec) if t[0] == "grade"]
+    assert relationship.endswith("parcels · sender → people")
+
+
+def test_so_it_is_where_the_code_is_what_the_question_keeps_its_rows_by():
+    known = post(SENT, OF_PARCEL, BY_PERSON)
+    of_two = {"table": PARCELS.id, "column": "sender", "op": "in", "value": ["p1", "p3"]}
+    grade = by("grade", "sent")
+    spec = asked(SENT_COUNT, SCANNED, dimensions=[grade], filters=[of_two])
+    assert answered(known, spec, DATA) == [("gold", 2, 2), ("plain", 1, 1)]
+    also = {"all_of": [of_two, {**GOLD, "via": ["sent"]}]}
+    spec = asked(SENT_COUNT, SCANNED, dimensions=[grade], filters=[also])
+    assert answered(known, spec, DATA) == [("gold", 2, 2)]
+    # One that some of the rows are kept by says nothing of the others: each by its own.
+    either = {
+        "any_of": [of_two, {"table": PARCELS.id, "column": "weight", "op": ">", "value": "0"}]
+    }
+    spec = asked(SENT_COUNT, SCANNED, dimensions=[grade], filters=[either])
+    assert answered(known, spec, DATA) == [("gold", 4, 2), ("plain", 1, 3), (None, 1, 0)]
+
+
+def test_a_condition_on_the_person_of_a_code_is_on_them_too():
+    known = post(SENT, OF_PARCEL, BY_PERSON)
+    plain = {**GOLD, "value": "plain", "via": ["sent"]}
+    spec = asked(SENT_COUNT, SCANNED, dimensions=[SENDER], filters=[plain])
+    assert answered(known, spec, DATA) == [("p3", 1, 1)]
+
+
+def test_figures_that_are_neither_of_the_table_the_code_is_of_are_read_by_it_as_well():
+    """Scans and calls about a parcel by its sender, their code and their grade, the way named from
+    the scans: a call is by the sender of the parcel it is about, whoever called."""
+    about = way("about", CALLS, PARCELS, "call_id", "parcel_id")
+    data = {**DATA, CALLS.id: [("k1", "p3", None), ("k4", "p1", None), ("k4", "p1", None)]}
+    known = post(SENT, OF_PARCEL, about, CALLED)
+    spec = asked(SCANNED, CALL_COUNT, dimensions=[SENDER, by("grade", "of-parcel", "sent")])
+    assert answered(known, spec, data) == [
+        ("p1", "gold", 2, 1),
+        ("p2", "gold", 1, 0),
+        ("p3", "plain", 1, 2),
+        (None, None, 2, 0),
+    ]
+    assert len(told(known, spec)) == 1
+
+
+LABELS = table(
+    "mail.labels",
+    [column(c, "string", "identifier") for c in ("label_id", "parcel_id", "kind", "was_on")],
+    key_columns=["label_id"],
+    key_verified=True,
+    unique_sets=[["parcel_id"]],
+)
+ON_PARCEL = way("on-parcel", LABELS, PARCELS, "parcel_id", "parcel_id")
+LABELLED = way("labelled", PARCELS, LABELS, "parcel_id", "parcel_id")
+LABEL_COUNT = {"table": LABELS.id, "aggregation": "count", "label": "labels"}
+# k1's and k3's, one of a parcel no row holds and one of none.
+PRINTED = [
+    ("l1", "k1", "fragile", "k3"),
+    ("l3", "k3", "plain", "k1"),
+    ("l8", "k8", "fragile", "k2"),
+    ("l0", None, "plain", None),
+]
+STUCK = {**DATA, LABELS.id: PRINTED}
+PARCEL, KIND = by("parcel_id", of=PARCELS), by("kind", "labelled", of=LABELS)
+
+
+def labelled(*joins):
+    return snapshot([PARCELS, PEOPLE, OFFICES, SCANS, CALLS, LABELS], [*joins])
+
+
+def test_a_row_the_way_comes_back_to_is_of_its_own_value():
+    """By a parcel and the kind of its label, the labels counted: each is of the kind it is itself,
+    those of a parcel no row holds too (2026-12-30: read again by the parcel, they were of none)."""
+    known = labelled(ON_PARCEL, LABELLED)
+    spec = asked(SENT_COUNT, LABEL_COUNT, dimensions=[PARCEL, KIND])
+    assert [r for r in answered(known, spec, STUCK) if r[3]] == [
+        ("k1", "fragile", 1, 1),
+        ("k3", "plain", 1, 1),
+        (None, "fragile", 0, 1),
+        (None, "plain", 0, 1),
+    ]
+    fragile = {"table": LABELS.id, "column": "kind", "op": "=", "value": "fragile"}
+    kept = asked(
+        SENT_COUNT, LABEL_COUNT, dimensions=[PARCEL], filters=[{**fragile, "via": ["labelled"]}]
+    )
+    assert answered(known, kept, STUCK) == [("k1", 1, 1), (None, 0, 1)]
+
+
+def test_so_is_one_it_comes_back_to_by_several_joins():
+    """By the parcel a scan is of and the kind of that parcel's label: a label comes to the scan by
+    way of its parcel, and back to itself the same way."""
+    last = way("last", PARCELS, SCANS, "parcel_id", "parcel_id")
+    known = labelled(OF_PARCEL, last, ON_PARCEL, LABELLED)
+    one_each = [("s1", "k1", None, None), ("s3", "k3", None, None), ("s7", "k7", None, None)]
+    data = {**STUCK, SCANS.id: one_each}
+    dims = [by("parcel_id", of=SCANS), by("kind", "of-parcel", "labelled", of=LABELS)]
+    spec = asked(SCANNED, LABEL_COUNT, dimensions=dims)
+    assert answered(known, spec, data) == [
+        ("k1", "fragile", 1, 1),
+        ("k3", "plain", 1, 1),
+        ("k7", None, 1, 0),
+        (None, "fragile", 0, 1),
+        (None, "plain", 0, 1),
+    ]
+
+
+def test_rows_that_hold_the_code_themselves_are_of_what_it_names_for_them():
+    """A scan holds the number of its parcel, and by it finds the parcel's label itself: it is of
+    that kind though no row holds the parcel. Where it names another label as well, which of the
+    two is its kind only the parcel says."""
+    direct = way("direct", SCANS, LABELS, "parcel_id", "parcel_id")
+    seen = [*DATA[SCANS.id], ("s8", "k8", None, None)]
+    known = labelled(OF_PARCEL, ON_PARCEL, LABELLED, direct)
+    spec = asked(SENT_COUNT, SCANNED, dimensions=[PARCEL, KIND])
+    found = answered(known, spec, {**STUCK, SCANS.id: seen})
+    assert [r for r in found if r[1]] == [
+        ("k1", "fragile", 1, 2),
+        ("k3", "plain", 1, 1),
+        (None, "fragile", 0, 1),
+    ]
+    before = way("before", SCANS, LABELS, "before", "was_on")
+    known = labelled(OF_PARCEL, ON_PARCEL, LABELLED, direct, before)
+    found = answered(known, spec, {**STUCK, SCANS.id: seen})
+    assert [r for r in found if r[1]] == [("k1", "fragile", 1, 2), ("k3", "plain", 1, 1)]
+
+
+def led(child: str, parent: str, *pairs: tuple[str, str], group=(), day=None) -> JoinKnowledge:
+    """A join from one table to another by columns of each, to the rows of a group of codes, of
+    one day of both."""
+    return JoinKnowledge(
+        id=f"{child}>{parent}", child_table=child, parent_table=parent, pairs=[*pairs],
+        cardinality="N:1", inner_safe=False, parent_conditions=[*group], aligned_on=day,
+    )  # fmt: skip
+
+
+IN_GROUP = [("kind", "size")]
+
+
+@pytest.mark.parametrize(
+    ("chain", "goes_by"),
+    [
+        ([led("a", "b", ("x", "k"))], ["a.x b.k"]),
+        # A row left by what it was come to by only passes that on.
+        ([led("a", "b", ("x", "k")), led("b", "c", ("k", "m"))], ["a.x c.m"]),
+        ([led("a", "b", ("x", "k")), led("b", "c", ("y", "m"))], ["a.x b.k", "b.y c.m"]),
+        ([led("a", "b", ("x", "k"), ("y", "l")), led("b", "c", ("l", "m"))], ["a.y c.m"]),
+        (
+            [led("a", "b", ("x", "k")), led("b", "c", ("k", "m"), ("n", "o"))],
+            ["a.x b.k", "b.k c.m b.n c.o"],
+        ),
+        # Back to itself, or to another row of its table.
+        ([led("a", "b", ("x", "k")), led("b", "a", ("k", "x"))], []),
+        ([led("a", "b", ("x", "k")), led("b", "a", ("k", "z"))], ["a.x a.z"]),
+        (
+            [led("p", "a", ("y", "i")), led("a", "b", ("x", "k")), led("b", "a", ("k", "x"))],
+            ["p.y a.i"],
+        ),
+        # A code is one of its group's, which the value alone does not say.
+        (
+            [led("a", "b", ("x", "k"), group=IN_GROUP), led("b", "c", ("k", "m"))],
+            ["a.x b.k kind=size", "b.k c.m"],
+        ),
+        (
+            [led("a", "b", ("x", "k")), led("b", "c", ("k", "m"), group=IN_GROUP)],
+            ["a.x c.m kind=size"],
+        ),
+        # Of the same day there and back, or of whichever is the newest.
+        (
+            [led("a", "b", ("x", "k"), day=("d", "e")), led("b", "a", ("k", "x"), day=("e", "d"))],
+            [],
+        ),
+        (
+            [led("a", "b", ("x", "k")), led("b", "a", ("k", "x"), day=("e", "d"))],
+            ["a.x b.k", "b.e a.d b.k a.x"],
+        ),
+    ],
+)
+def test_by_which_columns_a_chain_comes_to_a_row(chain, goes_by):
+    from core.query.plan.resolve import _hops
+
+    said = [
+        " ".join(
+            [f"{child}.{ours} {parent}.{theirs}" for ours, theirs in sorted(pairs)]
+            + [f"{name}={value}" for name, value in group]
+        )
+        for child, parent, pairs, group in _hops(chain)
+    ]
+    assert said == goes_by
+
+
+def test_a_way_that_goes_on_by_a_relationship_there_is_not_is_none():
+    known = labelled(ON_PARCEL, LABELLED)
+    kind = by("kind", "labelled", "gone", of=LABELS)
+    spec = asked(SENT_COUNT, LABEL_COUNT, dimensions=[PARCEL, kind])
+    with pytest.raises(PlanRefusal) as error:
+        compile_plan(known, spec, today_is=T)
+    assert error.value.code == "path.invalid"
+    assert differ(known, spec, STUCK).kind == "refused_both"
+
+
+def test_every_person_is_shown_by_their_code_and_their_grade():
+    known = post(SENT, OF_PARCEL, BY_PERSON)
+    data = {**DATA, PEOPLE.id: [*DATA[PEOPLE.id], ("p4", "plain", None)]}
+    for every in ([True, True], [True, False], [False, True]):
+        dims = [{**d, "fill": f} for d, f in zip([SENDER, by("grade", "sent")], every, strict=True)]
+        spec = asked(SENT_COUNT, SCANNED, dimensions=dims)
+        assert answered(known, spec, data) == [
+            *OF_SENDERS[:3],
+            ("p4", "plain", 0, 0),
+            OF_SENDERS[3],
+        ]
+
+
+def test_rows_that_hold_no_such_code_keep_the_person_they_name_themselves():
+    """A call is of no parcel: the person who sent one is, of a call, the one who called."""
+    known = post(SENT, CALLED)
+    spec = asked(SENT_COUNT, CALL_COUNT, dimensions=[SENDER, by("grade", "sent")])
+    assert answered(known, spec, DATA) == [
+        ("p1", "gold", 2, 2),
+        ("p2", "gold", 2, 1),
+        ("p3", "plain", 1, 1),
+        (None, None, 1, 0),
+    ]
+
+
+def test_a_code_of_another_person_of_the_parcel_is_not_the_one_the_way_goes_by():
+    """By who it is for, and by the grade of who sent it: two people, each of the parcel's."""
+    known = post(SENT, FOR, OF_PARCEL, BY_PERSON)
+    spec = asked(SENT_COUNT, SCANNED, dimensions=[by("receiver", of=PARCELS), by("grade", "sent")])
+    assert answered(known, spec, DATA) == [
+        ("p1", "gold", 2, 1),
+        ("p1", "plain", 1, 1),
+        ("p2", "gold", 2, 2),
+        (None, None, 1, 2),
+    ]
+
+
+def test_a_scan_of_two_parcels_holds_neither_s_code():
+    known = post(SENT, OF_PARCEL, AFTER, BY_PERSON)
+    spec = asked(SENT_COUNT, SCANNED, dimensions=[SENDER, by("grade", "sent")])
+    assert refused(known, spec) == ("path.ambiguous", SCANS.id)
 
 
 def test_a_way_longer_than_the_nearest_is_that_of_the_scans_too():

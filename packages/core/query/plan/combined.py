@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any, cast
 from sqlglot import exp
 
 from core.knowledge.days import newest_day
+from core.knowledge.json_columns import own_columns
 from core.knowledge.labels import note_names
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.knowledge.partitions import confirmed, shape
@@ -463,9 +464,10 @@ def _union_tables(
     *,
     read_first: bool = True,
 ) -> exp.Query:
-    """Every member's rows, the table's columns in its order, each branch kept by `kept`
-    (`first` itself not read where not `read_first`)."""
-    names = [c.name for c in first.knowledge.columns]
+    """Every member's rows, the table's columns in its order (its own: what the question's view
+    reads from them it reads of these rows), each branch kept by `kept` (`first` itself not read
+    where not `read_first`)."""
+    names = own_columns(first.knowledge)
     branches = []
     for index, table in enumerate((first, *members)):
         if index == 0 and not read_first:

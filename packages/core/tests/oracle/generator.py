@@ -6203,7 +6203,8 @@ def joined_day_example(c: Chooser, kind: str | None = None, shape: str | None = 
 # date of their own, by their head's day or its player's; beside their heads' own figures; lines
 # of a date of their own as well, or cut by the day they were loaded; heads cut by day, met whole
 # or each by the line's own day; a table of dates two ways lead to, one written; the period of an
-# inner query; one moved back; and each refusal, by both.
+# inner query; one moved back; beside their heads' own figures again, whatever date they have, the
+# way to their head named with the period's date; and each refusal, by both.
 PARENT_DATE_KINDS = (
     "grammar",
     "undated",
@@ -6215,6 +6216,7 @@ PARENT_DATE_KINDS = (
     "inner",
     "shifted",
     "refused",
+    "named",
 )
 HEADS, LINES = "o.heads", "o.lines"
 HEAD_IDS = ["h1", "h2", "h3", "h4", "h5"]
@@ -6606,13 +6608,15 @@ def parent_date_example(c: Chooser, kind: str | None = None) -> Example:
             spec["period"] = Period(start=start, end=end, column=on)
     else:
         dated = kind == "dated" or (kind in ("beside", "shifted", "inner") and c.chance(0.4))
+        dated = dated or (kind == "named" and c.chance(0.8))
         loaded = kind == "loaded" or (kind == "shifted" and c.chance(0.2))
         w = lines_world(c, dated=dated, loaded=loaded)
         if dated:
             own.append((LINES, "made_on"))
         elif loaded:
             own.append((LINES, "load_dt"))
-        spec["period"] = _dated_by_parent(c, on_heads if kind == "beside" else None)
+        named = on_heads.model_copy(update={"via": [w.snapshot.joins[0].id]})
+        spec["period"] = _dated_by_parent(c, {"beside": on_heads, "named": named}.get(kind))
     spec["measures"] = [_line_figure(c)]
     if kind == "inner":
         each = c.pick(
@@ -6647,7 +6651,7 @@ def parent_date_example(c: Chooser, kind: str | None = None) -> Example:
             rate = Derived(op=c.pick(["change_rate", "difference"]), of=0, other=1)
             spec["measures"].append(Measure(label="증감", derive=rate))
         spec["dimensions"] = [d for d in _line_groups(c, most=1) if not d.time_grain]
-    elif kind == "beside":
+    elif kind in ("beside", "named"):
         heads = c.pick(
             [
                 Measure(table=HEADS, aggregation="count", label="주문"),
@@ -6665,12 +6669,18 @@ def parent_date_example(c: Chooser, kind: str | None = None) -> Example:
             Dimension(table=PLAYERS, column="country", label="국가"),
         ]
         spec["dimensions"] = c.subset(both, 0, 2)
-        if own and c.chance(0.5):
+        if kind == "named" and c.chance(0.5):  # along the one date both are read by
+            grain = c.pick(["month", "week", "day"])
+            along = Dimension(table=HEADS, column="paid_on", label="기간", time_grain=grain)
+            spec["dimensions"] = [along, *spec["dimensions"][:1]]
+        elif own and kind == "beside" and c.chance(0.5):
             day_kept = c.pick([(HEADS, "paid_on"), (LINES, "made_on")])
             grain = c.pick(["month", "week", "day"])
             spec["dimensions"] = [
                 Dimension(table=day_kept[0], column=day_kept[1], label="기간", time_grain=grain)
             ]
+        if own and kind == "named" and c.chance(0.1):  # of a date of its own: read by no other
+            spec["measures"].append(Measure(metric="o.lines.made", label="제작"))
         if c.chance(0.3):
             made = Derived(op=c.pick(["ratio", "difference"]), of=0, other=1)
             spec["measures"].append(Measure(label="주문당", derive=made))
@@ -7362,6 +7372,8 @@ ACROSS_KINDS = (
     "via_beside",
     "dates",
     "refused",
+    "by_code",
+    "by_key",
 )
 _ACROSS_REFUSED = ("unreachable", "case_elsewhere", "several_ways", "no_way", "grain", "as_figure")
 BUYER, GIVEN = "pay.buyer", "pay.given"
@@ -7652,6 +7664,168 @@ def _ways_beside(c: Chooser) -> Example:
     return Example(w, QuerySpec(answerable=True, dimensions=dims, **asked), feats)
 
 
+NOTES = "o.notes"
+
+
+def _by_code(c: Chooser) -> Example:
+    """Figures of the lines and of the notes of the heads, neither of the heads' own or with it, by
+    the player a head names: by the code the head holds and by what is known of that player, a way
+    named to it from the lines, while the notes (and in some worlds the lines) name another of
+    their own; the code a breakdown, a condition or neither."""
+    w = lines_world(c)
+    players = [*(r[0] for r in w.rows[PLAYERS]), "p9", None]
+    heads = [*HEAD_IDS, "h9", None]
+    w.rows[NOTES] = [(f"n{i}", c.pick(heads), c.pick([1, 2, 5, None])) for i in range(c.int(1, 10))]
+    columns = [
+        _col("note_id", "string", "identifier"),
+        _col("head_id", "string", "identifier"),
+        _col("score", "bigint", "measure"),
+    ]
+    notes = _table(NOTES, columns, key_columns=["note_id"], key_verified=True)
+    tables = {t.id: t for t in (*w.snapshot.tables, notes)}
+    to_head = _join(NOTES, HEADS, [("head_id", "head_id")], False)
+    joins = [*w.snapshot.joins, to_head.model_copy(update={"id": "notes.head"})]
+    more = [
+        (NOTES, "written_by", PLAYERS, "player_id", players, 0.7),
+        (LINES, "packed_by", PLAYERS, "player_id", players, 0.3),
+        (HEADS, "for_player", PLAYERS, "player_id", players, 0.2),
+        (NOTES, "head_before", HEADS, "head_id", heads, 0.15),
+    ]
+    for child, name, parent, key, held, often in more:
+        if not c.chance(often):
+            continue
+        w.rows[child] = [(*r, c.pick(held)) for r in w.rows[child]]
+        columns = [*tables[child].columns, _col(name, "string", "identifier")]
+        tables[child] = tables[child].model_copy(update={"columns": columns})
+        named = _join(child, parent, [(name, key)], False)
+        joins.append(named.model_copy(update={"id": f"{child}.{name}"}))
+        w.features.add(f"by_code.{name}")
+    w.snapshot = w.snapshot.model_copy(update={"tables": [*tables.values()], "joins": joins})
+    lines_to_head, head_to_player = (j.id for j in w.snapshot.joins[:2])
+    way = [lines_to_head, head_to_player]
+    code = {"table": HEADS, "column": "player_id", "via": c.pick([[], [], way[:1]])}
+    measures = [
+        _line_figure(c).model_copy(update={"filters": []}),
+        Measure(table=NOTES, aggregation=c.pick(["sum", "max"]), column="score", label="점수"),
+    ]
+    if c.chance(0.3):
+        measures[1] = Measure(table=NOTES, aggregation="count", label="메모")
+    if c.chance(0.3):
+        measures.append(Measure(table=HEADS, aggregation="count", label="주문"))
+    if c.chance(0.4):
+        measures.reverse()
+    country = Dimension(table=PLAYERS, column="country", label="국가", via=way)
+    of_them = Condition(table=PLAYERS, column="country", op="=", value="KR", via=way)
+    dims = [country] if c.chance(0.7) else []
+    filters: list[Condition | ConditionTree] = [] if dims and c.chance(0.7) else [of_them]
+    kept = Condition(**code, op="in", value=["p1", "p2"])
+    where = c.pick(["by", "by", "by", "kept", "none"])
+    if where == "by":
+        dims.insert(c.int(0, len(dims)), Dimension(**code, label="회원"))
+    elif where == "kept":
+        filters.append(kept if c.chance(0.7) else ConditionTree(all_of=[kept, of_them]))
+    asked = {"measures": measures, "dimensions": dims, "filters": filters}
+    feats = w.features | {"across.by_code", f"across.by_code.{where}"}
+    return Example(w, QuerySpec(answerable=True, **asked), feats)
+
+
+SLIPS, BOXES = "o.slips", "o.boxes"
+_SAID_OF_A_HEAD = {SLIPS: ("method", ["cash", "card"]), BOXES: ("size", ["big", "small"])}
+
+
+def _by_key(c: Chooser) -> Example:
+    """Figures of tables that hold one row of each head, its slip and its box, beside the heads'
+    and the lines': by the head's id as one of them holds it, and by what a slip or a box says of
+    the head, a way named to it. Some of the rows counted are that slip or box themselves, or hold
+    the id it is found by; some are of a head no row holds, or of none; and a box may name another
+    slip besides its head's. No rule leaves rows out: of tables joined key to key it is a matter of
+    its own (D3)."""
+    w = lines_world(c)
+    plain = [
+        t.model_copy(
+            update={
+                "columns": [x.model_copy(update={"excludes_rows_when": None}) for x in t.columns]
+            }
+        )
+        for t in w.snapshot.tables
+    ]
+    w.snapshot = w.snapshot.model_copy(update={"tables": plain})
+    w.features -= {"rule", "inherited_rule"}
+    heads = [*(r[0] for r in w.rows[HEADS]), "h8", "h9"]
+    more, short = [], {HEADS: "heads", LINES: "lines"}
+    for t, (said, values) in _SAID_OF_A_HEAD.items():
+        short[t] = t.removeprefix("o.")
+        of = [*c.subset(heads, 1, len(heads)), *[None] * c.int(0, 2)]
+        w.rows[t] = [
+            (f"{said[0]}{i}", head, c.pick([*values, None]), c.pick([1, 2, 5, None]))
+            for i, head in enumerate(of)
+        ]
+        columns = [
+            _col("id", "string", "identifier"),
+            _col("head_id", "string", "identifier"),
+            _col(said, "string", "code"),
+            _col("amount", "bigint", "measure"),
+        ]
+        keys = {"key_columns": ["id"], "key_verified": True, "unique_sets": [["head_id"]]}
+        more.append(_table(t, columns, **keys))
+    joins, ways = [*w.snapshot.joins], {(LINES, HEADS): w.snapshot.joins[0].id}
+    drawn = [(HEADS, SLIPS, 0.9), (SLIPS, HEADS, 0.9), (HEADS, BOXES, 0.8), (BOXES, HEADS, 0.8)]
+    drawn += [(BOXES, SLIPS, 0.4), (SLIPS, BOXES, 0.3), (LINES, SLIPS, 0.3)]
+    for child, parent, often in drawn:
+        if c.chance(often):
+            ways[child, parent] = f"{short[child]}.{short[parent]}"
+            join = _join(child, parent, [("head_id", "head_id")], False)
+            joins.append(join.model_copy(update={"id": ways[child, parent]}))
+    if c.chance(0.35):
+        others = [*(r[0] for r in w.rows[SLIPS]), "m9", None]
+        w.rows[BOXES] = [(*r, c.pick(others)) for r in w.rows[BOXES]]
+        columns = [*more[1].columns, _col("other_slip", "string", "identifier")]
+        more[1] = more[1].model_copy(update={"columns": columns})
+        other = _join(BOXES, SLIPS, [("other_slip", "id")], False)
+        joins.append(other.model_copy(update={"id": "boxes.other"}))
+        w.features.add("across.by_key.other_slip")
+    tables = [*w.snapshot.tables, *more]
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables, "joins": joins})
+    figures = {
+        HEADS: Measure(table=HEADS, aggregation="count", label="주문"),
+        LINES: _line_figure(c).model_copy(update={"filters": []}),
+    }
+    for t, label in ((SLIPS, "전표"), (BOXES, "상자")):
+        made = (
+            {"aggregation": "count"}
+            if c.chance(0.4)
+            else {"aggregation": "sum", "column": "amount"}
+        )
+        figures[t] = Measure(table=t, label=label, **made)
+    counted = c.pick(
+        [
+            (HEADS, SLIPS),
+            (HEADS, BOXES),
+            (HEADS, SLIPS, BOXES),
+            (HEADS, LINES),
+            (LINES, SLIPS),
+            (BOXES, SLIPS),
+        ]
+    )
+    goal = c.pick([SLIPS, SLIPS, BOXES])
+    begun = c.pick([t for t in counted if t != goal])
+    on = [(LINES, HEADS), (HEADS, goal)] if begun == LINES else [(begun, goal)]
+    said, values = _SAID_OF_A_HEAD[goal]
+    told = {"table": goal, "column": said, "via": [ways[x] for x in on if x in ways]}
+    code = {"table": HEADS if begun == LINES else begun, "column": "head_id"}
+    dims = [Dimension(**told, label="종류")] if c.chance(0.7) else []
+    filters = [] if dims and c.chance(0.7) else [Condition(**told, op="=", value=c.pick(values))]
+    where = c.pick(["by", "by", "by", "kept", "none"])
+    if where == "by":
+        dims.insert(c.int(0, len(dims)), Dimension(**code, label="주문 번호"))
+    elif where == "kept":
+        filters.append(Condition(**code, op="in", value=["h1", "h2", "h9"]))
+    measures = [figures[t] for t in (counted if c.chance(0.6) else counted[::-1])]
+    asked = {"measures": measures, "dimensions": dims, "filters": filters}
+    feats = w.features | {"across.by_key", f"across.by_key.{where}"}
+    return Example(w, QuerySpec(answerable=True, **asked), feats)
+
+
 def _across_refused(c: Chooser, why: str) -> Example:
     """What figures of several tables may not be asked: a column one of them has no way to, a
     way none of them starts, one of several not named, and what no question may be."""
@@ -7697,6 +7871,10 @@ def across_example(c: Chooser, kind: str | None = None) -> Example:
         return _dates_of_several(c)
     if kind == "via_beside":
         return _ways_beside(c)
+    if kind == "by_code":
+        return _by_code(c)
+    if kind == "by_key":
+        return _by_key(c)
     if kind == "refused":
         return _across_refused(c, c.pick(_ACROSS_REFUSED))
     if kind in ("via", "via_inner"):

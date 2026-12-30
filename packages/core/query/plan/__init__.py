@@ -33,6 +33,7 @@ from core.query.plan.check import (
     check_plan,
     project_of,
 )
+from core.query.plan.chosen_dates import with_chosen_of
 from core.query.plan.combined import Members, combined_notes, combined_view, with_members
 from core.query.plan.date_parts import check_days_read, with_parts_of
 from core.query.plan.decimals import shown_rounded
@@ -253,8 +254,9 @@ def _compiled(
 
     written = spec  # its figures read as the answer reads them (readings.py)
     spec = canonical_tables(spec, snapshot.table_aliases)
-    # Definition table date.part: the parts of dates it names, as columns of their tables.
-    known, snapshot = snapshot, with_parts_of(snapshot, spec)
+    # Definition tables date.part and date.chosen: the parts of dates it names, and the dates
+    # chosen among several, as columns of their tables.
+    known, snapshot = snapshot, with_chosen_of(with_parts_of(snapshot, spec), spec)
     from core.query.plan.held import unplaced
 
     if left := unplaced(spec):

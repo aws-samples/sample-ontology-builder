@@ -250,7 +250,8 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # a note). A bucket none of whose days the question's conditions on that date keep is no
 # bucket (spine.kept_days: no row can be of it; a day left out by `!=` was a 0 no row
 # was counted for); a condition on a time, or on a text date compared in another form,
-# keeps every bucket.
+# keeps every bucket. That date is the one the rows are bucketed by, a metric's own where
+# the bucket names another (D12), and with several of them every bucket stays.
 READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # D43: the places (Derived.op), read by name here.
 RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"})
@@ -591,11 +592,14 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # bucket of one is of its own column, and the calendar of no period on another date. Beside a
 # figure of the table the date is of, a table is counted by its own date (D12), and by that one
 # only where it has no one date of its own (none, or several and none of them said) and one way
-# there. A group no counted row is of is read as D6
-# says, covered where the data of both tables, the counted one's and the date's, holds a day of
-# the period. Refused: a metric or a denominator of its own date (D18), a table no way leads to,
-# two ways and none written, the rows of a daily snapshot (a day's state), a funnel's steps, and a
-# table on the way that is read on its newest partition alone (D30), unless that holds every row
+# there, or where the way there is written for it: the way named with the period's date is said of
+# the rows of the table it starts from, whatever dates they have, and of no other's. A bucket of
+# that date then groups them by it too, a group like any other and the calendar of no period; one
+# of another date is of none that both are read by: not covered. A group no counted row is of is
+# read as D6 says, covered where the data of both tables, the counted one's and the date's, holds a
+# day of the period. Refused: a metric or a denominator of its own date (D18), a table no way leads
+# to, two ways and none written, the rows of a daily snapshot (a day's state), a funnel's steps, and
+# a table on the way that is read on its newest partition alone (D30), unless that holds every row
 # of it there is (a dimension's or a dictionary's) and the date is not the partition's own, one
 # value there.
 
@@ -626,7 +630,14 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # else from the first table on it they lead to by one relationship. It says nothing of them where
 # there is none, where they lead to it only by way of the row of the column's table they have
 # themselves (a client's visits, whose last parcel is another matter), or where the column is of
-# their own table. A way from a table no figure counts comes after the one relationship the rows
+# their own table. Whatever other way these rows have, a way that goes by a code the question itself
+# breaks its rows down by, or keeps them by, says of these what that code says of them, where one
+# relationship leads them to it: the depot that took an order, by its code and by its name, is of a
+# shipment the depot that took its order, wherever the shipment goes. What is left of the way from
+# there is theirs. It says nothing new of rows that come to the same row of the column's table
+# without it, by the same values: their own row (by an order and the kind of its receipt, a receipt
+# of an order no row holds is still of its own kind), or the one a code of theirs names that is that
+# code already. A way from a table no figure counts comes after the one relationship the rows
 # have to that table (definition table path.from_elsewhere): the branch of a customer is, of an
 # order, its customer's branch. It is refused as ambiguous where they have several, and as no
 # row's where they have none. So does each way of a definition placed (held), which is of its own
@@ -936,6 +947,14 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # are left (1 - 0.9999 is 0.00009999999999998899), and it is compared as that. So is one amount
 # added up of a thousand rows in one order and in another, whose steps may leave more than the 15th
 # digit, and a number of no end (3/7) of which that digit is written either way.
+
+# D74 (definition table date.chosen) A date may be chosen among two to eight of a row's own, named
+# where a column of their table is: `first_of(a,b)`, the first of them in that order that has a
+# value; `latest_of(a,b)` and `earliest_of(a,b)`, the latest and the earliest, none where one of
+# them has none (as D48 chooses a moment). It is a column of that table then, of the time role: a
+# time where all of them are of one TIMESTAMP type, and else the day, each read as its rows write it
+# (D1). What is said of a date of the table is said of it: a period, a bucket, a condition, an
+# order. It is none of the dates the table holds: where none is named, one of those is meant (C3b).
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -1268,6 +1287,65 @@ def _with_date_parts(
         tables.append(t.model_copy(update={"columns": [*t.columns, *added]}))
         read[t.id] = [(*r, *(_part(r[i], part) for i, part in values)) for r in rows.get(t.id, [])]
     return snapshot.model_copy(update={"tables": tables}), read
+
+
+_CHOSEN = "a date chosen among others (D74)"  # marks the column of one
+
+
+def _every_text(node: Any) -> Iterator[str]:
+    if isinstance(node, BaseModel):
+        node = node.model_dump(mode="json")
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict | list):
+        for value in node.values() if isinstance(node, dict) else node:
+            yield from _every_text(value)
+
+
+def _with_chosen_dates(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]
+) -> tuple[KnowledgeSnapshot, dict[str, list[tuple]]]:
+    """D74: the dates `spec` names as chosen among others, each a column of their table, its value
+    read in every row."""
+    named = sorted(
+        {
+            (m[0], m[1], tuple(m[2].split(",")))
+            for text in _every_text(spec)
+            if (m := re.fullmatch(r"(first|latest|earliest)_of\(([\w,]+)\)", text))
+        }
+    )
+    tables, read = [], dict(rows)
+    for t in snapshot.tables:
+        at = {c.name: i for i, c in enumerate(t.columns)}
+        for name, kind, among in named:
+            if not (2 <= len({*among}) == len(among) <= 8) or name in at:
+                continue
+            of = [t.columns[at[x]] for x in among if x in at and _dated(t.columns[at[x]])]
+            if len(of) < len(among):
+                continue
+            types = {c.type.lower() for c in of}
+            timed = len(types) == 1 and min(types).startswith("timestamp")
+            chosen = ColumnKnowledge(
+                name=name, type=of[0].type if timed else "date", role="time", description=_CHOSEN
+            )
+            held = [
+                (*r, _chosen_of(kind, [(instant if timed else day)(r[at[x]]) for x in among]))
+                for r in read.get(t.id, [])
+            ]
+            t = t.model_copy(update={"columns": [*t.columns, chosen]})
+            read[t.id] = held
+        tables.append(t)
+    return snapshot.model_copy(update={"tables": tables}), read
+
+
+def _chosen_of(kind: str, each: list[Any]) -> Any:
+    """D74: the one of a row's dates that is chosen."""
+    there = [x for x in each if x is not None]
+    if kind == "first":
+        return there[0] if there else None
+    if len(there) < len(each):
+        return None
+    return max(there) if kind == "latest" else min(there)
 
 
 def _dated(c: ColumnKnowledge) -> bool:
@@ -3568,14 +3646,20 @@ def _of_one(data: Data, table_id: str, goal: str) -> list[tuple[tuple[str, ...],
 
 
 def said_via(
-    data: Data, among: Collection[str], table_id: str, via: Iterable[str], told: bool = False
+    data: Data,
+    among: Collection[str],
+    table_id: str,
+    via: Iterable[str],
+    told: bool = False,
+    codes: Collection[Ref] = (),
 ) -> tuple[str, ...]:
     """D57: the way named to a column, as far as it is said of the rows of `table_id`: one that
     starts from another of the tables counted (`among`) says nothing of them where it is how that
     table's rows would be read with none named. Any other is theirs from their own table on it, or
     from the first they lead to by one relationship that does not pass the column's table. A
     definition's (`told`) comes after their way there, or what is left of it from the first table
-    they lead to is theirs."""
+    they lead to is theirs. One that goes by one of `codes`, a column the question reads itself
+    where they lead to its row by one relationship, is theirs from the last of those on."""
     named = tuple(via)
     joins = {j.id: j for j in data.snapshot.joins}
     start = joins[named[0]].child_table if named and named[0] in joins else table_id
@@ -3588,6 +3672,35 @@ def said_via(
             k for k, at in enumerate(on) if at and (at == table_id or data.shortest(table_id, at))
         ]
         return named[led[0] :] if led else ()
+    by_code = [
+        k
+        for k, at in enumerate(on)
+        if at
+        and len(joins[named[k]].pairs) == 1
+        and any(
+            (table, column) == (at, joins[named[k]].pairs[0][0]) and way in ((), named[:k])
+            for table, column, way in codes
+        )
+        and _of_one(data, table_id, at)
+    ]
+    plain = _as_named(data, table_id, named, on, goal, start)
+    if by_code and None not in on:
+        left = named[by_code[-1] :]
+        if not _rows_led_to(data, table_id, goal, left) & _rows_led_to(data, table_id, goal, plain):
+            return left
+    return plain
+
+
+def _as_named(
+    data: Data,
+    table_id: str,
+    named: tuple[str, ...],
+    on: list[str | None],
+    goal: str | None,
+    start: str,
+) -> tuple[str, ...]:
+    """D57: a way named from another table's rows as it is said of those of `table_id`, whatever
+    code it goes by."""
     if goal is None or named in [ids for ids, _ in _of_one(data, start, goal)]:
         return ()
     for k, at in enumerate(on):
@@ -3599,6 +3712,48 @@ def said_via(
         if at and any(goal not in passed for _, passed in _of_one(data, table_id, at)):
             return named[k:]
     return ()
+
+
+# A row by the table it is of, what it is found by (its column, and the row and the column that
+# holds the same value first) and the group of codes it is one of; the counted row by nothing.
+Found = tuple[str, frozenset, tuple]
+
+
+def _rows_led_to(data: Data, table_id: str, goal: str | None, way: tuple[str, ...]) -> set[Found]:
+    """D57: the row of `goal` that a row of `table_id` is led to by `way`, named from a table it
+    has one relationship to, or by the one it has to `goal` where the way is empty: one for each
+    chain that is that relationship. A row found by the values of its own columns is itself."""
+    joins = {j.id: j for j in data.snapshot.joins}
+    first = joins[way[0]].child_table if way else goal
+    led = set()
+    for ids, _ in _of_one(data, table_id, first) if first else []:
+        row: Found = (table_id, frozenset(), ())
+        for j in (joins[i] for i in (*ids, *way)):
+            held = dict(row[1])
+            pairs = [*j.pairs, *([j.aligned_on] if j.aligned_on else [])]
+            by = {to: held.get(column, (row, column)) for column, to in pairs}
+            whose = {at for at, _ in by.values()}
+            itself = len(whose) == 1 and all(column == to for to, (_, column) in by.items())
+            if itself and next(iter(whose))[0] == j.parent_table:
+                row = whose.pop()
+            else:
+                row = (j.parent_table, frozenset(by.items()), tuple(sorted(j.parent_conditions)))
+        led.add(row)
+    return led
+
+
+def _codes_read(dims: Iterable[Dimension], filters: Iterable[Written]) -> list[Ref]:
+    """D57: the columns a question breaks its rows down by, or keeps every one of them by."""
+
+    def kept(items: Iterable[Written]) -> Iterable[Condition]:
+        for c in items:
+            if isinstance(c, Condition):
+                yield c
+            elif c.all_of:
+                yield from kept(c.all_of)
+
+    plain = [d for d in dims if not (d.time_grain or d.rows_in or d.labels)]
+    return [(x.table, x.column, tuple(x.via)) for x in (*plain, *kept(filters))]
 
 
 def _share_of(c: Condition, ref: TermRef) -> bool:
@@ -3649,7 +3804,7 @@ def said_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
         else:
             said = {n: heard(getattr(x, n), told) for n in type(x).model_fields}
         if x_via := list(getattr(x, "via", [])):
-            said["via"] = list(said_via(data, data.among, table_id, x_via, told))
+            said["via"] = list(said_via(data, data.among, table_id, x_via, told, codes))
         named = getattr(x, "table", None) and getattr(x, "column", None)
         if named and "via" in said and not said["via"]:
             found = data.same_thing(table_id, x.table, x.column)
@@ -3659,6 +3814,7 @@ def said_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
 
     if not data.among - {table_id}:
         return spec
+    codes = _codes_read(spec.dimensions, spec.filters)
     # Whose rows elsewhere a breakdown is by is asked of every table.
     dims = [d if d.rows_in is not None else heard(d) for d in spec.dimensions]
     elsewhere = _shares_elsewhere(data, spec, table_id, heard)
@@ -3690,9 +3846,12 @@ def belongs_on(
     data.column(ref.table, ref.column)
     # Every table the question counts, a part of it moved in time (D26) asked by itself too.
     counted = data.among or counted_tables(data, spec)
-    if ref.table in counted and (own[0] is not None or not data.reaches(table_id, ref.table)):
-        return None  # beside the figure the date is of, by its own (D12)
-    chain = data.path(table_id, ref.table, ref.via)
+    via = tuple(ref.via)
+    if ref.table in counted and _way_from(data, via) != table_id:
+        if own[0] is not None or not data.reaches(table_id, ref.table):
+            return None  # beside the figure the date is of, by its own (D12)
+        via = ()  # said of another table's rows, if of any
+    chain = data.path(table_id, ref.table, via)
     named = f"{ref.table}.{ref.column}"
     if chain is None or snapshot_day(data.table(table_id)):
         raise Undefined("period.column_elsewhere", named)
@@ -3705,7 +3864,12 @@ def belongs_on(
         its_partition = ref.table == parent.id and ref.column in parent.temporal_partition_keys
         if its_partition or parent.role not in ("dimension", "dictionary"):
             raise Undefined("period.column_one_day", f"{named}: the newest partition alone")
-    return ParentDate(ref.table, ref.column, tuple(ref.via))
+    return ParentDate(ref.table, ref.column, via)
+
+
+def _way_from(data: Data, via: Sequence[str]) -> str | None:
+    """The table whose rows a way named is said of: the one it starts from."""
+    return next((j.child_table for j in data.snapshot.joins if via and j.id == via[0]), None)
 
 
 def row_day(data: Data, f: Figure, row: dict) -> date | None:
@@ -3719,7 +3883,7 @@ def row_day(data: Data, f: Figure, row: dict) -> date | None:
 def meant_date(t: TableKnowledge) -> tuple[str | None, list[str]]:
     """§2.1 (C3b): the table's one time column; a partition key and one event date mean
     the event date (the partition key only prunes). Else no date, and the candidates."""
-    times = time_columns(t)
+    times = [c.name for c in t.columns if c.role == "time" and c.description != _CHOSEN]  # D74
     if len(times) == 1:
         return times[0], []
     partitions = {*t.temporal_partition_keys, *(c.name for c in t.columns if c.partition_key)}
@@ -4600,6 +4764,13 @@ class Context:
     read_on: Mapping[str, frozenset[Any]] = field(default_factory=dict)
     # D71: those whose rows' days its conditions say.
     said: frozenset[str] = frozenset()
+    # D57: the table whose rows the question here is said of already.
+    rows_of: str | None = None
+
+    def asked_of(self, table_id: str) -> QuerySpec:
+        """D57: the question as it is said of a table's rows, said of them once."""
+        of_them = self.rows_of == table_id
+        return self.spec if of_them else said_of(self.data, self.spec, table_id)
 
 
 def _any_parent_excluded(data: Data, table_id: str) -> bool:
@@ -5464,7 +5635,7 @@ class Presence:
             return False
         if not (t.temporal_partition_keys or any(_dated(c) for c in t.columns)):
             return False
-        asked = said_of(data, ctx.spec, counted)
+        asked = ctx.asked_of(counted)
         said = [
             *asked.filters,
             *(b.when for d in asked.dimensions if d.labels for b in d.labels.branches),
@@ -5752,7 +5923,7 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     """§2.3 order: partition (D4) -> rules (1) -> question and figure conditions ->
     rows_in -> gaps over what is left (D13). The period (the reporting range, 2) is applied
     later, bucket by bucket, so lookbacks can read before it."""
-    data, spec = ctx.data, said_of(ctx.data, ctx.spec, f.table)
+    data, spec = ctx.data, ctx.asked_of(f.table)
     data.asking = ctx
     period_on = f.time if ctx.period is not None else None
     bucketed = _bucketed(ctx, f.table, f.grouped_on)
@@ -6203,7 +6374,11 @@ def _own_bucketed(data: Data, dims: list[DimRead], t_i: int, figures: list[Figur
     if dr.kind == "bucket":
         bucketed = {(dr.dim.table, dr.dim.column, tuple(dr.dim.via))}
     else:
-        bucketed = {(f.table, on, ()) for f in figures if (on := _own_time_column(data, dr, f))}
+        bucketed = {
+            _bucketed_by(data, dr, f)
+            for f in figures
+            if _with_their_rows(data, dr, f) or _own_time_column(data, dr, f)
+        }
     return any(
         i != t_i and r.kind == "plain" and (r.dim.table, r.dim.column, tuple(r.dim.via)) in bucketed
         for i, r in enumerate(dims)
@@ -6221,7 +6396,8 @@ def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRea
             if d.rows_in is not None:
                 raise Undefined("dimension.via_unsupported", "rows_in is a separate population")
             for figure in figures:
-                via = said_via(data, data.among, figure.table, d.via)
+                codes = _codes_read(spec.dimensions, spec.filters)
+                via = said_via(data, data.among, figure.table, d.via, codes=codes)
                 data.path(figure.table, d.table, via)
         if d.bins is not None:
             # D21: a number's range among the edges.
@@ -6306,11 +6482,13 @@ def registered(
     if any(dr.kind != "plain" for dr in dims):
         raise uncovered("fill.beside")
     pairs = {j.id: dict(j.pairs) for j in data.joins}
+    filters = list(filters)
+    codes = _codes_read((dr.dim for dr in dims), filters)
 
     def ways(start: str, table: str, via: Iterable[str]) -> list[tuple[str, ...]]:
         """The chains a reference may be read by from a counted row: the one it names, else
         each of those that are one relationship (D50)."""
-        via = said_via(data, counted, start, via)
+        via = said_via(data, counted, start, via, codes=codes)
         read = data.path(start, table, via)
         if via or not read:
             return [] if read is None else [tuple(via)]
@@ -6446,9 +6624,9 @@ def dim_value(ctx: Context, f: Figure, dr: DimRead, c: Counted, presence: dict) 
         p = presence[id(dr)].of(c.row)
         return None if p is None else ("있음" if p else "없음")
     if dr.kind == "own_time":
-        # D12 (B1): each figure on its own date.
-        on = _own_time_column(data, dr, f) or need_own_time(f)
-        v = day(c.row.get(on))
+        # D12 (B1): each figure on its own date, or that of the row each of its rows belongs to.
+        table, column, via = _bucketed_by(data, dr, f)
+        v = day(data.value(f.table, c.row, table, column, via))
         return None if v is None else bucket(v, dr.grain)
     raw = data.value(f.table, c.row, d.table, d.column, d.via)
     found = row_identity(data.table(d.table), d.column) if d.table == f.table else None
@@ -6872,6 +7050,7 @@ def _answer_placed(
     """`interpret` of a question every definition of which is placed."""
     snapshot, rows = _with_json_fields(snapshot, rows)
     snapshot, rows = _with_date_parts(snapshot, spec, rows)
+    snapshot, rows = _with_chosen_dates(snapshot, spec, rows)
     if any(
         dimension.membership is not None
         for dimension in [*spec.dimensions, *(spec.over.dimensions if spec.over else [])]
@@ -7674,7 +7853,8 @@ def _states_of_its_day(
     asked |= {(d.table, tuple(d.via)) for d in spec.dimensions if d.table and not d.time_grain}
     for other, via in sorted(asked - {(t.id, ())}):
         try:
-            said = said_via(data, counted_tables(data, spec), t.id, via)
+            codes = _codes_read(spec.dimensions, spec.filters)
+            said = said_via(data, counted_tables(data, spec), t.id, via, codes=codes)
             chain = data.path(t.id, other, said) or []
         except Undefined:
             continue
@@ -7707,7 +7887,8 @@ def _refuse_other_days(
         read += [(d.table, tuple(d.via)) for d in spec.dimensions if d.column and d.rows_in is None]
         for other, via in sorted(set(read) - {(counted, ())}):
             try:
-                said = said_via(data, counted_tables(data, spec), counted, via)
+                codes = _codes_read(spec.dimensions, spec.filters)
+                said = said_via(data, counted_tables(data, spec), counted, via, codes=codes)
                 chain = data.path(counted, other, said) or []
             except Undefined:
                 continue  # two ways there: refused or uncovered where it is read
@@ -8559,7 +8740,8 @@ def _check_period_column(ctx: Context, figures: list[Figure]) -> None:
         return
     ref = period.column
     counted = any(f.table == ref.table for f in figures)
-    if ref.via and counted:
+    beside = {f.table for f in figures} - {ref.table}
+    if ref.via and counted and _way_from(ctx.data, ref.via) not in beside:
         raise Undefined("period.column.via_unsupported", "a way to a figure's own date")
     col = ctx.data.column(ref.table, ref.column)
     if not (col.role == "time" or col.type in ("date", "timestamp")):
@@ -8582,7 +8764,9 @@ def _spans_read(data: Data, ctx: Context, dims: list[DimRead], f: Figure) -> set
         on = f.time
         read.append((on.table, on.column) if isinstance(on, ParentDate) else (f.table, on))
     for dr in dims:
-        if dr.kind == "own_time" and (column := _own_time_column(data, dr, f)) is not None:
+        if dr.kind == "own_time" and _with_their_rows(data, dr, f):
+            read.append((dr.dim.table, dr.dim.column))
+        elif dr.kind == "own_time" and (column := _own_time_column(data, dr, f)) is not None:
             read.append((f.table, column))
         elif dr.kind == "bucket":
             read.append((dr.dim.table, dr.dim.column))
@@ -8594,7 +8778,7 @@ def _things_counted(ctx: Context, dims: list[DimRead], f: Figure, kept: Any) -> 
     """D60: whether the figure counts the things some of its rows are kept one of each of, each
     once, by all that is asked of them, and what two of its counts may share (Figure.once).
     `kept`: the breakdowns it is told by (None: every one, D35)."""
-    data, spec = ctx.data, said_of(ctx.data, ctx.spec, f.table)
+    data, spec = ctx.data, ctx.asked_of(f.table)
     if not any(x.by is None for x in _one_rows([spec.filters, spec.dimensions, *_written_of(f)])):
         return
     groups: list[Ref] = []
@@ -8610,7 +8794,7 @@ def _things_counted(ctx: Context, dims: list[DimRead], f: Figure, kept: Any) -> 
         elif dr.kind == "rows_in":
             groups += Presence(ctx, f.table, d.rows_in).asked_of(f.table)
         elif dr.kind == "own_time":
-            groups.append((f.table, _own_time_column(data, dr, f) or need_own_time(f), ()))
+            groups.append(_bucketed_by(data, dr, f))
         else:
             groups.append((d.table, d.column, d.via))
             who = row_identity(data.table(d.table), d.column) if dr.kind == "plain" else None
@@ -8771,7 +8955,7 @@ def aggregated_answer(ctx: Context) -> Answer:
     if t_i is not None and any(
         _broken_by_days(data.table(f.table), d, [on])
         for f in groups_of
-        if (on := _own_time_column(data, dims[t_i], f))
+        if not _with_their_rows(data, dims[t_i], f) and (on := _own_time_column(data, dims[t_i], f))
         for i, d in enumerate(spec.dimensions)
         if i != t_i
     ):
@@ -8809,7 +8993,8 @@ def aggregated_answer(ctx: Context) -> Answer:
             and (ctx.period or calendar_walked)
         ):
             need_time(f)
-            if _bucket_column(dims[t_i], f, data.readings) is None:
+            theirs = _with_their_rows(data, dims[t_i], f)
+            if not theirs and _bucket_column(dims[t_i], f, data.readings) is None:
                 need_own_time(f)  # counted by its parent's date (D54), and met on none
             if calendar_walked and _bucket_column(dims[t_i], f, data.readings) != f.time:
                 # A calendar over one date, the period over another: not defined here.
@@ -8827,7 +9012,16 @@ def aggregated_answer(ctx: Context) -> Answer:
         if slot not in cache:
             own = said_of(data, spec, f.table)  # D57
             tables = frozenset(g.table for g in everything)
-            here = Context(data, own, asked, tables, of_days=of_days, read_on=read_on, said=said)
+            here = Context(
+                data,
+                own,
+                asked,
+                tables,
+                of_days=of_days,
+                read_on=read_on,
+                said=said,
+                rows_of=f.table,
+            )
             whens = [b.when for d in own.dimensions if d.labels for b in d.labels.branches]
             for c in (*own.filters, *f.conditions, *whens):
                 for r in _leaves_of_things(c):  # refused whatever rows there are to ask it of
@@ -8947,6 +9141,7 @@ def aggregated_answer(ctx: Context) -> Answer:
             t_i is not None
             and key[t_i] is not None
             and _bucket_column(dims[t_i], f, data.readings) is not None
+            and not _with_their_rows(data, dims[t_i], f)
         )
 
     def of_the_period(f: Figure) -> bool:
@@ -9089,6 +9284,12 @@ def aggregated_answer(ctx: Context) -> Answer:
         else None
     )
     calendar_cover = ""
+    laid_on = _calendar_date(data, dims[t_i], groups_of) if t_i is not None else None
+
+    def left_in(b: date) -> bool:
+        """D9 (spine.kept_days): a row of the question can be of the bucket."""
+        return laid_on is None or _bucket_kept(data, spec, laid_on, b, grain)
+
     # The groups the rows make (D9, §2.3 rule 1), before the calendar adds its buckets.
     observed = set(keys)
     if spine:
@@ -9114,7 +9315,7 @@ def aggregated_answer(ctx: Context) -> Answer:
             for w in wider:
                 if w not in calendar and len(dims) == 1 and (w,) not in keys:
                     keys[(w,)] = False
-        calendar = [w for w in calendar if _bucket_kept(data, spec, dims[t_i].dim, w, grain)]
+        calendar = [w for w in calendar if left_in(w)]
         # Every group of the other dimensions has every bucket (one dimension: none).
         # With other dimensions and no group in the period there is no row (§2.3 rule
         # 1). A bucket is as required as its group: one a figure has rows of in any
@@ -9247,6 +9448,7 @@ def aggregated_answer(ctx: Context) -> Answer:
                     zero,
                     begins,
                     added,
+                    left_in,
                 )
                 for zero in (True, False)
             ]
@@ -9314,6 +9516,26 @@ def _same_reading(a: Any, b: Any) -> bool:
     return abs(float(a) - float(b)) < 1e-12
 
 
+def _with_their_rows(data: Data, dr: DimRead, f: Figure) -> bool:
+    """D54: whether a time bucket groups a figure's rows by the date of the row each belongs to:
+    that date itself, where the way to it is named with the period's from these rows beside a
+    figure of its table's. A bucket of any other date is of none both are read by."""
+    on = f.time
+    if not isinstance(on, ParentDate) or not on.via or on.table not in data.among:
+        return False
+    if (dr.dim.table, dr.dim.column) != (on.table, on.column):
+        raise uncovered("plan.unplanned", "a bucket of another date than the rows are read by")
+    return True
+
+
+def _bucketed_by(data: Data, dr: DimRead, f: Figure) -> tuple[str, str, tuple[str, ...]]:
+    """The column an own-time bucket groups a figure's rows by, with the way to it from them."""
+    if _with_their_rows(data, dr, f):
+        assert isinstance(f.time, ParentDate)
+        return f.time.table, f.time.column, f.time.via
+    return f.table, _own_time_column(data, dr, f) or need_own_time(f), ()
+
+
 def _own_time_column(data: Data, dr: DimRead, f: Figure) -> str | None:
     """The column an own-time bucket groups the figure's rows by (dim_value's); None: the
     figure has no time."""
@@ -9321,6 +9543,19 @@ def _own_time_column(data: Data, dr: DimRead, f: Figure) -> str | None:
     if on is not None and "axis_ignores_period_column" in data.readings:
         return time_columns(data.table(f.table))[0]
     return on
+
+
+def _calendar_date(data: Data, dr: DimRead, figures: Iterable[Figure]) -> Dimension | None:
+    """D9 (spine.kept_days): the bucket as of the one date the figures' rows are bucketed by,
+    whatever date it names (a metric's own, D12). None of several: a day a condition leaves out
+    of one is a day of the other's rows still."""
+    if dr.kind != "own_time":
+        return dr.dim
+    on = {_bucketed_by(data, dr, f)[:2] for f in figures}
+    if len(on) != 1:
+        return None
+    table, column = on.pop()
+    return dr.dim.model_copy(update={"table": table, "column": column})
 
 
 def _bucket_kept(data: Data, spec: QuerySpec, dim: Dimension, b: date, grain: str) -> bool:
@@ -9692,10 +9927,23 @@ def _of_its_row(d: contract.Derived, figure: Callable[[int], float | None]) -> f
 
 
 def _derived_value(
-    d, values, key, required, t_i, grain, series, covers, ctx, zero: bool, begins=None, added=()
+    d,
+    values,
+    key,
+    required,
+    t_i,
+    grain,
+    series,
+    covers,
+    ctx,
+    zero: bool,
+    begins=None,
+    added=(),
+    left_in=None,
 ):
     """A derived figure in one group, with an empty cell read as 0 (zero) or NULL; along time,
-    of the buckets from `begins` on, a running total of the groups `added`."""
+    of the buckets from `begins` on that rows can be of (`left_in`), a running total of the
+    groups `added`."""
     op, of = d.derive.op, d.derive.of
 
     def num(v):
@@ -9741,10 +9989,9 @@ def _derived_value(
         over (D9, D59: the public QuerySpec defines previous as the row before in time, and
         periods as a count of rows; a day left out is no row, and no 0). Fewer where
         the buckets to read begin."""
-        dim = ctx.spec.dimensions[t_i]
         found, at = [], b
         while len(found) < n and at >= begins:
-            if _bucket_kept(ctx.data, ctx.spec, dim, at, grain):
+            if left_in(at):
                 found.append(at)
             at = shift(at, grain, -1)
         return found

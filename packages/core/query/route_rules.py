@@ -24,6 +24,14 @@ staff's store 1 (2026-12-26: of the copy's, 10 rentals of 60). Nor is what one f
 another figure (named_relations.py). What is read so is read the same again: the question after
 it starts from it.
 
+Rows may hold more than one of a thing themselves, each another: a shipment has the depot it leaves
+from and the one it goes to, beside the one its order was taken at. A rule of the last ("a shipment
+is the depot's that took its order") says nothing of the others: a reference to one of several of
+the concept that the rows hold is of that one, and is left as its writer has it (_another).
+2026-12-29: the depot the shipments went to, asked by its code and its name, was read by the code of
+the one that took the order beside the name of the one they went to, and no list of every depot
+could be made of a breakdown by two.
+
 A question may say the store of those rows more than once, one by the rule's column and one by
 the copy's: it is one store still, each read as the rule says ("the rentals by store", then "and
 of store 1 alone", its condition written on the copy's again; 2026-12-25: read half by the rule,
@@ -60,7 +68,7 @@ rows with one of some of them that reads those differently, unless the question 
 of those.
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -252,6 +260,8 @@ class _Asked:
         # the rule has read is not read by the other's again.
         own = [((r.table, r.column), r.concept) for r in self.rules]
         self.concepts = dict([*bound, *(x for x in own if x in bound)])
+        # How many columns of a table are of a concept: the depot a shipment leaves, and goes to.
+        self.holds = Counter((table, concept) for (table, _), concept in self.concepts.items())
 
     @cached_property
     def rulings(self) -> list[_Ruling]:
@@ -371,15 +381,25 @@ class _Ruling:
     def _left(self, ref: Reference, of: Measure | None, two: bool) -> bool:
         """Whether the rule leaves a reference as it is, of a question of `two` things or of one:
         the rule's own column by another relation it names, or by none where others lead there that
-        are not known to reach the same row; one of two things; and one the question names another
-        relation for (_named)."""
+        are not known to reach the same row; one of two things; one of several that the rows hold
+        themselves (_another); and one the question names another relation for (_named)."""
         rule = self.rule
         if (ref.table, ref.column) != (rule.table, rule.column):
+            if self._read(ref) == self.own:
+                return False
             two = two and not self._of_its_own(ref)
-            return self._read(ref) != self.own and (two or self._named(ref, of))
+            return two or self._another(ref) or self._named(ref, of)
         if tuple(ref.via) == rule.via:
             return False
         return bool(ref.via) or not self._unasked or (not two and self._named(ref, of))
+
+    def _another(self, ref: Reference) -> bool:
+        """Whether a reference is read by one of several columns of the rule's concept that the
+        rule's rows hold themselves: another of them than the rule is of."""
+        if (read := self._read(ref)) is None:
+            return False
+        table, _, way = read
+        return not way and self.asked.holds[table, self.rule.concept] > 1
 
     def moves[R: (Condition, Dimension)](self, ref: R, of: Measure | None) -> bool:
         """Whether the rule would read a reference to its concept by another relation than it is

@@ -24,10 +24,11 @@ from pydantic.json_schema import SkipJsonSchema
 
 from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from core.documents.evidence import DocumentEvidence
+from core.knowledge.chosen_dates import among_of, chosen_column
 from core.knowledge.forms import asked_in
 from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
 from core.knowledge.json_columns import with_field_columns
-from core.knowledge.labels import labelled, note_names, table_families
+from core.knowledge.labels import labelled, note_names, table_families, table_label
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
 from core.query import (
     asked_outputs,
@@ -35,6 +36,7 @@ from core.query import (
     empty_items,
     given_numbers,
     joined_text,
+    one_of_dates,
     other_date,
     own_limits,
     path_progress,
@@ -45,6 +47,7 @@ from core.query import (
     told_parts,
     uncounted_rows,
     whole_list,
+    whose_date,
     withheld_defaults,
 )
 from core.query import plan as plan_compiler
@@ -141,6 +144,7 @@ from core.query.paths_apart import repair as paths_apart_repair
 from core.query.per_subject import not_a_choice
 from core.query.period_calendar import calendar_asked, calendar_guessed
 from core.query.plan import binding
+from core.query.plan.chosen_dates import chosen_text, with_chosen_of
 from core.query.plan.crash import digest, unplanned_field
 from core.query.plan.errors import ResolveError
 from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
@@ -684,6 +688,10 @@ def _compiled(
             # Only the model's retry reads it, never the person (refusal and said stay).
             if hint := near(snapshot, str(params.get("metric", ""))):
                 told = f"{told}\n{hint}"
+        if error.code == "time.ambiguous" and (
+            hint := one_of_dates.offered(snapshot, spec, str(params.get("table", "")))
+        ):
+            told = f"{told}\n{hint}"
         return _Compile(
             told=told,
             said=public_message() if record_shape else error.text,
@@ -1521,6 +1529,13 @@ def _spec_path(
     # Whether one was for a column left on the nearest relationship where the same table is read
     # by a named one (paths_apart): once, whichever reading it was.
     apart_sent = False
+    # Whether one was for the date rows are counted by: left unsaid beside the one the period is
+    # named on (whose_date), or one of those its figures choose among (one_of_dates): once,
+    # whichever reading it was.
+    dates_sent = False
+    # And whether it was for the first of them: a number made of rows of two dates that still says
+    # neither is not answered as the one asked.
+    whose_told = False
     # Whether one was for days the question does not state (relative_days): once, whichever
     # reading it was.
     days_sent = False
@@ -1643,6 +1658,8 @@ def _spec_path(
             result.elapsed_ms["intent"] = result.elapsed_ms.get("intent", 0) + int(
                 (time.monotonic() - started) * 1000
             )
+        # What reads this one knows the dates it chooses among those a row holds (chosen_dates).
+        state = replace(state, snapshot=with_chosen_of(state.snapshot, authored.spec))
         if not authored.replayed:
             # A relationship its asker chose when this question asked which is not asked again.
             authored = replace(authored, spec=as_chosen(state.snapshot, authored.spec))
@@ -1903,7 +1920,9 @@ def _spec_path(
             if looked and not apart_sent
             else []
         )
-        sent = quotes_lost or undated or rates or held.correction or apart
+        dated = whose_date.own_dated(state.snapshot, spec) if looked and not dates_sent else None
+        one_of = one_of_dates.on_one_of(state.snapshot, spec) if looked and not dates_sent else []
+        sent = quotes_lost or undated or rates or held.correction or apart or dated or one_of
         if (checked or sent) and state.via_repair is None:
             # A condition the question states by a number that the spec holds nowhere, or
             # a number of the person's answer to what it asked back (told_parts): read once
@@ -1973,10 +1992,13 @@ def _spec_path(
                 or held_repair
                 or misbound
                 or apart
+                or dated
+                or one_of
             ):
                 log.info(
                     "spec.condition_dropped %s periods=%s told=%d mapping=%d unasked=%d "
-                    "untold=%d restricting=%d held=%d misbound=%d unkept=%d unmoved=%d apart=%d",
+                    "untold=%d restricting=%d held=%d misbound=%d unkept=%d unmoved=%d apart=%d "
+                    "dated=%d one_of=%d",
                     json.dumps(lost, ensure_ascii=False),
                     json.dumps(
                         [
@@ -1995,6 +2017,8 @@ def _spec_path(
                     len(edit_lost),
                     int(unmoved),
                     len(apart),
+                    int(dated is not None),
+                    len(one_of),
                 )
                 rules = state.snapshot._document_rules
                 repairs = [
@@ -2005,6 +2029,8 @@ def _spec_path(
                     *([held_repair] if held_repair else []),
                     *([binding.repair(misbound)] if misbound else []),
                     *([paths_apart_repair(state.snapshot, apart)] if apart else []),
+                    *([whose_date.repair(state.snapshot, spec, dated)] if dated else []),
+                    *([one_of_dates.repair(state.snapshot, one_of)] if one_of else []),
                     *([spec_edit.unkept_message(edit_lost)] if edit_lost else []),
                     *([spec_edit.UNMOVED] if unmoved else []),
                     *([told_parts.spec_mapping_repair(unsourced)] if unsourced else []),
@@ -2043,6 +2069,8 @@ def _spec_path(
                             ("held.unapplied", held_repair),
                             ("told.misbound", misbound),
                             ("path.unsaid", apart),
+                            (whose_date.WHOSE_DATE, dated),
+                            ("period.one_of_dates", one_of),
                             ("sent_back.unkept", edit_lost),
                             ("period.unstated", unmoved),
                             ("sent_back.mapping_unsourced", unsourced),
@@ -2067,6 +2095,8 @@ def _spec_path(
                 periods_sent = periods_sent or bool(undated)
                 asked_ends |= {end for _, end in undated.ends} if undated else set()
                 apart_sent = apart_sent or bool(apart)
+                dates_sent = dates_sent or dated is not None or bool(one_of)
+                whose_told = whose_told or dated is not None
                 sides_told += rates
                 sides_asked = authored if rates and len(repairs) == 1 else None
                 if rates or held.rows_told is not None:
@@ -2116,6 +2146,17 @@ def _spec_path(
                 update={"status": "not_answerable", "message": said, "spec": spec}
             )
             return refused, _fell("shape", said, shape=RULE_SHAPE, code=RULE_UNHELD)
+        if whose_told and (left := whose_date.in_one_number(state.snapshot, spec)):
+            # Told that a number of it is made of rows counted by two dates, its writer says
+            # neither: maybe another figure than the one asked, never answered as it. A later
+            # path, writing its own query, reads which the question or a document means.
+            said = asked_sentence(
+                "two_dates", options="", word=table_label(state.snapshot, left.table)
+            )
+            refused = result.model_copy(
+                update={"status": "not_answerable", "message": said, "spec": spec}
+            )
+            return refused, _fell(SENT_BACK, said, code=whose_date.WHOSE_DATE)
         if (
             not authored.replayed
             and state.via_repair is None
@@ -2171,9 +2212,8 @@ def _spec_path(
         # table's newest data of a 233-table project first, 22 s, 2026-11-28).
         no_data = not spec.answerable and (len(spec.parts) >= 2 or not spec.clarify)
         if fresh is not None and not no_data:
-            state = replace(
-                state, snapshot=_fresh_for_plan(fresh, hinted, spec, question, today, chosen)
-            )
+            now = _fresh_for_plan(fresh, hinted, spec, question, today, chosen)
+            state = replace(state, snapshot=with_chosen_of(now, spec))
         if state.via_repair is not None and not state.via_repair.still_valid(state.snapshot):
             return refused_via()
         if not authored.replayed:
@@ -2425,8 +2465,11 @@ def _spec_path(
                 return refused, None
             which = on_which_date(state.snapshot, spec)
             if which and not (missing_spent or authored.replayed or state.via_repair):
+                among = one_of_dates.offered(state.snapshot, spec)
                 again = replace(
-                    state.mend(attempt, spec, which, SENT_BACK, PERIOD_UNDATED),
+                    state.mend(
+                        attempt, spec, f"{which} {among}".rstrip(), SENT_BACK, PERIOD_UNDATED
+                    ),
                     readings=state.readings + 1,
                 )
                 if again.can_read(attempt + 1):
@@ -6541,15 +6584,27 @@ def _later_counter(
     return partial(_row_total, run_sql, tables[0], sql) if sql is not None else None
 
 
+@dataclass(frozen=True)
+class _DateStated:
+    """The date the QuerySpec path stated a period on: its table "database.table" and its name in
+    lower case, the names of those it is chosen among where it is no column of its own
+    (core.knowledge.chosen_dates), and its label."""
+
+    table: str
+    names: frozenset[str]
+    label: str
+
+
 def _periods_on(
     snapshot: KnowledgeSnapshot, first: Answer, question: str = "", today: date | None = None
-) -> tuple[tuple[StatedPeriod, ...], tuple[str, str, str] | None]:
+) -> tuple[tuple[StatedPeriod, ...], _DateStated | None]:
     """The periods a later path is told, each with the date column the QuerySpec path
-    stated the period on, and that column (its table "database.table" and its name, in
-    lower case; its label): a stated period with a
+    stated the period on, and that column: a stated period with a
     column is told too, its days and quote, so that every path holds that column. A
     month's last week the question names is told even when the QuerySpec path found no
     days (its spec not answerable): code's week, never the writer's (eval P case 2)."""
+    from core.query.asked_words import READER
+
     periods = first._periods
     if not periods and today is not None:
         periods = stated_periods(month_last_weeks(first.spec, today))
@@ -6560,20 +6615,25 @@ def _periods_on(
     table = next((t for t in snapshot.tables if t.id == on.table), None)
     if table is None:
         return periods, None
-    column = next((c for c in table.columns if c.name == on.column), None)
-    physical = f"{table.database}.{table.name}.{on.column}"
-    label = (column.label if column is not None else "") or on.column
+    of = f"{table.database}.{table.name}"
+    if (among := among_of(table, on.column)) is not None:
+        names, label = [c.name for c in among[1]], chosen_column(*among, READER.get()).label
+        physical = chosen_text(among[0], of)
+    else:
+        column = next((c for c in table.columns if c.name == on.column), None)
+        names, label = [on.column], (column.label if column is not None else "") or on.column
+        physical = f"{of}.{on.column}"
     told = tuple(replace(p, column=physical) for p in periods) or (
         StatedPeriod(said=period.quote or "", start=period.start, end=period.end, column=physical),
     )
-    return told, (f"{table.database}.{table.name}".lower(), on.column.lower(), label)
+    return told, _DateStated(of.lower(), frozenset(name.lower() for name in names), label)
 
 
 def _period_column_read(
     snapshot: KnowledgeSnapshot,
     got: PathAnswer,
     period: Any,
-    stated: tuple[str, str, str] | None,
+    stated: _DateStated | None,
 ) -> tuple[PathAnswer, str | None]:
     """`got` with the column its SQL holds to the period said (period.on, from the SQL
     that ran), and, when that is not the column stated, why (None when it is, or when
@@ -6600,11 +6660,13 @@ def _period_column_read(
         got = got.model_copy(update={"notes": [*got.notes, said]})
     if stated is None:
         return got, None
-    table, name, label = stated
-    elsewhere = {k for k in found if k[1] == name and k[0] not in ("", table)}
-    if (table, name) in found and not elsewhere and ("", name) not in found:
+    label = stated.label
+    named = {k for k in found if k[1] in stated.names}
+    elsewhere = {k for k in named if k[0] not in ("", stated.table)}
+    untold = {k for k in named if not k[0]}
+    if named >= {(stated.table, name) for name in stated.names} and not (elsewhere or untold):
         return got, None
-    if not elsewhere and ("", name) in found:
+    if untold and not elsewhere:
         # A column of that name the SQL does not tell the table of (lineage lost in a
         # derived table it cannot follow) is no confirmation of the stated one: another
         # table's created_at reads alike.

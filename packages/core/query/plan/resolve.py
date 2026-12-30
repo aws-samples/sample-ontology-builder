@@ -12,7 +12,7 @@ The shapes the plan does not compute yet are refused here, before anything is bo
 """
 
 import re
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import partial
@@ -22,6 +22,7 @@ from core.knowledge.labels import labelled, table_label
 from core.knowledge.model import (
     ColumnKnowledge,
     ConceptBinding,
+    JoinKnowledge,
     KnowledgeSnapshot,
     TableKnowledge,
 )
@@ -59,6 +60,7 @@ from core.query.plan.resolve_fields import (
     _period,
     _time_columns,
     _top_per_group,
+    dated_by,
     figure_kind,
     incomplete,
     of_its_group,
@@ -781,11 +783,18 @@ def _part_of(
     axis: Dimension | None,
 ) -> tuple[str, str | None]:
     """Where a figure is aggregated: its table, and along a trend the date it is bucketed
-    by: its metric's own date, else the trend's when of its table, else its own time."""
+    by: its metric's own date, else the trend's when of its table, else its own time. None of its
+    table's where its rows are dated by those they belong to (_counted_by): they are bucketed by
+    that date too, where the trend is of it."""
     if axis is None:
         return table_id, None
     if metric_time:
         return table_id, metric_time
+    on = spec.period.column if spec.period is not None else None
+    if on is not None and dated_by(snapshot, on) == table_id:
+        if (axis.table, axis.column) != (on.table, on.column):
+            raise Unsupported("plan.unplanned", field="period.column.via")
+        return table_id, None
     if axis.table == table_id:
         return table_id, axis.column
     table = _table(snapshot, table_id)
@@ -860,6 +869,7 @@ class _Found:
 
 def _said_of(
     snapshot: KnowledgeSnapshot,
+    level: QuerySpec | InnerQuery,
     part: str,
     counted: Collection[str],
     table: str,
@@ -874,7 +884,9 @@ def _said_of(
     (_onward). One from no counted table stays: read after their way to it, or refused
     (path.from_elsewhere). So does a definition's (`told`), of its own table's things whichever
     rows are counted, where these lead to them. Of one a person chose from another counted
-    table's rows, what is left from the first table these lead to is theirs."""
+    table's rows, what is left from the first table these lead to is theirs. One that goes by a
+    code the level reads beside it, which these rows reach too, is that code's: the name of what
+    it names (_by_its_code), unless they come to that very row without it (_one_row)."""
     named = [j for i in via for j in snapshot.joins if j.id == i]
     start = named[0].child_table if named and named[0].id == via[0] else None
     if start is None or start == part or start not in counted:
@@ -883,9 +895,73 @@ def _said_of(
         led = (k for k, j in enumerate(named) if relationships(snapshot, part, j.child_table))
         return via[next(led, len(via)) :]
     ways = relationships(snapshot, start, table)
-    if len(ways) == 1 and tuple(named) in ways[0]:
-        return ()
-    return _onward(snapshot, part, table, via)
+    apart = len(ways) != 1 or tuple(named) not in ways[0]
+    theirs = _onward(snapshot, part, table, via) if apart else ()
+    at = _by_its_code(snapshot, level, part, named) if len(named) == len(via) else None
+    if at is None or _one_row(snapshot, part, table, theirs, via[at:]):
+        return theirs
+    return via[at:]
+
+
+def _by_its_code(
+    snapshot: KnowledgeSnapshot,
+    level: QuerySpec | InnerQuery,
+    part: str,
+    named: Sequence[JoinKnowledge],
+) -> int | None:
+    """The last step of a path that goes by a column the level itself breaks its rows down by or
+    keeps them by, read so far as the path goes to it: where the rows of `part` reach that column
+    in one way, what the path leads to from there is of what they hold in it. None where it goes
+    by none."""
+    by = [d for d in level.dimensions if not (d.time_grain or d.rows_in or d.labels)]
+    read = [(d.table, d.column, tuple(d.via)) for d in by]
+    read += [(c.table, c.column, tuple(c.via)) for c in required(level.filters)]
+    for k in reversed(range(len(named))):
+        join, before = named[k], tuple(j.id for j in named[:k])
+        code = next((child for child, _ in join.pairs), None) if len(join.pairs) == 1 else None
+        held = any((join.child_table, code, way) in read for way in ((), before))
+        theirs = (
+            join.child_table == part or len(relationships(snapshot, part, join.child_table)) == 1
+        )
+        if held and theirs:
+            return k
+    return None
+
+
+def _one_row(snapshot: KnowledgeSnapshot, part: str, table: str, *paths: Sequence[str]) -> bool:
+    """Whether the rows of `part` come to one row of `table` by each of `paths`: by the same
+    columns, whatever rows on the way only pass them on (_hops). By a parcel and the kind of its
+    label, a label comes back to itself, and a scan that holds the parcel's number to the label
+    that has it."""
+    joins = {j.id: j for j in snapshot.joins}
+    found: list[set[tuple[_Hop, ...]]] = []
+    for path in paths:
+        start = joins[path[0]].child_table if path else table
+        ways = [((),)] if part == start else relationships(snapshot, part, start)
+        rest = [joins[i] for i in path]
+        found.append({_hops([*way, *rest]) for way in ways[0]} if len(ways) == 1 else set())
+    return bool(set.intersection(*found))
+
+
+# The table left and the one come to, by which columns of each, of the rows of which group.
+_Hop = tuple[str, str, frozenset[tuple[str, str]], tuple[tuple[str, str], ...]]
+
+
+def _hops(chain: Iterable[JoinKnowledge]) -> tuple[_Hop, ...]:
+    """The columns a chain of joins goes by. A row come to and left by the same columns is passed
+    over, as its own are the values of those it was come to by; so is the way back to a row."""
+    hops: list[_Hop] = []
+    for join in chain:
+        start, pairs = join.child_table, {*join.pairs}
+        if join.aligned_on:
+            pairs.add(join.aligned_on)
+        if hops and not hops[-1][3] and {c for c, _ in pairs} <= {p for _, p in hops[-1][2]}:
+            start, _, before, _ = hops.pop()
+            pairs = {(ours, theirs) for ours, at in before for on, theirs in pairs if at == on}
+        if start != join.parent_table or any(ours != theirs for ours, theirs in pairs):
+            of = tuple(sorted(join.parent_conditions))
+            hops.append((start, join.parent_table, frozenset(pairs), of))
+    return tuple(hops)
 
 
 def _onward(
@@ -910,6 +986,17 @@ def _onward(
     return ()
 
 
+def tables_counted(snapshot: KnowledgeSnapshot, level: QuerySpec | InnerQuery) -> list[str]:
+    """The tables whose rows the figures of a level count, those they are divided by with them."""
+    counted: list[str | None] = []
+    for m in level.measures:
+        metric = _metric(snapshot, m.metric) if m.metric else None
+        counted.append(metric.table if metric else m.table)
+        if (below := _denominator(snapshot, m, metric)) is not None:
+            counted.append(_metric(snapshot, below).table)
+    return [t for t in dict.fromkeys(counted) if t]
+
+
 def read_beside(
     snapshot: KnowledgeSnapshot,
     level: QuerySpec | InnerQuery,
@@ -921,16 +1008,10 @@ def read_beside(
     nothing of (_said_of) and which come to the column otherwise than by what is left of it. Not
     one a note tells of already (join.same_rows), nor of rows that are not asked for the column
     (_share_held_apart)."""
-    counted: list[str | None] = []
-    for m in level.measures:
-        metric = _metric(snapshot, m.metric) if m.metric else None
-        counted.append(metric.table if metric else m.table)
-        if (below := _denominator(snapshot, m, metric)) is not None:
-            counted.append(_metric(snapshot, below).table)
-    tables = [t for t in dict.fromkeys(counted) if t]
+    tables = tables_counted(snapshot, level)
     found = []
     for part in tables:
-        if _said_of(snapshot, part, tables, ref.table, ref.via, told):
+        if _said_of(snapshot, level, part, tables, ref.table, ref.via, told):
             continue
         if (
             isinstance(level, QuerySpec)
@@ -1192,12 +1273,15 @@ def _counted_by(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, table: str, counted: list[str]
 ) -> bool:
     """Whether a part's rows are counted by the date the period is named on. One of a table
-    that is counted too is that table's own, each other table counted by its own (D12): but a
-    table of no one date of its own (none, or several and none of them said), whose rows belong
-    to one of that table's in one way, by that row's, the only date said (definition table
-    period.parent). One of no counted table is every part's."""
+    that is counted too is that table's own, each other table counted by its own (D12): but the
+    rows a way to it is named from by that of the row each belongs to, and so those of a table of
+    no one date of its own (none, or several and none of them said) that belong to one of that
+    table's in one way, by the only date said (definition table period.parent). One of no counted
+    table is every part's."""
     on = spec.period.column if spec.period is not None else None
     if on is None or on.table == table or on.table not in counted:
+        return True
+    if dated_by(snapshot, on) == table:
         return True
     own, _ = time_of(spec, _table(snapshot, table), None)
     return own is None and len(relationships(snapshot, table, on.table)) == 1
@@ -1225,9 +1309,11 @@ def _part_spec(
     )
     dimensions = []
     followed: dict[SpecPath, OneOf] = {}
+    on = spec.period.column if spec.period is not None else None
+    theirs = on is not None and dated_by(snapshot, on) == table
 
     def found_in(of: str, column: str, via: Sequence[str], told: bool = False) -> _Found | None:
-        said = _said_of(snapshot, table, among, of, via, told)
+        said = _said_of(snapshot, spec, table, among, of, via, told)
         return _read_as(snapshot, table, of, column, said)
 
     def reached(found: _Found | None, what: str) -> _Found:
@@ -1277,6 +1363,10 @@ def _part_spec(
             column = d.column if d.table == table and not own_dated else along
             dimensions.append(d.model_copy(update={"table": table, "column": column}))
             continue
+        if timed and theirs and on is not None and (d.table, d.column) == (on.table, on.column):
+            # The bucket of the date its rows are counted by: of the row each belongs to.
+            dimensions.append(d.model_copy(update={"via": list(on.via)}))
+            continue
         found = reached(found_in(d.table, d.column, d.via), d.label)
         if found.one_of is not None:
             followed[f"dimensions[{i}]"] = found.one_of
@@ -1309,6 +1399,9 @@ def _part_spec(
     period: Period | RelativePeriod | None = moved or spec.period
     if period is not None and not _counted_by(snapshot, spec, table, counted):
         period = period.model_copy(update={"column": None})
+    elif period is not None and on is not None and on.via and on.table in counted and not theirs:
+        # The way named is said of another table's rows.
+        period = period.model_copy(update={"column": on.model_copy(update={"via": []})})
     asked = spec.model_copy(
         update={
             "measures": [f.measure for f in figures],
