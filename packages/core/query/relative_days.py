@@ -997,6 +997,47 @@ def told_lengths(notes: Sequence[Note]) -> list[str]:
     ]
 
 
+# A month said by itself, with no year and nothing else: 5월, 5月, May, in May.
+_MONTH_ALONE = re.compile(
+    rf"(?:0?(?P<number>\d{{1,2}})\s*[월月]"
+    rf"|(?:(?:in|for|of|during)\s+)?(?P<name>{'|'.join(calendar.month_name[1:])}))",
+    re.IGNORECASE,
+)
+
+
+def as_named(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    spec: QuerySpec,
+    today: date,
+    chosen: Sequence[str] = (),
+) -> QuerySpec:
+    """`spec` with a month the question says without its year ("May", "5월"), written as its days,
+    read as that month where those are the very days code finds for it: its writer read the year
+    code does, and naming the month again would change nothing of the answer (2026-12-31: of the
+    turns of the open business questions, one waited 37 seconds for it). Any other is as it was,
+    and is sent back: another year, days that are not the whole month, a month whose year is the
+    person's to say, and one beside another period of the question (unheld_periods)."""
+    period = spec.period
+    if period is None or spec.period_relative is not None or unheld_periods(question, spec):
+        return spec
+    said = _MONTH_ALONE.fullmatch((period.quote or "").strip())
+    if said is None or _quoted_at(period.quote or "", question) is None:
+        return spec
+    names = [name.casefold() for name in calendar.month_name]
+    month = int(said["number"]) if said["number"] else names.index(said["name"].casefold())
+    if month != period.start.month:
+        return spec
+    named = RelativePeriod(relative="named", month=month, column=period.column)
+    read = spec.model_copy(update={"period": None, "period_relative": named})
+    try:
+        found = resolved(snapshot, read, today, question, chosen)[0].period
+    except PeriodAsked:
+        return spec
+    same = found is not None and (found.start, found.end) == (period.start, period.end)
+    return read if same else spec
+
+
 def data_span(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[date | None, date] | None:
     """The first and newest days the tables its period is bounded by hold (the first unknown:
     None), measured; None when no newest day is known."""

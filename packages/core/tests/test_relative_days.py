@@ -20,6 +20,7 @@ from core.query.plan.periods import relative_days
 from core.query.previous_answer import PreviousAnswer, following
 from core.query.relative_days import (
     as_carried,
+    as_named,
     carried,
     carried_said,
     clock_of,
@@ -2040,6 +2041,92 @@ def test_a_relative_word_quoted_with_the_code_s_own_days_for_it_is_read_as_the_w
     )  # fmt: skip
     assert found.status == "answered" and len(model.calls) == 1
     assert found.spec.period == Period(start=D(2026, 9, 23), end=D(2026, 9, 23))
+
+
+ALL_JUNE = {"start": D(2026, 6, 1), "end": D(2026, 6, 30)}
+
+
+@pytest.mark.parametrize(
+    ("quote", "question"),
+    [
+        ("June", "Sales by country in June"),
+        ("in June", "Sales by country in June"),
+        ("6월", "6월 국가별 매출"),
+        ("6 월", "6월 국가별 매출"),
+        ("6月", "6月の国別売上"),
+        ("06월", "06월 국가별 매출"),
+    ],
+)
+def test_a_month_written_as_the_days_code_finds_for_it_is_that_month(quote, question):
+    """Its writer read the year code reads it in: naming the month again gives the same days, and
+    took one more call of the model."""
+    today = D(2026, 7, 29)
+    own = by_country(period=Period(**ALL_JUNE, quote=quote))
+    read = as_named(SNAPSHOT, question, own, today)
+    assert read.period is None and read.period_relative == RelativePeriod(relative="named", month=6)
+    model = Readings(own.model_dump(mode="json"))
+    found = answer(
+        question, SNAPSHOT, client=model, model_id="m",
+        run_sql=lambda *_: result_rows(), today=today,
+    )  # fmt: skip
+    assert found.status == "answered" and len(model.calls) == 1
+    assert (found.spec.period.start, found.spec.period.end) == (ALL_JUNE["start"], ALL_JUNE["end"])
+    # As where it was written by its name.
+    named = by_country(period_relative=RelativePeriod(relative="named", month=6))
+    again = answer(
+        question, SNAPSHOT, client=FakeModel(named.model_dump(mode="json")), model_id="m",
+        run_sql=lambda *_: result_rows(), today=today,
+    )  # fmt: skip
+    assert found.sql == again.sql and found.notes == again.notes
+
+
+def test_the_date_a_month_was_read_on_stays_with_it():
+    on = Period(**ALL_JUNE, quote="June", column={"table": "dw.sales", "column": "base_dt"})
+    read = as_named(SNAPSHOT, "Sales in June", by_country(period=on), D(2026, 7, 29))
+    assert read.period_relative.column == on.column
+
+
+@pytest.mark.parametrize(
+    ("period", "question"),
+    [
+        # The year before, as "last June" is: the days are not those code finds.
+        ({"start": D(2025, 6, 1), "end": D(2025, 6, 30), "quote": "June"}, "Sales last June"),
+        # Not the whole month, or more than it.
+        ({"start": D(2026, 6, 1), "end": D(2026, 6, 29), "quote": "June"}, "Sales in June"),
+        ({"start": D(2026, 6, 2), "end": D(2026, 6, 30), "quote": "June"}, "Sales in June"),
+        ({"start": D(2026, 4, 1), "end": D(2026, 6, 30), "quote": "April"}, "Sales April to June"),
+        ({**ALL_JUNE, "quote": "May"}, "Sales in May"),
+        ({**ALL_JUNE, "quote": "지난달"}, "지난달 국가별 매출"),
+        ({**ALL_JUNE, "quote": "2분기"}, "2분기 국가별 매출"),
+        ({**ALL_JUNE, "quote": "6월 첫 주"}, "6월 첫 주 국가별 매출"),
+        ({**ALL_JUNE, "quote": "June 2026 and May"}, "Sales in June 2026 and May"),
+        ({**ALL_JUNE, "quote": "June"}, "Sales by country"),
+        ({**ALL_JUNE, "quote": "13월"}, "13월 국가별 매출"),
+        (ALL_JUNE, "Sales in June"),
+    ],
+)
+def test_days_that_are_not_a_month_s_own_are_sent_back_as_before(period, question):
+    spec = by_country(period=Period(**period))
+    assert as_named(SNAPSHOT, question, spec, D(2026, 7, 29)) == spec
+
+
+def test_a_month_beside_another_period_of_the_question_is_sent_back_as_before():
+    listed = [Stated(kind="period", quote="June"), Stated(kind="period", quote="the week before")]
+    spec = by_country(period=Period(**ALL_JUNE, quote="June"), stated=listed)
+    question = "Sales in June and in the week before"
+    assert as_named(SNAPSHOT, question, spec, D(2026, 7, 29)) == spec
+    alone = spec.model_copy(update={"stated": listed[:1]})
+    assert as_named(SNAPSHOT, question, alone, D(2026, 7, 29)) != alone
+
+
+def test_a_month_of_several_years_of_the_data_is_the_person_s_to_say():
+    held = _held("2012-01-01", "2013-12-31")
+    spec = by_country(period=Period(start=D(2013, 7, 1), end=D(2013, 7, 31), quote="7월"))
+    assert as_named(held, "7월 국가별 매출", spec, D(2026, 10, 28)) == spec
+    # Said earlier in the conversation, it is the year that was said.
+    of_2013 = as_named(held, "7월 국가별 매출", spec, D(2026, 10, 28), ["year:2013"])
+    assert of_2013.period_relative == RelativePeriod(relative="named", month=7)
+    assert as_named(held, "7월 국가별 매출", spec, D(2026, 10, 28), ["year:2012"]) == spec
 
 
 def test_previous_month_uses_the_report_data_and_preserves_an_explicit_anchor():
