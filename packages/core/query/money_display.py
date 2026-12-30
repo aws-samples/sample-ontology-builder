@@ -13,6 +13,7 @@ from core.documents.evidence import DocumentEvidence, of_tables
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from core.knowledge.sql import is_number
 from core.query.exact_numbers import decimal_rounded
+from core.query.kept_units import carried
 from core.query.ratios import _guarded
 
 _USD = re.compile(r"(?:USD|US\s*dollars?|U\.S\.\s*dollars?|미국\s*달러|미화|米ドル)", re.I)
@@ -103,7 +104,9 @@ def usd_columns(
     columns: Sequence[str],
     evidence: Iterable[DocumentEvidence] = (),
 ) -> set[int]:
-    """Inspect the actual projections so counts and ratios beside money keep their own units."""
+    """Inspect the actual projections so counts and ratios beside money keep their own units. The
+    values of a column that is kept in another unit than its figures are given in are none of
+    them as they are (query/kept_units.py): 5000 cents are no $5,000."""
     amounts: dict[str, set[str]] = {}
     subjects = set()
     for rule in filter(of_tables, snapshot._document_rules):
@@ -126,11 +129,13 @@ def usd_columns(
             by_metric.setdefault((metric.table, metric.target_column), set()).add(
                 metric.aggregation
             )
+    in_another = carried(snapshot)
     for table in snapshot.tables:
         for column in table.columns:
             unit = (column.unit or "").strip()
             if (
                 not is_number(column.type)
+                or (table.id, column.name) in in_another
                 or (not subjects and not unit)
                 or column.role in {"identifier", "time", "code"}
             ):

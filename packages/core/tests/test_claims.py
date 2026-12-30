@@ -7,13 +7,15 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, by_country, result_rows
 from test_query_semantics import column, join, snapshot, table
 
 from core.analysis.athena import QueryResult
 from core.query.answer import answer
-from core.query.claims import held_to_sql, steps_taken
+from core.query.claims import held_to_sql, scale_factors, steps_taken
 from core.query.path import Path as LaterPath
 from core.query.path import PathAnswer
 from core.query.said import Said
@@ -276,6 +278,32 @@ def test_a_conversion_between_other_units_than_the_sql_s_is_kept():
         assert held_to_sql(kept, [], cents) == kept, kept
     cut = "センチをドルに換算していません。"
     assert held_to_sql(cut, [said("not_converted", cut, "100")], cents) == ""
+
+
+@pytest.mark.parametrize(
+    ("scaled", "factors"),
+    [
+        # As a plan writes a unit turned exactly: a hundredth of it is it over a hundred.
+        ("SUM(t.cents * CAST('0.01' AS DECIMAL(3, 2)))", {"0.01", "100"}),
+        ("SUM(t.cents * CAST('0.001' AS DECIMAL(4, 3)))", {"0.001", "1000"}),
+        ("SUM(t.cents) * 0.01", {"0.01", "100"}),
+        ("SUM(t.packs * CAST('500' AS DECIMAL(3, 0)))", {"500"}),
+        ("SUM(t.cents) * 0.3", {"0.3"}),
+        ("SUM(t.cents) / CAST(100 AS DOUBLE)", {"100"}),
+        # A text that is no number a plan writes, and a value that is no part of one.
+        ("SUM(t.cents * CAST('0.01' AS VARCHAR))", set()),
+        ("SUM(t.cents * t.rate)", set()),
+        ("SUM(t.cents)", set()),
+    ],
+)
+def test_the_numbers_a_value_is_scaled_by_are_read_as_a_plan_writes_them(
+    scaled: str, factors: set[str]
+):
+    sql = f"SELECT {scaled} AS x FROM shop.invoice t"
+    assert scale_factors(sql) == factors
+    denied = "It was not converted to dollars."
+    kept = held_to_sql(denied, [said("not_converted", denied, "100")], sql)
+    assert kept == ("" if "100" in factors else denied)
 
 
 SCORED = table(

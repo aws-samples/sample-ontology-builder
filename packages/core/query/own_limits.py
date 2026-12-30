@@ -35,6 +35,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.query.document_held import document_id
 from core.query.document_statements import said
 from core.query.held import HeldDefinition, held_in, word_key
+from core.query.kept_units import given_forms
 from core.query.notes import Note
 from core.query.plan.expression import exact
 from core.query.plan.held import (
@@ -186,8 +187,14 @@ def _by_own(
     def set_by_them(part: _Part) -> bool:
         """Whether something of it is what the person said, and nothing of it no one's."""
         named = {value for value in part.values if said(value, texts)}
-        whose = part.numbers <= theirs | numbers and part.values <= named | values
-        return whose and bool(part.numbers & theirs or named)
+        # (A number of a column kept in another unit, as they would say it: 500, for 50000 cents.)
+        own = {
+            n
+            for n in part.numbers
+            if theirs & {n, *map(Decimal, given_forms(snapshot, part.reads, n))}
+        }
+        whose = part.numbers <= own | numbers and part.values <= named | values
+        return whose and bool(own or named)
 
     return bool(others) and all(map(set_by_them, others))
 
