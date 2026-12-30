@@ -233,6 +233,97 @@ def test_figures_that_are_neither_of_the_table_the_code_is_of_are_read_by_it_as_
     assert len(told(known, spec)) == 1
 
 
+LABELS = table(
+    "mail.labels",
+    [column(c, "string", "identifier") for c in ("label_id", "parcel_id", "kind", "was_on")],
+    key_columns=["label_id"],
+    key_verified=True,
+    unique_sets=[["parcel_id"]],
+)
+ON_PARCEL = way("on-parcel", LABELS, PARCELS, "parcel_id", "parcel_id")
+LABELLED = way("labelled", PARCELS, LABELS, "parcel_id", "parcel_id")
+LABEL_COUNT = {"table": LABELS.id, "aggregation": "count", "label": "labels"}
+# k1's and k3's, one of a parcel no row holds and one of none.
+PRINTED = [
+    ("l1", "k1", "fragile", "k3"),
+    ("l3", "k3", "plain", "k1"),
+    ("l8", "k8", "fragile", "k2"),
+    ("l0", None, "plain", None),
+]
+STUCK = {**DATA, LABELS.id: PRINTED}
+PARCEL, KIND = by("parcel_id", of=PARCELS), by("kind", "labelled", of=LABELS)
+
+
+def labelled(*joins):
+    return snapshot([PARCELS, PEOPLE, OFFICES, SCANS, CALLS, LABELS], [*joins])
+
+
+def test_a_row_the_way_comes_back_to_is_of_its_own_value():
+    """By a parcel and the kind of its label, the labels counted: each is of the kind it is itself,
+    those of a parcel no row holds too (2026-12-30: read again by the parcel, they were of none)."""
+    known = labelled(ON_PARCEL, LABELLED)
+    spec = asked(SENT_COUNT, LABEL_COUNT, dimensions=[PARCEL, KIND])
+    assert [r for r in answered(known, spec, STUCK) if r[3]] == [
+        ("k1", "fragile", 1, 1),
+        ("k3", "plain", 1, 1),
+        (None, "fragile", 0, 1),
+        (None, "plain", 0, 1),
+    ]
+    fragile = {"table": LABELS.id, "column": "kind", "op": "=", "value": "fragile"}
+    kept = asked(
+        SENT_COUNT, LABEL_COUNT, dimensions=[PARCEL], filters=[{**fragile, "via": ["labelled"]}]
+    )
+    assert answered(known, kept, STUCK) == [("k1", 1, 1), (None, 0, 1)]
+
+
+def test_so_is_one_it_comes_back_to_by_several_joins():
+    """By the parcel a scan is of and the kind of that parcel's label: a label comes to the scan by
+    way of its parcel, and back to itself the same way."""
+    last = way("last", PARCELS, SCANS, "parcel_id", "parcel_id")
+    known = labelled(OF_PARCEL, last, ON_PARCEL, LABELLED)
+    one_each = [("s1", "k1", None, None), ("s3", "k3", None, None), ("s7", "k7", None, None)]
+    data = {**STUCK, SCANS.id: one_each}
+    dims = [by("parcel_id", of=SCANS), by("kind", "of-parcel", "labelled", of=LABELS)]
+    spec = asked(SCANNED, LABEL_COUNT, dimensions=dims)
+    assert answered(known, spec, data) == [
+        ("k1", "fragile", 1, 1),
+        ("k3", "plain", 1, 1),
+        ("k7", None, 1, 0),
+        (None, "fragile", 0, 1),
+        (None, "plain", 0, 1),
+    ]
+
+
+def test_rows_that_hold_the_code_themselves_are_of_what_it_names_for_them():
+    """A scan holds the number of its parcel, and by it finds the parcel's label itself: it is of
+    that kind though no row holds the parcel. Where it names another label as well, which of the
+    two is its kind only the parcel says."""
+    direct = way("direct", SCANS, LABELS, "parcel_id", "parcel_id")
+    seen = [*DATA[SCANS.id], ("s8", "k8", None, None)]
+    known = labelled(OF_PARCEL, ON_PARCEL, LABELLED, direct)
+    spec = asked(SENT_COUNT, SCANNED, dimensions=[PARCEL, KIND])
+    found = answered(known, spec, {**STUCK, SCANS.id: seen})
+    assert [r for r in found if r[1]] == [
+        ("k1", "fragile", 1, 2),
+        ("k3", "plain", 1, 1),
+        (None, "fragile", 0, 1),
+    ]
+    before = way("before", SCANS, LABELS, "before", "was_on")
+    known = labelled(OF_PARCEL, ON_PARCEL, LABELLED, direct, before)
+    found = answered(known, spec, {**STUCK, SCANS.id: seen})
+    assert [r for r in found if r[1]] == [("k1", "fragile", 1, 2), ("k3", "plain", 1, 1)]
+
+
+def test_a_way_that_goes_on_by_a_relationship_there_is_not_is_none():
+    known = labelled(ON_PARCEL, LABELLED)
+    kind = by("kind", "labelled", "gone", of=LABELS)
+    spec = asked(SENT_COUNT, LABEL_COUNT, dimensions=[PARCEL, kind])
+    with pytest.raises(PlanRefusal) as error:
+        compile_plan(known, spec, today_is=T)
+    assert error.value.code == "path.invalid"
+    assert differ(known, spec, STUCK).kind == "refused_both"
+
+
 def test_every_person_is_shown_by_their_code_and_their_grade():
     known = post(SENT, OF_PARCEL, BY_PERSON)
     data = {**DATA, PEOPLE.id: [*DATA[PEOPLE.id], ("p4", "plain", None)]}

@@ -7373,6 +7373,7 @@ ACROSS_KINDS = (
     "dates",
     "refused",
     "by_code",
+    "by_key",
 )
 _ACROSS_REFUSED = ("unreachable", "case_elsewhere", "several_ways", "no_way", "grain", "as_figure")
 BUYER, GIVEN = "pay.buyer", "pay.given"
@@ -7728,6 +7729,103 @@ def _by_code(c: Chooser) -> Example:
     return Example(w, QuerySpec(answerable=True, **asked), feats)
 
 
+SLIPS, BOXES = "o.slips", "o.boxes"
+_SAID_OF_A_HEAD = {SLIPS: ("method", ["cash", "card"]), BOXES: ("size", ["big", "small"])}
+
+
+def _by_key(c: Chooser) -> Example:
+    """Figures of tables that hold one row of each head, its slip and its box, beside the heads'
+    and the lines': by the head's id as one of them holds it, and by what a slip or a box says of
+    the head, a way named to it. Some of the rows counted are that slip or box themselves, or hold
+    the id it is found by; some are of a head no row holds, or of none; and a box may name another
+    slip besides its head's. No rule leaves rows out: of tables joined key to key it is a matter of
+    its own (D3)."""
+    w = lines_world(c)
+    plain = [
+        t.model_copy(
+            update={
+                "columns": [x.model_copy(update={"excludes_rows_when": None}) for x in t.columns]
+            }
+        )
+        for t in w.snapshot.tables
+    ]
+    w.snapshot = w.snapshot.model_copy(update={"tables": plain})
+    w.features -= {"rule", "inherited_rule"}
+    heads = [*(r[0] for r in w.rows[HEADS]), "h8", "h9"]
+    more, short = [], {HEADS: "heads", LINES: "lines"}
+    for t, (said, values) in _SAID_OF_A_HEAD.items():
+        short[t] = t.removeprefix("o.")
+        of = [*c.subset(heads, 1, len(heads)), *[None] * c.int(0, 2)]
+        w.rows[t] = [
+            (f"{said[0]}{i}", head, c.pick([*values, None]), c.pick([1, 2, 5, None]))
+            for i, head in enumerate(of)
+        ]
+        columns = [
+            _col("id", "string", "identifier"),
+            _col("head_id", "string", "identifier"),
+            _col(said, "string", "code"),
+            _col("amount", "bigint", "measure"),
+        ]
+        keys = {"key_columns": ["id"], "key_verified": True, "unique_sets": [["head_id"]]}
+        more.append(_table(t, columns, **keys))
+    joins, ways = [*w.snapshot.joins], {(LINES, HEADS): w.snapshot.joins[0].id}
+    drawn = [(HEADS, SLIPS, 0.9), (SLIPS, HEADS, 0.9), (HEADS, BOXES, 0.8), (BOXES, HEADS, 0.8)]
+    drawn += [(BOXES, SLIPS, 0.4), (SLIPS, BOXES, 0.3), (LINES, SLIPS, 0.3)]
+    for child, parent, often in drawn:
+        if c.chance(often):
+            ways[child, parent] = f"{short[child]}.{short[parent]}"
+            join = _join(child, parent, [("head_id", "head_id")], False)
+            joins.append(join.model_copy(update={"id": ways[child, parent]}))
+    if c.chance(0.35):
+        others = [*(r[0] for r in w.rows[SLIPS]), "m9", None]
+        w.rows[BOXES] = [(*r, c.pick(others)) for r in w.rows[BOXES]]
+        columns = [*more[1].columns, _col("other_slip", "string", "identifier")]
+        more[1] = more[1].model_copy(update={"columns": columns})
+        other = _join(BOXES, SLIPS, [("other_slip", "id")], False)
+        joins.append(other.model_copy(update={"id": "boxes.other"}))
+        w.features.add("across.by_key.other_slip")
+    tables = [*w.snapshot.tables, *more]
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables, "joins": joins})
+    figures = {
+        HEADS: Measure(table=HEADS, aggregation="count", label="주문"),
+        LINES: _line_figure(c).model_copy(update={"filters": []}),
+    }
+    for t, label in ((SLIPS, "전표"), (BOXES, "상자")):
+        made = (
+            {"aggregation": "count"}
+            if c.chance(0.4)
+            else {"aggregation": "sum", "column": "amount"}
+        )
+        figures[t] = Measure(table=t, label=label, **made)
+    counted = c.pick(
+        [
+            (HEADS, SLIPS),
+            (HEADS, BOXES),
+            (HEADS, SLIPS, BOXES),
+            (HEADS, LINES),
+            (LINES, SLIPS),
+            (BOXES, SLIPS),
+        ]
+    )
+    goal = c.pick([SLIPS, SLIPS, BOXES])
+    begun = c.pick([t for t in counted if t != goal])
+    on = [(LINES, HEADS), (HEADS, goal)] if begun == LINES else [(begun, goal)]
+    said, values = _SAID_OF_A_HEAD[goal]
+    told = {"table": goal, "column": said, "via": [ways[x] for x in on if x in ways]}
+    code = {"table": HEADS if begun == LINES else begun, "column": "head_id"}
+    dims = [Dimension(**told, label="종류")] if c.chance(0.7) else []
+    filters = [] if dims and c.chance(0.7) else [Condition(**told, op="=", value=c.pick(values))]
+    where = c.pick(["by", "by", "by", "kept", "none"])
+    if where == "by":
+        dims.insert(c.int(0, len(dims)), Dimension(**code, label="주문 번호"))
+    elif where == "kept":
+        filters.append(Condition(**code, op="in", value=["h1", "h2", "h9"]))
+    measures = [figures[t] for t in (counted if c.chance(0.6) else counted[::-1])]
+    asked = {"measures": measures, "dimensions": dims, "filters": filters}
+    feats = w.features | {"across.by_key", f"across.by_key.{where}"}
+    return Example(w, QuerySpec(answerable=True, **asked), feats)
+
+
 def _across_refused(c: Chooser, why: str) -> Example:
     """What figures of several tables may not be asked: a column one of them has no way to, a
     way none of them starts, one of several not named, and what no question may be."""
@@ -7775,6 +7873,8 @@ def across_example(c: Chooser, kind: str | None = None) -> Example:
         return _ways_beside(c)
     if kind == "by_code":
         return _by_code(c)
+    if kind == "by_key":
+        return _by_key(c)
     if kind == "refused":
         return _across_refused(c, c.pick(_ACROSS_REFUSED))
     if kind in ("via", "via_inner"):

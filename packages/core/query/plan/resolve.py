@@ -12,7 +12,7 @@ The shapes the plan does not compute yet are refused here, before anything is bo
 """
 
 import re
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import partial
@@ -886,7 +886,7 @@ def _said_of(
     rows are counted, where these lead to them. Of one a person chose from another counted
     table's rows, what is left from the first table these lead to is theirs. One that goes by a
     code the level reads beside it, which these rows reach too, is that code's: the name of what
-    it names (_by_its_code)."""
+    it names (_by_its_code), unless they come to that very row without it (_one_row)."""
     named = [j for i in via for j in snapshot.joins if j.id == i]
     start = named[0].child_table if named and named[0].id == via[0] else None
     if start is None or start == part or start not in counted:
@@ -894,12 +894,13 @@ def _said_of(
     if told:
         led = (k for k, j in enumerate(named) if relationships(snapshot, part, j.child_table))
         return via[next(led, len(via)) :]
-    if (at := _by_its_code(snapshot, level, part, named)) is not None:
-        return via[at:]
     ways = relationships(snapshot, start, table)
-    if len(ways) == 1 and tuple(named) in ways[0]:
-        return ()
-    return _onward(snapshot, part, table, via)
+    apart = len(ways) != 1 or tuple(named) not in ways[0]
+    theirs = _onward(snapshot, part, table, via) if apart else ()
+    at = _by_its_code(snapshot, level, part, named) if len(named) == len(via) else None
+    if at is None or _one_row(snapshot, part, table, theirs, via[at:]):
+        return theirs
+    return via[at:]
 
 
 def _by_its_code(
@@ -925,6 +926,42 @@ def _by_its_code(
         if held and theirs:
             return k
     return None
+
+
+def _one_row(snapshot: KnowledgeSnapshot, part: str, table: str, *paths: Sequence[str]) -> bool:
+    """Whether the rows of `part` come to one row of `table` by each of `paths`: by the same
+    columns, whatever rows on the way only pass them on (_hops). By a parcel and the kind of its
+    label, a label comes back to itself, and a scan that holds the parcel's number to the label
+    that has it."""
+    joins = {j.id: j for j in snapshot.joins}
+    found: list[set[tuple[_Hop, ...]]] = []
+    for path in paths:
+        start = joins[path[0]].child_table if path else table
+        ways = [((),)] if part == start else relationships(snapshot, part, start)
+        rest = [joins[i] for i in path]
+        found.append({_hops([*way, *rest]) for way in ways[0]} if len(ways) == 1 else set())
+    return bool(set.intersection(*found))
+
+
+# The table left and the one come to, by which columns of each, of the rows of which group.
+_Hop = tuple[str, str, frozenset[tuple[str, str]], tuple[tuple[str, str], ...]]
+
+
+def _hops(chain: Iterable[JoinKnowledge]) -> tuple[_Hop, ...]:
+    """The columns a chain of joins goes by. A row come to and left by the same columns is passed
+    over, as its own are the values of those it was come to by; so is the way back to a row."""
+    hops: list[_Hop] = []
+    for join in chain:
+        start, pairs = join.child_table, {*join.pairs}
+        if join.aligned_on:
+            pairs.add(join.aligned_on)
+        if hops and not hops[-1][3] and {c for c, _ in pairs} <= {p for _, p in hops[-1][2]}:
+            start, _, before, _ = hops.pop()
+            pairs = {(ours, theirs) for ours, at in before for on, theirs in pairs if at == on}
+        if start != join.parent_table or any(ours != theirs for ours, theirs in pairs):
+            of = tuple(sorted(join.parent_conditions))
+            hops.append((start, join.parent_table, frozenset(pairs), of))
+    return tuple(hops)
 
 
 def _onward(

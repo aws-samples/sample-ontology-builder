@@ -634,7 +634,10 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # breaks its rows down by, or keeps them by, says of these what that code says of them, where one
 # relationship leads them to it: the depot that took an order, by its code and by its name, is of a
 # shipment the depot that took its order, wherever the shipment goes. What is left of the way from
-# there is theirs. A way from a table no figure counts comes after the one relationship the rows
+# there is theirs. It says nothing new of rows that come to the same row of the column's table
+# without it, by the same values: their own row (by an order and the kind of its receipt, a receipt
+# of an order no row holds is still of its own kind), or the one a code of theirs names that is that
+# code already. A way from a table no figure counts comes after the one relationship the rows
 # have to that table (definition table path.from_elsewhere): the branch of a customer is, of an
 # order, its customer's branch. It is refused as ambiguous where they have several, and as no
 # row's where they have none. So does each way of a definition placed (held), which is of its own
@@ -3680,8 +3683,24 @@ def said_via(
         )
         and _of_one(data, table_id, at)
     ]
-    if by_code:
-        return named[by_code[-1] :]
+    plain = _as_named(data, table_id, named, on, goal, start)
+    if by_code and None not in on:
+        left = named[by_code[-1] :]
+        if not _rows_led_to(data, table_id, goal, left) & _rows_led_to(data, table_id, goal, plain):
+            return left
+    return plain
+
+
+def _as_named(
+    data: Data,
+    table_id: str,
+    named: tuple[str, ...],
+    on: list[str | None],
+    goal: str | None,
+    start: str,
+) -> tuple[str, ...]:
+    """D57: a way named from another table's rows as it is said of those of `table_id`, whatever
+    code it goes by."""
     if goal is None or named in [ids for ids, _ in _of_one(data, start, goal)]:
         return ()
     for k, at in enumerate(on):
@@ -3693,6 +3712,34 @@ def said_via(
         if at and any(goal not in passed for _, passed in _of_one(data, table_id, at)):
             return named[k:]
     return ()
+
+
+# A row by the table it is of, what it is found by (its column, and the row and the column that
+# holds the same value first) and the group of codes it is one of; the counted row by nothing.
+Found = tuple[str, frozenset, tuple]
+
+
+def _rows_led_to(data: Data, table_id: str, goal: str | None, way: tuple[str, ...]) -> set[Found]:
+    """D57: the row of `goal` that a row of `table_id` is led to by `way`, named from a table it
+    has one relationship to, or by the one it has to `goal` where the way is empty: one for each
+    chain that is that relationship. A row found by the values of its own columns is itself."""
+    joins = {j.id: j for j in data.snapshot.joins}
+    first = joins[way[0]].child_table if way else goal
+    led = set()
+    for ids, _ in _of_one(data, table_id, first) if first else []:
+        row: Found = (table_id, frozenset(), ())
+        for j in (joins[i] for i in (*ids, *way)):
+            held = dict(row[1])
+            pairs = [*j.pairs, *([j.aligned_on] if j.aligned_on else [])]
+            by = {to: held.get(column, (row, column)) for column, to in pairs}
+            whose = {at for at, _ in by.values()}
+            itself = len(whose) == 1 and all(column == to for to, (_, column) in by.items())
+            if itself and next(iter(whose))[0] == j.parent_table:
+                row = whose.pop()
+            else:
+                row = (j.parent_table, frozenset(by.items()), tuple(sorted(j.parent_conditions)))
+        led.add(row)
+    return led
 
 
 def _codes_read(dims: Iterable[Dimension], filters: Iterable[Written]) -> list[Ref]:
