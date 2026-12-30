@@ -369,6 +369,11 @@ def outer(how: Any = "avg", column: str = "m0", **more: Any) -> Measure:
                 dimensions=[by(TILL, "store_id")],
             ),
         ),
+        # A breakdown of the question within it, whose values the one over it reads as numbers.
+        asked(
+            *(outer(how, "d0") for how in ("max", "sum", "avg")),
+            over=InnerQuery(measures=[count(TILL)], dimensions=[by(TILL, "taken")]),
+        ),
         asked(TAKEN.model_copy(update={"rows_in": [], "filters": [RETURNED]}), TAKEN),
     ],
 )
@@ -882,20 +887,62 @@ def test_what_looks_for_the_questions_number_finds_it_in_the_unit_it_is_kept_in(
 # ---- in a plan -----------------------------------------------------------------------------------
 
 
-def test_the_shapes_the_code_never_writes_are_no_plans():
-    turn = GivenIn(columns=[GivenColumn(table=TILL, column="taken")], op="/", by=100)
-    for m in (
-        total(TILL, "taken", "count"),
-        TIPS,
-        Measure(table=TILL, aggregation="list", column="taken", label="each"),
-    ):
-        with pytest.raises(PlanRefusal):
-            compile_plan(IN_CENTS, asked(m.model_copy(update={"given_in": [turn]})))
-    with pytest.raises(PlanRefusal):
-        compile_plan(IN_CENTS, asked(TAKEN.model_copy(update={"given_in": [turn, turn]})))
-    grouped = by(TILL, "tip", given_in=turn)
-    with pytest.raises(PlanRefusal):
-        compile_plan(IN_CENTS, asked(count(TILL), dimensions=[grouped]))
+def turn(*names: str) -> GivenIn:
+    return GivenIn(columns=[GivenColumn(table=TILL, column=n) for n in names], op="/", by=100)
+
+
+@pytest.mark.parametrize(
+    "m, given",
+    [
+        (count(TILL), [turn("taken")]),
+        (total(TILL, "taken", "count"), [turn("taken")]),
+        (total(TILL, "taken", "count_distinct"), [turn("taken")]),
+        (Measure(table=TILL, aggregation="list", column="taken", label="x"), [turn("taken")]),
+        (TIPS, [turn("taken")]),
+        (TAKEN, [turn("taken"), turn("taken")]),
+        (total(TILL, "state", "max"), [turn("state")]),
+    ],
+)
+def test_a_figure_that_makes_no_number_of_the_column_is_given_in_no_unit(m: Measure, given: Any):
+    """The code writes none of these: it is refused, never computed as if nothing was said."""
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(IN_CENTS, asked(m.model_copy(update={"given_in": given})))
+    assert (refused.value.code, refused.value.params) == (
+        "plan.unplanned",
+        {"field": "measures[0].given_in"},
+    )
+
+
+@pytest.mark.parametrize(
+    "d, code",
+    [
+        (by(TILL, "tip", given_in=turn("taken")), "plan.unplanned"),
+        (by(TILL, "taken", given_in=turn("taken", "tip")), "plan.unplanned"),
+        (by(TILL, "taken", fill=True, given_in=turn("taken")), "plan.unplanned"),
+        (by(TILL, "day", time_grain="month", given_in=turn("day")), "plan.unplanned"),
+        (by(TILL, "state", given_in=turn("state")), "dimension.bins"),
+        (by(TILL, "taken", bins=[], given_in=turn("taken")), "dimension.bins"),
+    ],
+)
+def test_a_breakdown_by_no_number_of_its_own_is_given_in_no_unit(d: Dimension, code: str):
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(IN_CENTS, asked(count(TILL), dimensions=[d]))
+    assert refused.value.code == code
+    if code == "plan.unplanned":
+        assert refused.value.params == {"field": "dimensions[0].given_in"}
+
+
+def test_a_median_past_what_a_decimal_holds_once_it_is_turned_is_refused():
+    """Two middle values halved take a digit more than the thirty-eight their product has."""
+    fine, product = shop("decimal(20,17)"), op("*", col("taken"), col("tip"))
+    of_both = {"given_in": [turn("taken", "tip")]}
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(fine, asked(made(product, "median").model_copy(update=of_both)))
+    assert refused.value.code == "expression.too_precise"
+    assert refused.value.params == {"measure": "made", "scale": "39"}
+    # As it is kept its median is one, and so is their sum in the other unit.
+    compile_plan(fine, asked(made(product, "median")))
+    compile_plan(fine, asked(made(product).model_copy(update=of_both)))
 
 
 def test_a_model_writes_none_of_it():
