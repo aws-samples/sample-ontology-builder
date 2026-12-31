@@ -117,18 +117,15 @@ def _theirs(c: Written, told: bool, holds: Callable[[Named, bool], bool]) -> boo
     the drivers of a claim over a limit, or in good standing, are not those of such a claim."""
     if isinstance(c, ConditionTree) and c.all_of:
         return all(_theirs(x, told, holds) for x in c.all_of)
-    if isinstance(c, ConditionTree) and (c.any_of or c.none_of):
+    if isinstance(c, ConditionTree) and c.items:
         return not any(all(holds(n, told) for n in named_in(x)) for x in _alternatives(c))
     return True
 
 
-def _alternatives(c: ConditionTree) -> list[Written]:
+def _alternatives(c: Written) -> list[Written]:
     """The conditions at the leaves of a choice, each as one written alone."""
-    found: list[Written] = []
-    for x in (*c.all_of, *c.any_of, *c.none_of):
-        nested = isinstance(x, ConditionTree) and (x.all_of or x.any_of or x.none_of)
-        found += _alternatives(x) if isinstance(x, ConditionTree) and nested else [x]
-    return found
+    inner = c.items if isinstance(c, ConditionTree) else []
+    return [leaf for x in inner for leaf in _alternatives(x)] or [c]
 
 
 def with_belonging(

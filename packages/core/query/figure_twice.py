@@ -32,12 +32,12 @@ def pairs(
     """The labels of each two figures of `spec` made in one way, which come to the same in every
     one of its rows (its figures their last columns), in the order they are written in."""
     width = len(spec.measures)
-    if width < 2 or not rows or any(len(row) < width for row in rows):
+    if not rows or any(len(row) < width for row in rows):
         return []
     defined = [(use.at, use.term.term, use.out) for use in uses(snapshot, spec)]
     made = [
         (
-            m.model_dump(mode="json", exclude=_SAID),
+            m.model_dump(exclude=_SAID),
             sorted((term, out) for at, term, out in defined if at == ("outer", i)),
         )
         for i, m in enumerate(spec.measures)

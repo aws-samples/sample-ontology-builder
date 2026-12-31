@@ -71,7 +71,7 @@ def test_figures_made_in_two_ways_are_none_even_where_their_numbers_are_the_same
 
 
 def test_nor_is_a_pair_told_where_no_row_shows_it():
-    assert found(LOST, []) == found(LOST, [["1990.0"]]) == []
+    assert found(LOST, []) == found(LOST, [*SAME, ["1990.0"]]) == []
     assert found(spec(labour("a"))) == []
     # Rows that tell them apart after all: the spec does not say everything they are made by.
     assert found(LOST, [["hull", "1", "1"], ["mast", "1", "2"]]) == []
@@ -92,6 +92,8 @@ def test_a_concept_a_person_defined_tells_two_figures_apart():
 
     assert of(one, two) == of(one, whole) == of(two, whole) == []
     assert of(one, one | {"label": "feature"}) == [("long", "feature")]
+    dear = count | {"label": "dear", "used_terms": ["프리미엄 영화"]}
+    assert of(one, dear) == []
     # A word that is no concept of theirs is no condition.
     assert of(one | {"used_terms": ["긴 것"]}, whole) == [("long", "all")]
 

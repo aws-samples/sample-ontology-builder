@@ -10,7 +10,9 @@ import pytest
 
 from core.knowledge.model import TermKnowledge, TermRef
 from core.query.plan import PlanRefusal, compile_plan
-from core.query.spec import QuerySpec
+from core.query.plan.belonging import Belonging, belonging
+from core.query.plan.resolve import resolve
+from core.query.spec import Condition, ConditionTree, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from oracle.engine import differ
@@ -105,11 +107,15 @@ def answered(asked: QuerySpec, known=KNOWN, rows=ROWS) -> list[tuple]:
     return [tuple(_plain(v) for v in r) for r in _ran(loaded(known, rows), compiled.sql)]
 
 
-def refused(asked: QuerySpec, known=KNOWN, rows=ROWS) -> str:
+def not_answered(asked: QuerySpec, known=KNOWN, rows=ROWS) -> PlanRefusal:
     with pytest.raises(PlanRefusal) as caught:
         compile_plan(known, asked, today_is=date(2026, 12, 3))
     assert differ(known, asked, rows).kind in {"uncovered", "refused", "both_refused"}
-    return caught.value.code
+    return caught.value
+
+
+def refused(asked: QuerySpec, known=KNOWN, rows=ROWS) -> str:
+    return not_answered(asked, known, rows).code
 
 
 def compared(left: dict, op: str, value: float) -> dict:
@@ -160,6 +166,32 @@ def test_by_what_the_donors_are():
     assert answered(whole) == [(1, 1)]
 
 
+def test_what_no_counted_table_holds_is_asked_of_the_rows_that_belong_to_each():
+    """The donors and the clubs they are of: a gift is of a club by its donor."""
+    clubs = table(
+        "m.clubs",
+        [column("code", "varchar", "identifier"), column("town", "varchar", "attribute")],
+        role="dimension",
+        key_columns=["code"],
+        key_verified=True,
+        label="clubs",
+    )
+    of_club = column("club", "varchar", "identifier")
+    [donors] = [t for t in TABLES if t.id == DONORS]
+    donors = donors.model_copy(update={"columns": [*donors.columns, of_club]})
+    known = snapshot(
+        [donors, *(t for t in TABLES if t.id != DONORS), clubs],
+        [*JOINS, join(DONORS, "m.clubs", ("club", "code"))],
+    )
+    members = [(*r, club) for r, club in zip(ROWS[DONORS], "xxyy", strict=True)]
+    rows = ROWS | {DONORS: members, "m.clubs": [("x", "t1"), ("y", "t2"), ("z", "t3")]}
+    two = number(DONORS), number("m.clubs")
+    assert answered(spec(*two, filters=[COIN]), known, rows) == [(1, 1)]
+    assert answered(spec(*two, filters=[where(GIFTS, "kind", "book")]), known, rows) == [(3, 2)]
+    assert answered(spec(*two, filters=[where(LOOKS, "grade", "A")]), known, rows) == [(2, 1)]
+    assert answered(spec(THREE[1], two[1], filters=[COIN]), known, rows) == [(4, 1)]
+
+
 def test_a_number_of_a_gift_and_its_donor_is_read_of_the_gift():
     """A gift of a tenth of what its donor pledged, or a coin of that much."""
     tenth = compared(SHARE, ">=", 0.1)
@@ -191,14 +223,22 @@ def test_it_is_said_whose_rows_were_asked_for():
 
 def test_a_choice_that_a_donor_could_meet_alone_is_not_answered():
     """The donors of a coin or of the south: one of the south who gave none is of them, or not."""
-    south = where(DONORS, "region", "south")
+    south, more = where(DONORS, "region", "south"), where(GIFTS, "worth", "20", ">")
+    pledge = compared({"column": {"table": DONORS, "column": "pledge"}}, "<", 300)
     for choice in (
         {"any_of": [COIN, south]},
+        {"any_of": [south, COIN]},
+        {"any_of": [COIN, pledge]},
         {"none_of": [COIN, south]},
-        {"all_of": [COIN, {"any_of": [where(GIFTS, "worth", "20", ">"), south]}]},
-        {"any_of": [COIN, {"all_of": [where(GIFTS, "worth", "20", ">"), south]}]},
+        {"all_of": [COIN, {"any_of": [more, south]}]},
+        {"any_of": [COIN, {"all_of": [more, south]}]},
+        {"any_of": [COIN, {"any_of": [more, south]}]},
+        {"any_of": [COIN, {"none_of": [south]}]},
     ):
         assert refused(spec(*THREE[:2], filters=[choice])) == "across.unreachable"
+        assert refused(spec(*THREE[:2], filters=[more, choice])) == "across.unreachable"
+    # What the donor meets beside the choice is no part of it.
+    assert answered(spec(*THREE[:2], filters=[{"all_of": [COIN, pledge]}])) == [(1, 2)]
     # Of the gifts alone it is a condition as any other.
     assert answered(spec(THREE[1], filters=[{"any_of": [COIN, south]}])) == [(5,)]
 
@@ -209,6 +249,27 @@ def test_rows_of_two_tables_that_belong_to_a_donor_are_no_one_row():
     # One of them is told of the donors, and the other table is not asked of at all.
     assert refused(spec(number(VISITS), *THREE[:2], filters=[COIN])) == "across.unreachable"
     assert answered(spec(number(DONORS), number(VISITS), filters=[tour])) == [(2, 2)]
+
+
+def test_the_first_that_could_not_be_read_is_the_one_it_is_refused_for():
+    tour = where(VISITS, "purpose", "tour")
+    for first, then in (
+        (tour, COIN),
+        (tour, {"none_of": [COIN]}),
+        ({"none_of": [tour]}, COIN),
+        ({"none_of": [tour]}, {"none_of": [COIN]}),
+    ):
+        said = not_answered(spec(*THREE[:2], filters=[first, then]))
+        purpose = {"what": "m.visits.purpose", "table": DONORS, "table_label": "donors"}
+        assert (said.code, said.params) == ("across.unreachable", purpose)
+
+
+def test_the_rows_read_are_those_their_table_counts():
+    bound = resolve(KNOWN, spec(*THREE, filters=[COIN]), today=DAY)
+    donors, gifts, _ = bound.parts
+    assert donors.rules_of(GIFTS) and donors.rules_of(GIFTS) == gifts.rules_of(GIFTS)
+    [there] = donors.rows_in
+    assert there.rules == gifts.rules_of(GIFTS)
 
 
 def test_a_question_of_the_donors_alone_is_left_to_say_what_it_asks():
@@ -235,28 +296,56 @@ def test_nor_is_one_under_a_condition_that_leads_back():
     assert answered(spec(*THREE[:2], filters=[where(GIFTS, "kind", "book")]), known) == [(3, 3)]
 
 
-def test_when_the_rows_are_of_is_not_said_of_two_dates():
-    """In March the donors who joined, or those of a gift of March: left as it was."""
-    march = {"start": "2026-03-01", "end": "2026-03-31", "quote": "March"}
-    given = {"table": GIFTS, "column": "given_on", "time_grain": "month", "label": "month"}
-    ever = {"table": VISITS, "subject": DONORS, "within": "ever"}
-    first = {"table": GIFTS, "column": "given_on"}
-    window = {"column": first, "anchor": first, "start_days": 0, "end_days": 7}
-    for more in (
-        {"period": march},
-        {"dimensions": [given]},
-        {"rows_in": [ever]},
-        {"windows": [window]},
-    ):
-        with pytest.raises(PlanRefusal):
-            compile_plan(KNOWN, spec(*THREE[:2], filters=[COIN], **more), today_is=DAY)
+FIRST = {"table": GIFTS, "column": "given_on"}
+REGION = {"table": DONORS, "column": "region", "label": "region"}
+EVER = {"table": VISITS, "subject": DONORS, "within": "ever"}
 
 
-def test_every_registered_donor_is_not_read_beside_it():
-    by = [{"table": DONORS, "column": "region", "label": "region", "fill": True}]
-    asked = spec(*THREE[:2], dimensions=by, filters=[COIN])
-    with pytest.raises(PlanRefusal):
-        compile_plan(KNOWN, asked, today_is=DAY)
+@pytest.mark.parametrize(
+    "more",
+    [
+        # In March the donors who joined, or those of a gift of March.
+        {"period": {"start": "2026-03-01", "end": "2026-03-31", "quote": "March 2026"}},
+        {"dimensions": [{**FIRST, "time_grain": "month", "label": "month"}]},
+        {"windows": [{"column": FIRST, "anchor": FIRST, "start_days": 0, "end_days": 7}]},
+        {"during": {"column": FIRST, "table": "m.fairs", "start": "opens", "end": "closes"}},
+        {"near": [{"table": DONORS, "target": "m.fairs", "within_m": 100.0}]},
+        # Of the donors who ever came, or by whether they did.
+        {"rows_in": [EVER]},
+        {"dimensions": [{"table": VISITS, "label": "came", "rows_in": EVER}]},
+        # Every registered donor, those of no such gift too.
+        {"dimensions": [REGION | {"fill": True}]},
+        {"defaulted": ["ours"]},
+    ],
+)
+def test_what_else_is_asked_of_the_rows_leaves_them_as_they_were(more):
+    coin = Condition.model_validate(COIN)
+
+    def found(asked: QuerySpec) -> Belonging | None:
+        """Whose rows hold the coin, where the donors' do not and the gifts' do."""
+        conditions = [(coin, "filters[0]", False)]
+        return belonging(
+            KNOWN, asked, DONORS, conditions, lambda n, told: False, lambda of, c, told: c
+        )
+
+    assert found(spec(*THREE[:2])) == Belonging(GIFTS, (("filters[0]", coin),))
+    assert found(spec(*THREE[:2], dimensions=[REGION])) is not None
+    assert found(spec(*THREE[:2], **more)) is None
+
+
+def test_a_month_of_two_dates_is_not_one():
+    """The donors who joined in a month and the gifts given in it: which month a donor of a coin
+    is of is not said."""
+    [donors] = [t for t in TABLES if t.id == DONORS]
+    joined = donors.model_copy(
+        update={"columns": [*donors.columns, column("joined_on", "date", "time")]}
+    )
+    known = snapshot([joined, *(t for t in TABLES if t.id != DONORS)], JOINS)
+    rows = ROWS | {DONORS: [(*r, DAY) for r in ROWS[DONORS]]}
+    month = [{**FIRST, "time_grain": "month", "label": "month"}]
+    assert answered(spec(*THREE[:2], dimensions=month), known, rows) == [(DAY, 4, 7)]
+    asked = spec(*THREE[:2], dimensions=month, filters=[COIN])
+    assert refused(asked, known, rows) == "across.unreachable"
 
 
 def test_rows_kept_a_day_at_a_time_are_left_as_they_were():
@@ -290,6 +379,23 @@ def test_one_gift_kept_of_each_donor_is_not_one_of_theirs():
     tree = {"all_of": [newest, COIN]}
     with pytest.raises(PlanRefusal):
         compile_plan(KNOWN, spec(*THREE[:2], filters=[tree]), today_is=DAY)
+    of_each_kind = {"one_row": newest["one_row"] | {"each": ["kind"]}}
+    assert refused(spec(*THREE[:2], filters=[of_each_kind])) == "across.unreachable"
+
+
+def test_a_condition_read_in_a_way_of_its_own_is_not_read_elsewhere():
+    """What a gift has elsewhere, and a value entered that day: neither is a value of the gift."""
+    looked = {"thing_rows": {"table": LOOKS, "subject": GIFTS, "within": "ever"}}
+    for c in (
+        ConditionTree.model_validate({"all_of": [COIN, looked]}),
+        Condition.model_validate(COIN | {"reading": "entries"}),
+        ConditionTree.model_validate({"none_of": [COIN, COIN | {"reading": "entries"}]}),
+    ):
+        asked = [(c, "filters[0]", False)]
+        whose = belonging(
+            KNOWN, spec(*THREE), DONORS, asked, lambda n, told: False, lambda of, c, told: c
+        )
+        assert whose is None
 
 
 def test_an_asker_s_own_scope_is_each_table_s_own():
