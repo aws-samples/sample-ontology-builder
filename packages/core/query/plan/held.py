@@ -1912,7 +1912,8 @@ def hand_written(
     writes a number of the definition that the person did not write, or shares the
     definition's operand and one of its numbers, but one held to numbers of the person's
     alone, or, beside a reference to the definition, one on another operand, held to numbers
-    of theirs or keeping the rows it leaves out. The person's numbers are the question's, and
+    of theirs, keeping the rows it leaves out, or one of the conditions it is made of, which the
+    rest of the rows are held to as well. The person's numbers are the question's, and
     those of their replies on another word than the definition's (`told`: the word, their
     words); a condition the answer before was counted by (`before`) is as good as said. None
     attempts a definition the question is not read by (`read_by`; None: any), but, maybe, one
@@ -2023,10 +2024,14 @@ def hand_written(
                     continue
                 other = bool(limit) and (limit <= numbers or canonical(bare) in kept)
                 other = other or one_thing(_none_of(h), bare)
-                if h.d.id in referred and (operand not in h.operands or other):
+                part = canonical(bare) in h.items
+                if h.d.id in referred and (operand not in h.operands or other or part):
                     # Beside that definition, a limit on something else (r1t archeology_4: a
                     # level of confidence, on a ratio of the columns a threshold is on), or
-                    # one the person set or the rest of the rows ("big orders, and others").
+                    # one the person set or the rest of the rows ("big orders, and others"),
+                    # or a part of it asked of them all: the trips of the season and of the
+                    # rest, each of those that were made, as its document has them (2026-12-31:
+                    # told so, its writer lost the season, and showed one average twice).
                     continue
                 unequal.append(Unequal(h.d.id, h.d.term, at, other or beside(h)))
                 return node

@@ -1935,6 +1935,46 @@ def test_beside_a_reference_to_a_definition_only_what_it_reads_is_held_to_it():
     assert [u.at for u in hand_written(again, held, "q").unequal] == ["filters[1]"]
 
 
+def test_beside_a_reference_to_a_definition_a_part_of_it_may_hold_of_every_row():
+    """Those on the watch list and the rest, each of a relation below 2 alone, as the document has
+    both of them: it is asked of every row, and is no writing of the definition by hand."""
+    used = {**OVERDUE, "column": "utilization_ratio", "op": "<", "value": "0.9"}
+    d = minted(
+        SNAP,
+        term="watch list",
+        source=SOURCE,
+        words="watch list: overdue ratio over 0.3, of a relation below 2 and a use below 0.9",
+        table="bank.risk",
+        figure=None,
+        condition=ConditionTree.model_validate({"all_of": [LOW_RELATION, used, OVERDUE]}),
+        others={},
+    )
+    assert d is not None and d.whole
+    grouped = {
+        "table": "bank.risk",
+        "label": "risk",
+        "labels": {
+            "branches": [{"when": {"definition": d.id}, "label": "watched"}],
+            "otherwise": "other",
+        },
+    }
+    apart = [
+        {**COUNT[0], "label": "watched", "filters": [{"definition": d.id}]},
+        {**COUNT[0], "label": "other", "filters": [{"none_of": [{"definition": d.id}]}]},
+    ]
+    for measures, more in ((COUNT, {"dimensions": [grouped]}), (apart, {})):
+        written = spec(measures=measures, filters=[LOW_RELATION, used], **more)
+        found = hand_written(written, {d.id: d}, "q")
+        assert (found.spec, found.unequal) == (written, ())
+        # Its own limit written otherwise, or a part of it, is asked of as before.
+        for other in ({**OVERDUE, "op": ">="}, {**used, "op": "<="}):
+            wrong = spec(measures=measures, filters=[LOW_RELATION, other], **more)
+            assert [u.at for u in hand_written(wrong, {d.id: d}, "q").unequal] == ["filters[1]"]
+    # Where nothing refers to it, a part of it is an attempt at it as before.
+    alone = spec(measures=COUNT, filters=[LOW_RELATION])
+    assert [u.at for u in hand_written(alone, {d.id: d}, "q").unequal] == ["filters[0]"]
+
+
 def test_a_limit_the_question_writes_on_a_definition_s_own_figure_is_the_question_s():
     """BIRD-Interact r1t vaccine_5: "tighten it to 0.85" was to be the definition's 0.8, or
     refused, for the 100 the figure is divided by."""
