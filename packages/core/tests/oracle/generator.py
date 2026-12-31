@@ -3123,8 +3123,9 @@ def shaped_example(c: Chooser, kind: str, w: World | None = None) -> Example:
 
 # The kinds drawn: a weighted sum of the purchase's own numbers, one with a mapped column, a
 # per-subject figure (by the player, its highest), one reading the player's number N:1, one
-# with a quotient, and one mapping a value no column holds (refused by both).
-EXPRESSION_KINDS = ("sum", "mapped", "per_subject", "parent", "quotient", "unheld")
+# with a quotient, one mapping a value no column holds (refused by both), and the different
+# values of one column, its own or the player's (D82).
+EXPRESSION_KINDS = ("sum", "mapped", "per_subject", "parent", "quotient", "unheld", "distinct")
 
 
 def expression_world(c: Chooser) -> World:
@@ -3213,8 +3214,15 @@ def expression_example(c: Chooser, kind: str | None = None) -> Example:
     else:  # per_subject: each player's highest, by the player's key
         e = _combined(c, _tier(c), term)
     aggregation = "max" if kind == "per_subject" else c.pick(["sum", "avg", "min", "max"])
+    if kind == "distinct":
+        # The values of one column as they are: of the row, or of the player it is of.
+        of = c.pick([(PLAYERS, "player_id"), (PLAYERS, "country"), (PLAYERS, "score")] * 2)
+        of = c.pick([of, of, of, (PAY, "platform"), (PAY, "player_id"), (PAY, "amt")])
+        e, aggregation = Expression(column=ColumnRef(table=of[0], column=of[1])), "count_distinct"
     measure = Measure(table=PAY, aggregation=aggregation, label="점수", expression=e)
     spec: dict[str, Any] = {"measures": [measure]}
+    if kind == "distinct" and c.chance(0.1):  # refused: they do not add up
+        spec["measures"].append(Measure(label="비중", derive=Derived(op="share", of=0)))
     if kind == "per_subject" or c.chance(0.5):
         by = (
             (PAY, "player_id")

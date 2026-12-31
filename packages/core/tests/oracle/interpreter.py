@@ -1040,6 +1040,12 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # with a choice among several, with two such rows, nor beside a figure of another kind (the
 # surveys of a grade are rows, and stay as they are).
 
+# D82 (definition table expression.distinct) A count_distinct whose number of each row is one column
+# alone, no arithmetic, is of that column's values as they are, of whatever type: how many different
+# ones the counted rows have, a NULL none. Of the row's own column it is that column's figure; of a
+# row it reaches N:1 (the donor of each gift), the value there, as who that row is (D22), none for
+# an orphan. Such values may be alike in two groups, so they are never added up.
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -4391,6 +4397,8 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
 # ======================================================================================
 
 _EXPRESSION_AGGREGATIONS = ("sum", "avg", "min", "max", "median", *SPREADS)
+# D82: a column's value, no number made of it.
+AS_IT_IS = "as it is"
 _INTEGERS = ("tinyint", "smallint", "int", "integer", "bigint")
 
 
@@ -4409,6 +4417,9 @@ def _expression_checked(data: Data, table: str, m: Measure, column: str | None, 
     beside = [m.column or column, m.by, m.gap, m.between, m.divide_by]
     if any(beside):
         raise Undefined("expression.fields", "a number of each row beside another value")
+    if agg == "count_distinct" and m.expression is not None and m.expression.column is not None:
+        data.column(m.expression.column.table, m.expression.column.column)
+        return AS_IT_IS  # D82
     if agg not in _EXPRESSION_AGGREGATIONS:
         raise Undefined("expression.aggregation", agg)
     assert m.expression is not None
@@ -4684,6 +4695,8 @@ def _mapped_checked(data: Data, table: str, e: contract.Expression) -> list[Deci
 
 def row_number(data: Data, table: str, row: dict, e: contract.Expression, kind: str) -> Any:
     """D33: the row's number, of the expression's SQL type."""
+    if kind == AS_IT_IS:
+        return _value_there(data, table, row, e.column)
     with localcontext() as context:
         context.prec = 120
         value = _row_value(data, table, row, e)
@@ -4694,6 +4707,16 @@ def row_number(data: Data, table: str, row: dict, e: contract.Expression, kind: 
     if kind == "integer":
         return int(value)
     return Decimal(value)
+
+
+def _value_there(data: Data, table: str, row: dict, c: ColumnRef) -> Any:
+    """D82: a column's value on the row, or on the one it reaches there: who that row is (D22)."""
+    there: dict | None = row
+    for join in data.path(table, c.table, c.via) or []:
+        there = data.parent_row(join, there) if there is not None else None
+    if there is None:
+        return None
+    return who_is(row_identity(data.table(c.table), c.column), there, c.column)
 
 
 def _row_value(data: Data, table: str, row: dict, e: contract.Expression) -> Any:

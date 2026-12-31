@@ -13,7 +13,7 @@ import pytest
 from pydantic import ValidationError
 from sqlglot import exp
 
-from core.knowledge.model import CodeDomain, MetricKnowledge
+from core.knowledge.model import CodeDomain, MetricKnowledge, RowIdentity
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
 from core.query.plan.bound import BoundArithmetic, BoundMapped, BoundNumber
 from core.query.plan.errors import ResolveError
@@ -36,6 +36,7 @@ from core.query.plan.resolve_tables import bound_column
 from core.query.spec import EXPRESSION_NODES, Expression, Mapped, Measure, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
+from oracle.engine import differ
 from test_query_semantics import _ran, column, join, loaded, snapshot, table
 
 T = date(2026, 7, 31)
@@ -322,6 +323,82 @@ def refusal_of(s: QuerySpec, known=KNOWN) -> tuple[str, dict]:
     return refused.value.code, refused.value.params
 
 
+def distinct(expression: dict, **extra) -> dict:
+    return figure(expression, "count_distinct", "owners", **extra)
+
+
+def test_the_different_values_of_a_column_are_those_of_the_row_it_is_read_from():
+    """The owners whose devices were used: of a session by its device, an owner once however many
+    of theirs were, and none of a session on no device, or on one that is not registered."""
+    owner = col("owner_id", "net.devices")
+    rows = {
+        "net.sessions": [*ROWS["net.sessions"], ("s5", "Yes", 3, None, None, 1, "e", "d3")],
+        "net.devices": [*ROWS["net.devices"], ("d4", 0.5, "u1"), ("d5", 1.0, "u5")],
+    }
+    asked = spec(distinct(owner), figure(col("hops"), "sum", "hops"))
+    planned, got = answered(asked, rows=rows)
+    assert got == [(2, 10 + 25 + 40 + 1 + 3)]
+    assert planned.sql.count("COUNT(DISTINCT") == 1
+    assert "net.devices.owner_id" in planned.explain
+    # Of the rows a condition keeps, and by what the sessions are.
+    yes = {"table": "net.sessions", "column": "vpn", "op": "=", "value": "Yes"}
+    assert answered(spec(distinct(owner), filters=[yes]), rows=rows)[1] == [(1,)]
+    assert answered(spec(distinct(owner, filters=[yes])), rows=rows)[1] == [(1,)]
+    by_vpn = [{"table": "net.sessions", "column": "vpn", "label": "vpn"}]
+    _, got = answered(spec(distinct(owner), dimensions=by_vpn), rows=rows)
+    assert dict(got) == {"Yes": 1, "Suspected": 1, "No": 1, None: 0}
+    # A number is a value as any other: two devices of one risk are one.
+    risk = distinct(col("risk", "net.devices"))
+    assert answered(spec(risk), rows=rows)[1] == [(2,)]
+
+
+def test_the_different_values_of_the_row_s_own_column_are_that_column_s_figure():
+    column_named = {"table": "net.sessions", "aggregation": "count_distinct", "label": "owners"}
+    for name in ("device_id", "vpn", "hops", "session_id"):
+        written = compile_plan(KNOWN, spec(distinct(col(name))), today_is=T)
+        plain = compile_plan(KNOWN, spec(column_named | {"column": name}), today_is=T)
+        assert (written.sql, written.notes) == (plain.sql, plain.notes), name
+
+
+def test_values_alike_in_two_groups_are_never_added_up():
+    """A share of the owners of all the groups together: one can be in two of them."""
+    by_vpn = [{"table": "net.sessions", "column": "vpn", "label": "vpn"}]
+    share = {"label": "share", "derive": {"op": "share", "of": 0}}
+    for of in (col("owner_id", "net.devices"), col("device_id", "net.devices")):
+        code, _ = refusal_of(spec(distinct(of), share, dimensions=by_vpn))
+        assert code == "derive.not_additive"
+    # Each session is one, as its own key says.
+    assert answered(spec(distinct(col("session_id")), share, dimensions=by_vpn))[1]
+
+
+def test_who_a_row_is_is_read_where_the_column_holds_no_one():
+    """A device no owner is named for is its badge's (row_identities): two of them are two."""
+    badged = DEVICES.model_copy(
+        update={
+            "columns": [*DEVICES.columns, column("badge", "string", "identifier")],
+            "row_identities": [RowIdentity(column="owner_id", marker="-", instead="badge")],
+        }
+    )
+    to_device = join("net.sessions", "net.devices", ("device_id", "device_id"))
+    known = snapshot([SESSIONS, badged], [to_device])
+    rows = ROWS | {"net.devices": [("d1", 0.5, "-", "b1"), ("d2", 0.25, "-", "b2")]}
+    asked = spec(distinct(col("owner_id", "net.devices")))
+    assert answered(asked, known, rows)[1] == [(2,)]
+    assert differ(known, asked, rows).kind == "match"
+
+
+def test_only_a_column_alone_is_counted_by_its_different_values():
+    hops, owner = col("hops"), col("owner_id", "net.devices")
+    code, params = refusal_of(spec(distinct(op("+", hops, num(1)))))
+    said = {"measure": "owners", "aggregation": "count_distinct"}
+    assert (code, params) == ("expression.aggregation", said)
+    code, params = refusal_of(spec(distinct(owner, column="device_id")))
+    assert (code, params) == ("expression.fields", {"measure": "owners", "fields": "column"})
+    for unknown in (col("owner", "net.devices"), col("name", "net.owners")):
+        with pytest.raises(PlanRefusal):
+            compile_plan(KNOWN, spec(distinct(unknown)), today_is=T)
+
+
 def test_each_field_an_expression_is_not_written_beside_is_named():
     hops = col("hops")
     day = {"table": "net.sessions", "column": "session_id"}
@@ -338,7 +415,7 @@ def test_each_field_an_expression_is_not_written_beside_is_named():
             spec(figure(hops, "sum", "x", **extra)), expression_refused()[5][1]
         )
         assert (code, params) == ("expression.fields", {"measure": "x", "fields": named}), extra
-    for agg in ("count", "count_distinct", "p90", "first"):
+    for agg in ("count", "p90", "first"):
         code, params = refusal_of(spec(figure(hops, agg, "x")))
         assert (code, params) == ("expression.aggregation", {"measure": "x", "aggregation": agg})
     for agg in ("sum", "avg", "min", "max", "median"):

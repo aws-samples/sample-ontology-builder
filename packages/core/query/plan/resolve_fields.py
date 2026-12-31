@@ -503,6 +503,10 @@ def _measure(
         ):
             raise ResolveError("measure.needs_column", measure=m.label, aggregation=agg)
     expression = _expression(snapshot, table.id, m, source, metric is not None, column, agg)
+    # The different values of one column (definition table expression.distinct): the column's.
+    held = expression if agg == "count_distinct" and isinstance(expression, BoundColumn) else None
+    if held is not None:
+        expression, column = None, None if held.via else held.name
     gap = None
     if m.gap is not None:
         if metric is not None:
@@ -532,7 +536,7 @@ def _measure(
         if m.window is not None
         else None
     )
-    target = bound_column(table, column) if column else None
+    target = held or (bound_column(table, column) if column else None)
     of_numbers = agg in NUMBER_AGGREGATIONS or agg in SPREADS
     if of_numbers and target is not None and not is_number(target.type):
         raise ResolveError(
@@ -744,7 +748,8 @@ def _expression(
 ) -> BoundExpression | None:
     """Definition table measure.expression: a number computed on each row, the measure's own
     (no metric's), aggregated as numbers are, in place of a column and of any other value
-    of each row (a gap, a between) or a denominator."""
+    of each row (a gap, a between) or a denominator. Of the different values there are of one
+    column alone, that column, of whatever type it is (expression.distinct)."""
     if m.expression is None:
         return None
     if of_metric:
@@ -759,6 +764,9 @@ def _expression(
     taken = [name for name, value in beside.items() if value]
     if taken:
         raise ResolveError("expression.fields", measure=m.label, fields=", ".join(taken))
+    if agg == "count_distinct" and (of := m.expression.column) is not None:
+        field = f"{source}.expression"
+        return _reached(snapshot, counted, of.table, of.column, via=of.via, field=field)
     if agg not in EXPRESSION_AGGREGATIONS:
         raise ResolveError("expression.aggregation", measure=m.label, aggregation=agg)
     bound = bound_expression(snapshot, counted, m.expression, m.label, f"{source}.expression")
