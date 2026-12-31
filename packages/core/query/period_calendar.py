@@ -16,14 +16,13 @@ the person said when asked (`answered`): read as they say, never asked again, or
 when the question writes both whole ("회계연도 2013년(2013-04-01~2014-03-31)").
 """
 
-from typing import Any
-
 from core.knowledge.labels import labelled
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.semantics import _norm
 from core.query.asked_words import asked
 from core.query.relative_days import wrote_days
 from core.query.spec import Clarification, QuerySpec
+from core.query.spec_reads import reads
 
 SENT_BACK = (
     "기간 '{quote}'은(는) 질문이 날짜로 말하지 않았습니다: 데이터나 프로젝트가 정의하는 "
@@ -33,36 +32,6 @@ SENT_BACK = (
     "term)로 그 기간을 되물으세요."
 )
 _COLUMNS = " (정의가 있는 컬럼: {columns})"
-
-
-def _read_columns(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[tuple[str, str]]:
-    """Every (table, column) the spec reads: its conditions, dimensions, measures and
-    their metrics' own filters, wherever they sit in it; its words about itself (the
-    terms it used or assumed, the question back) are not read."""
-    found: set[tuple[str, str]] = set()
-
-    def walk(value: Any) -> None:
-        if isinstance(value, dict):
-            table, column = value.get("table"), value.get("column")
-            if isinstance(table, str) and isinstance(column, str):
-                found.add((table, column))
-            for inner in value.values():
-                walk(inner)
-        elif isinstance(value, list):
-            for inner in value:
-                walk(inner)
-
-    walk(spec.model_dump(exclude={"assumed_terms", "used_terms", "clarify", "parts"}))
-    metrics = {m.id: m for m in snapshot.metrics}
-    for measure in spec.measures:
-        for name in (measure.metric, measure.divide_by):
-            metric = metrics.get(name or "")
-            if metric is None:
-                continue
-            found |= {(metric.table, f.column) for f in metric.filters}
-            if metric.time_column:
-                found.add((metric.table, metric.time_column))
-    return found
 
 
 def _labels(snapshot: KnowledgeSnapshot, columns: list[tuple[str, str]]) -> str:
@@ -101,7 +70,7 @@ def _defined(
 def _unread(snapshot: KnowledgeSnapshot, spec: QuerySpec, quote: str) -> list[tuple[str, str]]:
     """The columns the writer read the period's words through (its assumed terms naming
     them) that the spec does not read."""
-    read = _read_columns(snapshot, spec)
+    read = reads(snapshot, spec).columns
     return [
         (r.table, r.column)
         for a in spec.assumed_terms

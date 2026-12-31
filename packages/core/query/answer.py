@@ -33,6 +33,7 @@ from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
 from core.query import (
     asked_outputs,
     blank_figures,
+    codes_said,
     empty_items,
     given_numbers,
     joined_text,
@@ -2047,6 +2048,9 @@ def _spec_path(
             # The question's words for the days of the answer before may write a number ("those 3
             # months"), and be no other period.
             kept_days = _DAYS_KEPT if beside and carried(spec) else ""
+            # A code its writer names in saying how it read the question, and reads nowhere
+            # (codes_said).
+            unread_codes = codes_said.unread(state.snapshot, spec) if checked else []
             if (
                 edit_lost
                 or unmoved
@@ -2063,11 +2067,12 @@ def _spec_path(
                 or apart
                 or dated
                 or one_of
+                or unread_codes
             ):
                 log.info(
                     "spec.condition_dropped %s periods=%s told=%d mapping=%d unasked=%d "
                     "untold=%d restricting=%d held=%d misbound=%d unkept=%d unmoved=%d apart=%d "
-                    "dated=%d one_of=%d",
+                    "dated=%d one_of=%d codes=%d",
                     json.dumps(lost, ensure_ascii=False),
                     json.dumps(
                         [
@@ -2088,6 +2093,7 @@ def _spec_path(
                     len(apart),
                     int(dated is not None),
                     len(one_of),
+                    len(unread_codes),
                 )
                 rules = state.snapshot._document_rules
                 repairs = [
@@ -2111,6 +2117,7 @@ def _spec_path(
                     ),
                     *([restricting_words.sent_back(unread, ASK_CLARIFY)] if unread else []),
                     *([untold_values.REST_KEPT] if untold or unread else []),
+                    *([codes_said.repair(state.snapshot, unread_codes)] if unread_codes else []),
                 ]
                 # Said on the answer, coded (what was sent back, and its values); a word
                 # sent back to be asked if nothing defines it is asked, not refused, when
@@ -2146,6 +2153,7 @@ def _spec_path(
                             ("answer.figure_left_out", unasked),
                             ("sent_back.untold_value", untold),
                             *((n.code, unread) for n in restricting_words.sent_notes(unread)[:1]),
+                            ("sent_back.code_unread", unread_codes),
                         )
                         if found
                     ),
