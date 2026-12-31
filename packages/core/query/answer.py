@@ -6607,7 +6607,7 @@ def _spec_unsaid(
         snapshot,
         given,
         records,
-        conditions,
+        [*conditions, *untold_values.kept_unwritten(snapshot, spec)],
         used,
         partial(restricting_words.term_applied, snapshot, spec, conditions),
         names_of(held_in(snapshot), rows_kept(spec)),
