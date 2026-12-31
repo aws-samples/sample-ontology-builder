@@ -12,20 +12,33 @@ const BETWEEN = 6;
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const plain = (text: string) => text.normalize('NFKC');
+/** A name as it may be written, however it is spaced. */
+const written = (name: string) =>
+  name
+    .split(/\s*([()])\s*|\s+/u)
+    .filter(Boolean)
+    .map(escaped)
+    .join('\\s*');
 
-/** Where the text names each column: by its name however it is spaced, or by the short form its
- * name gives ("Weighted score (WS)"). A longer name is read before one that begins it. */
-function mentions(text: string, columns: string[]) {
+/** The short form of a name: its own ("Weighted score (WS)"), or the one a text gives it. */
+function shortForm(name: string, texts: string[]): string {
+  const own = /\(([A-Z][A-Z0-9]{1,7})\)$/u.exec(name)?.[1];
+  if (own) return own;
+  const given = new RegExp(`${written(name)}\\s*\\(([A-Z][A-Z0-9]{1,7})(?![\\p{L}\\p{N}])`, 'u');
+  return texts.map((text) => given.exec(plain(text))?.[1]).find(Boolean) ?? '';
+}
+
+/** Where the text names each column: by its name, or by the short form of it that its name or
+ * one of the texts gives. A longer name is read before one that begins it. */
+function mentions(text: string, columns: string[], texts: string[]) {
   const said = columns
     .flatMap((label, at) => {
       const name = plain(label).trim();
-      const short = /\(([A-Z][A-Z0-9]{1,7})\)$/u.exec(name)?.[1] ?? '';
-      return [name, short].map((one) => ({ at, said: one }));
+      return [name, shortForm(name, texts)].map((one) => ({ at, said: one }));
     })
     .filter(({ said }) => said.length > 1)
     .toSorted((a, b) => b.said.length - a.said.length);
-  const spaced = (name: string) => name.split(/\s*([()])\s*|\s+/u).filter(Boolean);
-  const pattern = said.map((one) => `(${spaced(one.said).map(escaped).join('\\s*')})`).join('|');
+  const pattern = said.map((one) => `(${written(one.said)})`).join('|');
   if (!pattern) return [];
   return [...plain(text).matchAll(new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})`, 'giu'))].map(
     (match) => ({
@@ -36,18 +49,39 @@ function mentions(text: string, columns: string[]) {
   );
 }
 
-/** Whether the text says any word of a name. One in letters that stand apart begins there. */
-function saysWordOf(text: string, name: string): boolean {
-  return plain(name)
+const wordsOf = (name: string) =>
+  plain(name)
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean)
-    .some((word) =>
-      new RegExp(
-        `${/^[\p{Script=Latin}\p{N}]/u.test(word) ? '(?<![\\p{L}\\p{N}])' : ''}${escaped(word)}`,
-        'u',
-      ).test(text),
-    );
+    .filter(Boolean);
+
+/** Whether the text says a name by any word of it that no name in `shared` has too, or all of a
+ * name that has none of its own. One in letters that stand apart begins there. */
+function says(text: string, name: string, shared: Set<string>): boolean {
+  const words = wordsOf(name);
+  const own = words.filter((word) => !shared.has(word));
+  return (own.length ? own : [words.join(' ')]).some((said) =>
+    new RegExp(
+      `${/^[\p{Script=Latin}\p{N}]/u.test(said) ? '(?<![\\p{L}\\p{N}])' : ''}${said
+        .split(' ')
+        .map(escaped)
+        .join('[^\\p{L}\\p{N}]*')}`,
+      'u',
+    ).test(text),
+  );
+}
+
+/** What a stored column is called: here, and in the knowledge in each of its languages. */
+function namesOf(answer: Answer, index: number, snapshot: KnowledgeSnapshot | undefined) {
+  const stored = storedColumn(answer, index, snapshot);
+  return stored
+    ? [
+        answer.columns[index],
+        stored.label,
+        ...stored.synonyms,
+        ...Object.values(stored.i18n ?? {}).flatMap((form) => [form.label, ...form.synonyms]),
+      ]
+    : [answer.columns[index]];
 }
 
 /**
@@ -66,14 +100,8 @@ function broughtAlong(
     const named = answer.columns[of];
     return [label.startsWith(named) ? label.slice(named.length) : label];
   }
-  const stored = storedColumn(answer, index, snapshot);
-  return stored?.role === 'identifier'
-    ? [
-        label,
-        stored.label,
-        ...stored.synonyms,
-        ...Object.values(stored.i18n ?? {}).flatMap((form) => [form.label, ...form.synonyms]),
-      ]
+  return storedColumn(answer, index, snapshot)?.role === 'identifier'
+    ? namesOf(answer, index, snapshot)
     : null;
 }
 
@@ -81,7 +109,8 @@ function broughtAlong(
  * The columns a wide table was asked to show, where the question lists them by name and others
  * the calculation brought along stand among them; null where that is not certain, and the
  * table stays as it came. Certain is a list in the question that names every figure of the
- * table and what they belong to, and no word of the others. What a row is about always stays
+ * table and what they belong to, and no word that tells one of the others apart: a word the
+ * listed ones have in their names as well is said of those. What a row is about always stays
  * first, and the name of a value beside it.
  */
 export function askedColumns(
@@ -99,7 +128,7 @@ export function askedColumns(
   for (const text of said) {
     const lists: Set<number>[] = [];
     let end = -Infinity;
-    for (const { at, from, to } of mentions(text, columns)) {
+    for (const { at, from, to } of mentions(text, columns, said)) {
       if (from - end > BETWEEN) lists.push(new Set());
       lists.at(-1)!.add(at);
       end = to;
@@ -114,10 +143,11 @@ export function askedColumns(
     const kept = columns.flatMap((_, i) => (asked.includes(i) || names(i) ? [i] : []));
     const extra = columns.flatMap((_, i) => (kept.includes(i) ? [] : [i]));
     const named = asked.map((i) => columns[i]);
+    const shared = new Set(asked.flatMap((i) => namesOf(answer, i, snapshot)).flatMap(wordsOf));
     // What the question says besides the names it lists.
     const besides = said
       .map((one) =>
-        mentions(one, named).reduce(
+        mentions(one, named, said).reduce(
           (rest, { from, to }) => rest.slice(0, from) + ' '.repeat(to - from) + rest.slice(to),
           plain(one),
         ),
@@ -128,7 +158,7 @@ export function askedColumns(
     return extra.length &&
       extra[0] < asked.at(-1)! &&
       extra.every((i) =>
-        broughtAlong(answer, i, snapshot)?.every((name) => !saysWordOf(besides, name)),
+        broughtAlong(answer, i, snapshot)?.every((name) => !says(besides, name, shared)),
       )
       ? kept
       : null;

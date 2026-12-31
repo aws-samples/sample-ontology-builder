@@ -525,6 +525,29 @@ describe('the columns a question lists', () => {
     expect(other(`${list} 그날 날씨도요.`)).toBeNull();
     expect(other(`${list} 기상도 알려 주세요.`)).toBeNull();
   });
+  test('whatever word of theirs the question says of another column', () => {
+    // It asks about delays: the listed score has the word as well, so the record is not meant.
+    const names = { i18n: { ko: { label: '지연 기록', description: '', synonyms: [] } } };
+    const noted = wide(columns, types, { snapshot: known('identifier', names) });
+    expect(noted(`지연이 잦은 손님을 찾아 ${list}`)).toEqual(asked);
+    expect(noted(`${list} 지연 기록도 옆에 적어 주세요.`)).toBeNull();
+    // A name made of the words of others is meant where all of it stands, however spaced.
+    const parts = { i18n: { ko: { label: '배송 지연 번호', description: '', synonyms: [] } } };
+    const made = wide(columns, types, { snapshot: known('identifier', parts) });
+    expect(made(`지연이 잦은 배송을 찾아 ${list}`)).toEqual(asked);
+    expect(made(`${list} 배송지연 번호도요.`)).toBeNull();
+  });
+  test('by the short form the question gives a name', () => {
+    const long = columns.map((name) => (name === '보상 점수 (RPS)' ? '보상 점수' : name));
+    roles['보상 점수'] = { role: 'measure' };
+    const read = wide(long);
+    const kept = [...asked.slice(0, -1), '보상 점수'];
+    const by = '손님 번호, 배송 번호, 급한 정도, DRS, RPS와 함께 보여 주세요.';
+    expect(read(`보상 점수(RPS = 지연 점수의 두 배)가 높은 다섯을 ${by}`)).toEqual(kept);
+    expect(read('보상 점수(RPS)가 높은 다섯을 찾아 주세요.', by)).toEqual(kept);
+    // No text says what the letters stand for.
+    expect(read(`보상 점수가 높은 다섯을 ${by}`)).toBeNull();
+  });
   test('stay as they came in a table that is not wide, or with nothing before what was asked', () => {
     expect(wide(columns.slice(2), types.slice(2))(list)).toBeNull();
     const behind = [...asked, 'Weather log ref', '손님 번호 이름'];
