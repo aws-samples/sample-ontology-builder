@@ -488,6 +488,53 @@ test('a checked calculation is folded beneath the stage without becoming a tempo
   expect(container.querySelector('[data-certified-result]')).toBeNull();
 });
 
+test('a checked calculation its reader opened stays open while other parts go on', async () => {
+  const event = calculation();
+  const reference = {
+    part_id: result.id,
+    call_id: event.call_id,
+    preview_id: event.preview_id,
+    ready_at: event.ready_at,
+  };
+  const active = { ...turn, status: 'running' as const, calculation_previews: [reference] };
+  const running = { ...parent, status: 'running' as const, answer: null };
+  const live = advanceLive(undefined, event, 0);
+  const other = { ...event.question, id: 'other-part', calculation_preview: null };
+  const draw = (revision: number, more: Question[] = []) =>
+    view(running, active, [event.question, { ...other, revision }, ...more], live);
+  const { container, rerender } = render(draw(1));
+  const fold = await openCheckedCalculations(container);
+  // Its own node, never one drawn in its place: what was opened, and where it was scrolled.
+  for (const next of [draw(2), draw(3), draw(3, [{ ...other, id: 'one-more', revision: 1 }])]) {
+    await flush(async () => rerender(next));
+    expect(container.querySelector('details.agent-checked-calculations')).toBe(fold);
+    expect(fold).toHaveAttribute('open');
+  }
+});
+
+test('a checked calculation is gone on the second it is no longer good for', async () => {
+  const event = calculation();
+  const reference = {
+    part_id: result.id,
+    call_id: event.call_id,
+    preview_id: event.preview_id,
+    ready_at: event.ready_at,
+  };
+  const active = { ...turn, status: 'running' as const, calculation_previews: [reference] };
+  const running = { ...parent, status: 'running' as const, answer: null };
+  vi.useFakeTimers({ toFake: ['performance', 'setInterval', 'clearInterval'] });
+  try {
+    const { container } = render(view(running, active, [], advanceLive(undefined, event, 0)));
+    const shown = () => container.querySelector('[data-calculation-preview]');
+    flush(() => void vi.advanceTimersByTime(58_000));
+    expect(shown()).not.toBeNull();
+    flush(() => void vi.advanceTimersByTime(2_000));
+    expect(shown()).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('preview revocation, reclaim, expiry and final replacement override a replayed event', async () => {
   const event = calculation();
   const reference = {

@@ -239,13 +239,8 @@ export function AgentExchange({
       ? { ...turn, draft }
       : turn;
   const repeated = readable ? repeatedNotice(question, turn, results) : {};
-  const previewKey = JSON.stringify([
-    turn?.calculation_previews,
-    results.map((item) => [item.id, item.revision, item.calculation_preview?.expires_at]),
-    live?.previews?.map((event) => [event.preview_id, event.question.revision]),
-  ]);
-  const now = usePreviewClock(previewKey, Boolean(turn?.calculation_previews?.length));
-  const previews = now === null ? [] : calculationPreviews(question, turn, results, live, now);
+  const now = usePreviewClock(Boolean(turn?.calculation_previews?.length));
+  const previews = calculationPreviews(question, turn, results, live, now);
   const certifiedIds = new Set(certified.map((result) => result.id));
   const hasResult =
     shown.some(
