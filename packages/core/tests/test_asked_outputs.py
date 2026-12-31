@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_key_names import GROUPED, KNOWN
 from test_query import SNAPSHOT as SALES_KNOWN
 from test_query import FakeModel, by_country, result_rows, told
+from test_query_semantics import column
 from test_sparql_loop import AMOUNT, SNAPSHOT, Model
 from test_told_parts import HELD, UNFILTERED
 from test_told_parts import _direct as _told_direct
@@ -138,6 +139,51 @@ def test_a_key_recorded_as_an_id_is_one_asked_for_only_where_the_words_say_the_k
     assert said.status == "answered"
     beside = ["장르 이름"] if named else []
     assert said.columns == ["genre_id", *beside, "rentals"]
+
+
+@pytest.mark.parametrize(
+    ("asked", "called", "named"),
+    [
+        # The key's column is called as its thing is.
+        ([out("장르별", "genre_id", identifier=True)], {"dw.genre.genre_id": "장르"}, True),
+        # A part of the key's name, and the name of the column that names it.
+        (
+            [out("title", "genre_id", identifier=True)],
+            {"dw.genre.genre_id": "title code", "dw.genre.name": "title"},
+            True,
+        ),
+        # Another column of the thing is not its key.
+        ([out("장르의 연령대", "genre_id", identifier=True)], {"dw.genre.age": "연령대"}, True),
+        # What the counted rows' own column of the key is called is the key's name too.
+        (
+            [out("분류 번호별", "genre_id", identifier=True)],
+            {"dw.item_genre.genre_id": "분류 번호"},
+            False,
+        ),
+        # One of the two asked by this column is the id.
+        (
+            [
+                out("장르별", "genre_id", identifier=True),
+                out("genre ID", "genre_id", identifier=True),
+            ],
+            {},
+            False,
+        ),
+        # Recorded as the thing, it is one by whatever words.
+        ([out("genre ID", "genre_id")], {}, True),
+    ],
+)
+def test_the_words_say_the_key_by_what_the_knowledge_calls_it_and_not_its_thing(
+    asked, called, named
+):
+    known = KNOWN.model_copy(deep=True)
+    known.table("dw.genre").columns.append(column("age", "string", "code"))
+    for place, label in called.items():
+        table, _, name = place.rpartition(".")
+        [found] = [c for c in known.table(table).columns if c.name == name]
+        found.label = label
+    said = _through([*asked, out("rentals", "rentals")], known=known)
+    assert said.status == "answered" and len(said.columns) == (3 if named else 2)
 
 
 def test_a_later_path_not_showing_an_asked_output_passes_on_and_is_kept_if_none_answers():

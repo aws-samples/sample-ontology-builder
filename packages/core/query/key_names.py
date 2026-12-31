@@ -191,7 +191,6 @@ def _called(items: Iterable[ColumnKnowledge | TableKnowledge]) -> set[str]:
         name
         for item in items
         for name in (*catalog_names(item), " ".join(re.findall(r"[^\W_]+", item.name)))
-        if name.strip()
     }
 
 
