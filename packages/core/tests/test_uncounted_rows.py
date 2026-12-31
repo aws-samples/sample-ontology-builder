@@ -279,6 +279,19 @@ DONE_SHARE = Measure(metric="svy.done", label="done")
 PER_ASK = Measure(metric="svy.sheets_per_ask", label="sheets of an ask")
 DESKS_COUNT = Measure(table=DESKS, aggregation="count", label="desks")
 HAS_ANY = RowsIn(table=SHEETS, within="ever")
+MARKED = RowsIn(table=MARKS, within="ever")
+AT_LEAST_EIGHT = RowsHaving.model_validate(
+    {"aggregation": "sum", "column": "score", "op": ">=", "value": 8}
+)
+[TO_SHEET] = [j.id for j in SURVEY.joins if (j.child_table, j.parent_table) == (MARKS, SHEETS)]
+BY_ITS_SHEET = RowsHaving(
+    aggregation="made",
+    figures=[RowsFigure(aggregation="count")],
+    op=">=",
+    value=1,
+    by=ColumnRef(table=SHEETS, column="sheet_id", via=[TO_SHEET]),
+)
+MARKED_SHARE = Measure(derive=Derived(op="ratio", of=0, other=1), label="share")
 MANY = RowsHaving.model_validate({"aggregation": "count", "op": ">=", "value": 3})
 NOT_X = ConditionTree(none_of=[OUT])
 AN_AREAS_FIRST = ConditionTree(one_row=OneRow(table=DESKS, each=["area"], by="desk_id"))
@@ -322,6 +335,21 @@ NORTH = Condition(table=DESKS, column="area", op="=", value="north", via=[TO_DES
         asked(DESKS_COUNT, rows_in=[HAS_ANY.model_copy(update={"present": False})]),
         asked(DESKS_COUNT, rows_in=[HAS_ANY.model_copy(update={"having": MANY})]),
         asked(DESKS_COUNT, dimensions=[Dimension(table=DESKS, label="any", rows_in=HAS_ANY)]),
+        # The sheets with marks and those with none, of all or beside all: their own marks.
+        asked(count(), rows_in=[MARKED]),
+        asked(count(), rows_in=[MARKED.model_copy(update={"present": False})]),
+        asked(count(), rows_in=[MARKED.model_copy(update={"subject": SHEETS})]),
+        asked(count(), rows_in=[MARKED.model_copy(update={"having": AT_LEAST_EIGHT})]),
+        asked(count(rows_in=[MARKED]), count(), MARKED_SHARE),
+        asked(count(rows_in=[MARKED]), SCORES),
+        asked(count(rows_in=[MARKED]), count(), dimensions=[by(DESKS, "area")]),
+        asked(count(), dimensions=[Dimension(table=SHEETS, label="marked", rows_in=MARKED)]),
+        asked(
+            Measure(table="over", column="m0", aggregation="sum", label="marked"),
+            over=InnerQuery(
+                measures=[count()], dimensions=[by(SHEETS, "desk_id")], rows_in=[MARKED]
+            ),
+        ),
         # Not told of the state, though it is read by another column of the row.
         asked(
             count(),
@@ -746,6 +774,10 @@ def test_the_day_a_metric_is_told_by_is_read_only_by_a_period_of_its_own():
         asked(count(), filters=[ConditionTree(none_of=[X, said("state", "=", "T")])]),
         asked(count(MARKS), filters=[said("state", "=", "D")]),
         asked(count(), dimensions=[by(SHEETS, "desk_id")], filters=[said("state", "=", "D")]),
+        # The marks of the sheets counted are of none it leaves out.
+        asked(count(), filters=[said("state", "=", "D")], rows_in=[MARKED]),
+        asked(count(rows_in=[MARKED]), count(), MARKED_SHARE, filters=[said("state", "=", "D")]),
+        asked(count(filters=[said("state", "=", "D")], rows_in=[MARKED])),
         asked(
             DESKS_COUNT, rows_in=[HAS_ANY.model_copy(update={"filters": [said("state", "=", "D")]})]
         ),
@@ -771,6 +803,7 @@ def every_sheet(name: str, value: str) -> Condition:
         # A row named by its number, one by one, or by the number of the row it reaches.
         asked(PAGES, filters=[said("sheet_id", "=", "4")]),
         asked(PAGES, filters=[said("sheet_id", "in", ["4", "1"])]),
+        asked(count(rows_in=[MARKED]), PAGES, filters=[said("sheet_id", "=", "4")]),
         asked(SCORES, filters=[every_sheet("sheet_id", "4")]),
         asked(SCORES, filters=[said("sheet_id", "=", "4")]),
         asked(count(MARKS), filters=[every_sheet("mark_id", "4")]),
@@ -903,7 +936,15 @@ def listed(*of: Dimension) -> QuerySpec:
         # What a ratio is divided by, counted without what it is a part of.
         (asked(Measure(metric="svy.asks_per_sheet", label="asks of a sheet")), "one side"),
         # What a desk has elsewhere, of marks the sheets are read for.
-        (asked(DESKS_COUNT, rows_in=[RowsIn(table=MARKS, within="ever")]), "elsewhere"),
+        (asked(DESKS_COUNT, rows_in=[MARKED]), "elsewhere"),
+        # What a sheet has of pairs, which are of two sheets each: of which is not told.
+        (asked(count(), rows_in=[RowsIn(table=PAIRS, within="ever")]), "elsewhere"),
+        # The sheets' own marks, asked of the questions put about the sheets too.
+        (asked(count(), count(QUERIES), rows_in=[MARKED]), "elsewhere"),
+        # Marks told whose they are by the sheet they are read with.
+        (asked(count(), rows_in=[MARKED.model_copy(update={"having": BY_ITS_SHEET})]), "elsewhere"),
+        # The desks those marks are asked of, of the sheets' own.
+        (asked(count(), rows_in=[MARKED.model_copy(update={"subject": DESKS})]), "elsewhere"),
         # A date picked among the sheets, the steps they are, the periods they give.
         (
             asked(
@@ -949,6 +990,49 @@ def test_what_no_condition_can_be_put_at_is_not_answered(spec: QuerySpec, why: s
     with pytest.raises(Unheld, match=why) as raised:
         with_left_out(TOLD, spec)
     assert (raised.value.rule, raised.value.said) == (RULE, QUOTE)
+
+
+# The desks of the east are tried ones: they, their sheets and the marks of those are in no figure.
+EAST = Condition(table=DESKS, column="area", op="=", value="east")
+OF_DESKS = left_out(
+    EAST,
+    tables={DESKS: [], SHEETS: [TO_DESK], MARKS: [TO_SHEET, TO_DESK]},
+    only=(),
+    statement="s5",
+)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        asked(count(), rows_in=[MARKED]),
+        asked(count(rows_in=[MARKED]), count(), MARKED_SHARE),
+        asked(count(), dimensions=[Dimension(table=SHEETS, label="marked", rows_in=MARKED)]),
+    ],
+)
+def test_the_marks_of_the_sheets_counted_are_of_the_desks_those_are(spec: QuerySpec):
+    kept = with_left_out(known(OF_DESKS), spec)
+    assert (kept.placed, kept.now) == ((OF_DESKS,), (OF_DESKS,))
+    of_the_rest = {**ALL, SHEETS: [r for r in SHEET_ROWS if r[2] != "d3"]}
+    assert answered(kept.spec, ALL) == answered(spec, of_the_rest) != answered(spec, ALL)
+    # Those its writer left out are left out of their marks too.
+    west = NORTH.model_copy(update={"op": "!=", "value": "east"})
+    itself = spec.model_copy(update={"filters": [west]})
+    assert verdict(itself, OF_DESKS) == "out"
+    assert with_left_out(known(OF_DESKS), itself).spec == itself
+
+
+def test_what_two_tables_hold_of_one_sheet_is_of_that_sheet():
+    # The marks of the sheets that a question was put about: a sheet is what both are of.
+    of_queries = left_out(tables={SHEETS: [], MARKS: [], QUERIES: []})
+    spec = asked(count(MARKS), rows_in=[RowsIn(table=QUERIES, subject=SHEETS, within="ever")])
+    kept = with_left_out(known(of_queries), spec)
+    assert kept.now == (of_queries,)
+    assert answered(kept.spec, ALL) == answered(spec, CLEAN) != answered(spec, ALL)
+    # Where the calculations count the marks with those of a blank sheet, they are not left out.
+    unread = left_out(tables={SHEETS: [], QUERIES: []})
+    with pytest.raises(Unheld, match="elsewhere"):
+        with_left_out(known(unread), spec)
 
 
 # A rule told by a column that is not among those a question is given.

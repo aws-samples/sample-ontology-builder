@@ -14,7 +14,9 @@ them (Uncounted.tables), one thing is so (`_Read.state`):
 - `open`: it counts them.
 
 A list of rows counts none: what is asked of each of them is shown of each. What each of them comes
-to is a figure all the same (RowsIn.having).
+to is a figure all the same (RowsIn.having). Rows elsewhere that the counted rows are kept by, or
+told apart by, are those rows' own ("the tickets that were handed in at the door"): where the ones
+counted leave the rule's rows out, no row elsewhere is of one left out (`_Read.asked_of`).
 
 A question about those rows themselves ("how many were printed for rehearsals") is not answered by
 leaving them out. It is one where its spec says so (`_Read.asks`): its conditions are of them alone,
@@ -64,10 +66,12 @@ from core.query.plan.errors import PlanRefusal
 from core.query.plan.expression import bound_condition
 from core.query.plan.held import placed as definitions_placed
 from core.query.plan.render import condition_said
+from core.query.plan.resolve_fields import rows_in
 from core.query.repeated_rows import _LETTERS, held_statements, unheld_but, without_once
 from core.query.rows_counted import (
     ITSELF,
     At,
+    Path,
     Place,
     Relation,
     Relations,
@@ -310,7 +314,62 @@ class _Read:
         ]
         if said and self.named.some(*said, rule.rule.out) is False:
             return "out"
+        of = {self.state(rule, p, own) for p, own in self.asked_of(rule, place, by)}
+        if of and "open" not in of:
+            return "named" if "named" in of else "out"
         return "named" if self._named(rule, place, by) else "open"
+
+    def asked_of(self, rule: LeftOut, place: Place, by: Relation) -> list[tuple[Place, Relation]]:
+        """The places whose counted rows a place of rows elsewhere is asked of, each with the
+        relation its rows reach the rule's by, where those elsewhere, by the relation `by`, reach
+        the very row the counted one does: both are of one thing, and that row is the thing's.
+        None where that is not certain, or where rows of two tables are counted."""
+        level, top = level_of(self.whole)
+        if place.kind != "kept" or place.table == rule.table or place.at[: len(top)] != top:
+            return []
+        match place.at[len(top) :]:
+            case ("measures", i, "rows_in", _):
+                of = [p for p in self.every if p.kind == "figure" and p.at == (*top, "measures", i)]
+            case ("rows_in", _) | ("dimensions", _, "rows_in"):
+                of = [p for p in self.every if p.kind in ("figure", "below")]
+            case _:
+                return []
+        ways = {t.table: t.via for t in rule.rule.tables}
+        counted = {p.table for p in of}
+        if len(counted) != 1 or not counted <= {rule.table, *ways}:
+            return []
+        [table] = counted
+        own = self.relations.by(table, rule.table, () if table == rule.table else ways[table])
+        [its] = [r for at, r in rows_elsewhere(self.whole) if at == place.at]
+        if own is None or (its.having is not None and its.having.by is not None):
+            return []
+        counting = {p.at for p in of}
+        figures = [m for i, m in enumerate(level.measures) if (*top, "measures", i) in counting]
+        asked = QuerySpec(answerable=True, measures=figures, dimensions=level.dimensions)
+        alone = RowsIn(table=its.table, subject=its.subject, within="ever")
+        try:
+            tied = rows_in(self.snapshot, asked, table, alone, "rows_in")
+        except PlanRefusal:
+            return []
+        mine = self._tie(table, tied.subject.id, [c.name for c in tied.mine])
+        theirs = self._tie(its.table, tied.subject.id, [c.name for c in tied.theirs])
+        if mine is None or theirs is None:
+            return []
+        beyond = [path[len(theirs) :] for path in by if path[: len(theirs)] == theirs]
+        return [(p, own) for p in of] if any((*mine, *rest) in own for rest in beyond) else []
+
+    def _tie(self, table: str, subject: str, columns: list[str]) -> Path | None:
+        """The way from a table's rows to the thing they are of, which these columns name: none to
+        go for the thing's own rows. None where it is not one join."""
+        if table == subject:
+            return ()
+        found = [
+            j.id
+            for j in self.snapshot.joins
+            if (j.child_table, j.parent_table) == (table, subject)
+            and {child for child, _ in j.pairs} == {*columns}
+        ]
+        return (found[0],) if len(found) == 1 else None
 
     def _named(self, rule: LeftOut, place: Place, by: Relation) -> bool:
         """Whether the rows a place counts are told by their own key, or by that of the row of the
@@ -524,10 +583,10 @@ def _put(read: _Read, rule: LeftOut, written: dict[str, Any]) -> list[tuple[At, 
         if len(each) != 1 or any(p.table not in ways for p in listed):
             raise Unheld(rule, "a list of these rows and of others")
         found.append(((*top, "filters"), tree(listed[0].table)))
-    for p, _ in open_:
+    for p, by in open_:
         if p.kind == "picked":
             raise Unheld(rule, "a date or a period read of the rows")
-        if p.kind == "kept":
+        if p.kind == "kept" and not read.asked_of(rule, p, by):
             if p.table != rule.table:
                 raise Unheld(rule, "what a thing has elsewhere")
             found.append(((*p.at, "kept"), tree(p.table)))
