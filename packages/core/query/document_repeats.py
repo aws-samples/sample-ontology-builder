@@ -36,7 +36,10 @@ order that a column holds, their own words do: they name no other thing than the
 be of. Where no column says which row is taken, the data does: the rows of one thing are alike
 throughout, as what was written twice is and the parts of a whole are not (core.knowledge.
 rows_alike). A business seldom calls the number its rows share what the catalog calls it, and then
-nothing but the data tells.
+nothing but the data tells. What two people wrote, or one by two ways, is never alike throughout:
+it is told apart by who wrote it, how and when. There the words have to say more, that the rows
+are alike in how much each of them records too ("the same shelf, day and number of books"), and
+the data that they differ in no other number (`Repeats.borne_out`).
 """
 
 import json
@@ -198,6 +201,19 @@ class Repeats(BaseModel):
         if self.data is None or not self.data.read:
             return False
         return self.data.written_again if self.data.things else self.told
+
+    def borne_out(self, sizes: Set[str]) -> bool:
+        """Whether code carries it out, by which columns of its table are sizes too (module doc):
+        what no reader of the document alone knows."""
+        if self.upheld or self.row is None:
+            return self.upheld
+        by_size = self.told and not sizes.isdisjoint(self.row.each)
+        return by_size and self.measured and sizes.isdisjoint(self.data.apart if self.data else ())
+
+    @property
+    def measured(self) -> bool:
+        """Whether the data was read, and has things of several rows."""
+        return self.data is not None and self.data.read and self.data.things > 0
 
 
 class DocumentRepeats(BaseModel):

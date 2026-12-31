@@ -701,6 +701,31 @@ def test_rows_in_no_order_are_borne_out_by_rows_alike_throughout(
     assert ordered.upheld
 
 
+def test_rows_said_to_be_alike_in_a_size_are_borne_out_where_no_other_size_parts_them():
+    """Two entries of one parcel, by hand and by the scanner, are told apart by the way and the time
+    and are never alike throughout: the words say that they are of one weight too."""
+    parted = alike(6, 0).model_copy(update={"apart": {"way": 6, "typed_at": 5}})
+    row = OneRow(table=SHEETS, each=["form_ref", "day", "weight"])
+
+    def borne_out(sizes: set[str], data: RowsAlike | None = parted, **said: Any) -> bool:
+        said = {"statements": ["s0"], "quote": "q", "row": row, **said}
+        return Repeats(data=data, **said).borne_out(sizes)
+
+    assert borne_out({"weight", "price"})
+    assert not borne_out({"weight", "price"}, told=False)
+    # What they are alike in is no size, or another size parts them, or nothing was read of them.
+    assert not borne_out({"price"})
+    assert not borne_out(
+        {"weight", "price"}, parted.model_copy(update={"apart": {"way": 6, "price": 1}})
+    )
+    assert not borne_out({"weight"}, None)
+    assert not borne_out({"weight"}, alike(6, 0, "over_budget"))
+    # And those borne out without it are, whatever the sizes.
+    assert borne_out(set(), alike(3, 3)) and borne_out({"weight"}, alike(3, 3))
+    left = Condition(table=SHEETS, column="state", op="=", value="X")
+    assert Repeats(statements=["s0"], quote="q", left_out=left).borne_out(set())
+
+
 def test_where_nothing_repeats_so_far_a_rule_that_names_its_thing_is_borne_out():
     row = OneRow(table=SHEETS, each=["form_ref"])
     for told in (True, False):

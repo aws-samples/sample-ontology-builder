@@ -124,7 +124,7 @@ def sheet_of(
         repeats=tuple(
             (tuple(at[s] for s in x.statements if s in at), x)
             for x in (repeats.kept if repeats is not None else [])
-            if x.upheld
+            if x.upheld or x.measured  # the catalog says the rest (repeated_rows.carried_out)
         ),
         uncounted=tuple(
             (at[x.statement], x)

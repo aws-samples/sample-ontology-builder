@@ -698,6 +698,43 @@ CARRIED = snapshot(
 )
 
 
+def test_rows_entered_two_ways_are_one_where_the_words_name_their_amount_too():
+    """A sheet typed in at the desk and read in by the scanner has another number each time and
+    another state: of one desk, day and number of pages, as the document says, they are one."""
+    typed = [(1, "a", "d1", D(2031, 5, 1), "D", 4), (2, "b", "d1", D(2031, 5, 2), "D", 6)]
+    read_in = [(11, "a-s", "d1", D(2031, 5, 1), "X", 4), (12, "b-s", "d1", D(2031, 5, 2), "X", 6)]
+    alone = [(20, "c", "d2", D(2031, 5, 1), "X", 4)]
+    both = {**ONCE, SHEETS: [*typed, *read_in, *alone], MARKS: [], QUERIES: []}
+    once = {**both, SHEETS: [*typed, *alone]}
+    each = ["desk_id", "day", "pages"]
+    data = read_alike(SURVEY, SHEETS, each, Asks(both, SURVEY), 10**6)
+    assert (data.same, data.apart) == (0, {"form_ref": 2, "state": 2})
+    of_each = rule(data, row=OneRow(table=SHEETS, each=each))
+    assert carried_out(known(of_each)) == [of_each]
+    for spec in (asked(count()), asked(PAGES), asked(PAGES, dimensions=[by(SHEETS, "desk_id")])):
+        kept = with_once(known(of_each), spec)
+        assert kept.placed == (of_each,)
+        assert answered(kept.spec, both) == answered(spec, once) != answered(spec, both)
+    # A figure by the state, in which the two differ, is not answered so: which holds is not said.
+    by_state = with_once(known(of_each), asked(count(), dimensions=[by(SHEETS, "state")]))
+    made = compile_plan(SURVEY, by_state.spec)
+    assert differs_in(known(of_each), [of_each], made.sql) == (of_each, "state")
+    # Said to be alike in no amount, or in one by its reader alone, they are not one.
+    unsized = OneRow(table=SHEETS, each=["desk_id", "day"])
+    parted = read_alike(SURVEY, SHEETS, unsized.each, Asks(both, SURVEY), 10**6)
+    assert carried_out(known(rule(parted, row=unsized))) == []
+    assert (
+        carried_out(
+            known(
+                of_each.model_copy(
+                    update={"repeats": of_each.repeats.model_copy(update={"told": False})}
+                )
+            )
+        )
+        == []
+    )
+
+
 def test_the_condition_goes_by_the_relation_the_rows_were_written_again_by():
     """The packs of the marks of a and of c, each labelled with one of the sheets of theirs."""
     pack = {1: 1, 2: 1, 6: 2, 7: 2, 8: 2}

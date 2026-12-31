@@ -209,10 +209,12 @@ def _whole(snapshot: KnowledgeSnapshot, rule: Upheld) -> bool:
     it out, that no order of a document's says which row is taken (what such rows hold is not
     alike, and a question may be of each of them), and that every column of it is there."""
     repeats = rule.repeats
-    if not repeats.upheld or (repeats.row is not None and repeats.row.by is not None):
+    if repeats.row is not None and repeats.row.by is not None:
         return False
     table = next((t for t in snapshot.tables if t.id == rule.table), None)
     if table is None:
+        return False
+    if not repeats.borne_out({c.name for c in table.columns if c.role == "measure"}):
         return False
     if repeats.row is not None:
         read = [(table.id, name) for name in repeats.row.each]
