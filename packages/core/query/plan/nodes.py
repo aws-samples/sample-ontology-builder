@@ -984,8 +984,10 @@ class Roster(Part):
     roster.every): `every`, the table that registers them grouped by the same keys, of no
     figure; a thing no row is counted for is a row, each of the `figures` 0 or of no value
     by §2.3's rule, none of any value where the question asks for it so (`blank`). A group of
-    no thing registered (no key, one the table does not hold) stays as it is; a row of the
-    things of no value in any key is none of them."""
+    no thing registered (no key, one the table does not hold) stays as it is, but one of no
+    key and of no figure either (the repairs of no shop, averaged by hours none of them has):
+    it names nothing and says nothing. A row of the things of no value in any key is none of
+    them."""
 
     input: Project | Meet
     every: Project

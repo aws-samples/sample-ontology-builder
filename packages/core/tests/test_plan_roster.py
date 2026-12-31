@@ -239,6 +239,37 @@ def test_a_registered_row_of_no_value_in_the_breakdown_is_none_of_the_things():
     assert answer(asked, of_it) == [("east", 0), ("north", 0), ("south", 0), (None, 1)]
 
 
+@pytest.mark.parametrize("no_shop", [None, ""])
+def test_a_group_of_no_name_and_no_figure_is_no_row_and_one_of_either_is(no_shop):
+    """Repairs of no shop that none has the hours of: averaged by shop, they were a last row of
+    empty cells alone (2026-12-31)."""
+    waiting = ("r7", no_shop, date(2026, 3, 9), "tyre", None, None)
+    rows = {**ROWS, "x.repairs": [*ROWS["x.repairs"][:4], waiting]}
+    assert answer(spec([HOURS], [NAMED]), rows) == [
+        ("Alder", 2.0),
+        ("Birch", None),
+        ("Cedar", None),
+        ("Dogwood", None),
+    ]
+    by_key = [(r[0], r[-1]) for r in answer(spec([HOURS], [shop()]), rows)]
+    assert by_key == [("s1", 2.0), ("s2", None), ("s3", None), ("s4", None)]
+    # Counted, it is a row: what the rows add up to is not less for it.
+    counted = answer(spec([COUNT, HOURS], [NAMED]), rows)
+    assert (None, 1, None) in counted and sum(r[1] for r in counted) == 4
+    assert (no_shop, 1) in [(r[0], r[-1]) for r in answer(spec([COUNT], [shop()]), rows)]
+    # So is one that has a name, no one registered it or not.
+    unknown = {**rows, "x.repairs": [("r5", "s7", date(2026, 3, 9), "tyre", 7.0, None)]}
+    assert ("s7", None) in [(r[0], r[-1]) for r in answer(spec([HOURS], [shop()]), unknown)]
+
+
+def test_a_group_of_no_name_and_no_figure_is_not_counted_after_it_is_left_out():
+    waiting = ("r7", None, date(2026, 3, 9), "tyre", None, None)
+    rows = {**ROWS, "x.repairs": [*ROWS["x.repairs"][:4], waiting]}
+    inner = InnerQuery(measures=[HOURS], dimensions=[NAMED], period=MARCH)
+    shops = Measure(table="over", aggregation="count", label="shops")
+    assert answer(QuerySpec(answerable=True, over=inner, measures=[shops]), rows) == [(4,)]
+
+
 def test_every_registered_one_is_said_by_each_breakdown_it_is_shown_by():
     [said] = [n for n in compiled(spec([COUNT], [NAMED, REGION])).notes if n.code == "roster.every"]
     assert said.params == {"table": "shops", "breakdown": "shop, region"}
