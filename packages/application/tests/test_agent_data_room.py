@@ -295,6 +295,42 @@ def test_a_split_shows_its_answered_parts_with_the_part_that_asks():
     assert turn.text == "- 국가: Greece, n: 9034\n\n'등록 단말 수'은(는) 어느 지표로 볼까요?"
 
 
+def test_an_answer_whose_sections_came_as_text_is_not_written_again():
+    """The final answer's sections came as one JSON text and its flag as "false": both were
+    refused by their types, and the whole answer was written once more (2026-12-31)."""
+    sections = [{"text": "[1] 좌석은 3개입니다.", "references": ["question-1"]}]
+    written = {"sections": json.dumps(sections, ensure_ascii=False), "procedure_asked": "false"}
+    declared = {
+        "type": "object",
+        "properties": {
+            "sections": {"type": "array", "items": {"type": "object"}},
+            "procedure_asked": {"type": "boolean"},
+        },
+    }
+
+    class WritesText:
+        async def complete(self, model_id, messages, tools, output_tokens, *, forced=None):
+            return ModelReply(content=[tool_use("compose_answer", "composed", dict(written))])
+
+    loop, turn = reader_turn(WritesText())
+    ran = []
+
+    async def schemas():
+        return [{"toolSpec": {"name": "compose_answer", "inputSchema": {"json": declared}}}]
+
+    async def execute(turn, call):
+        ran.append(call.arguments)
+        return {"status": "grounded_answer", "sections": [], "message": "좌석은 3개입니다."}
+
+    loop.tools.schemas, loop.tools.execute = schemas, execute
+    asyncio.run(loop._run(turn))
+    assert turn.status == "completed", turn.error
+    assert ran == [{"sections": sections, "procedure_asked": False}] and turn.model_calls == 1
+    # The turn's own transcript keeps what the model wrote.
+    (use,) = [b["toolUse"] for m in turn.messages for b in m["content"] if "toolUse" in b]
+    assert use["input"] == written
+
+
 def test_a_repair_call_that_fails_answers_with_the_composed_answer():
     """The repair's model call timed out: the turn failed, the answer composed before it
     lost. It answers with the composed answer."""
