@@ -31,6 +31,8 @@ from core.query.default_filter import defaulted_by
 from core.query.held import tag_of
 from core.query.over_columns import as_inner_columns, direct_dimensions
 from core.query.plan.as_of import as_of_its_end
+from core.query.plan.belonging import Asked, Belonging, Named, belonging, with_belonging
+from core.query.plan.belonging import Written as ConditionWritten
 from core.query.plan.bound import (
     Additivity,
     BoundDimension,
@@ -888,6 +890,10 @@ def _placed(
     return parts
 
 
+# A column a part's rows do not find.
+_UNREACHABLE = "across.unreachable"
+
+
 @dataclass(frozen=True)
 class _Found:
     """Where a part's table finds a column (_read_as)."""
@@ -1243,10 +1249,6 @@ def _axis_named(snapshot: KnowledgeSnapshot, table: str, column: str) -> str:
     return f"{table_label(snapshot, table)}.{found.label if found and found.label else column}"
 
 
-# A condition of the question, its place, and whether a definition placed there says it.
-Asked = tuple[Condition | ConditionTree, SpecPath, bool]
-
-
 def _asked_each(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Asked]:
     """The question's conditions. A tree that every row holds each condition of is read as those
     where one of them is a default filter's, which is not asked of every part."""
@@ -1331,13 +1333,13 @@ def _part_spec(
     axes: list[tuple[str, str, int]],
     among: Collection[str],
     moved: Period | None = None,
-) -> tuple[QuerySpec, list[SpecPath], dict[SpecPath, OneOf]]:
+) -> tuple[QuerySpec, list[SpecPath], dict[SpecPath, OneOf], Belonging | None]:
     """A part as a spec of its own: its measures, the breakdown read on its table (the
     trend along its own date), the conditions its rows reach, the period (named on
     another counted table's date: read on its own, _counted_by); what is made after the parts
     meet left out. `among`: the tables of every part. With each condition's place in the whole
-    spec, and by their places the breakdowns and conditions read by a relationship followed for
-    several (_Found.one_of)."""
+    spec, by their places the breakdowns and conditions read by a relationship followed for
+    several (_Found.one_of), and those that rows belonging to its own hold for them."""
     table, along, _ = part
     counted = _counted(snapshot, spec)
     own_dated = any(
@@ -1352,14 +1354,17 @@ def _part_spec(
         said = _said_of(snapshot, spec, table, among, of, via, told)
         return _read_as(snapshot, table, of, column, said)
 
+    def unreachable(what: str) -> Unsupported:
+        return Unsupported(
+            _UNREACHABLE,
+            what=what,
+            table=table,
+            table_label=snapshot.table(table).label or table,
+        )
+
     def reached(found: _Found | None, what: str) -> _Found:
         if found is None:
-            raise Unsupported(
-                "across.unreachable",
-                what=what,
-                table=table,
-                table_label=snapshot.table(table).label or table,
-            )
+            raise unreachable(what)
         if found.axis:
             axes.append(found.axis)
         return found
@@ -1413,9 +1418,21 @@ def _part_spec(
         )
     filters: list[Condition | ConditionTree] = []
     paths = []
+    # The conditions no row of the part holds, and what the first of them is refused as.
+    elsewhere: list[Asked] = []
+    refused: Unsupported | None = None
     for c, at, told in _asked_each(snapshot, spec):
         if isinstance(c, ConditionTree):
-            filters.append(of_part(c, at, told))
+            read_so_far = len(axes)
+            try:
+                filters.append(of_part(c, at, told))
+            except Unsupported as error:
+                if error.code != _UNREACHABLE:
+                    raise
+                del axes[read_so_far:]
+                elsewhere.append((c, at, told))
+                refused = refused or error
+                continue
             paths.append(at)
             continue
         if _share_held_apart(snapshot, spec, table, c):
@@ -1423,6 +1440,10 @@ def _part_spec(
         read_as = found_in(c.table, c.column, c.via, told)
         if read_as is None and _holds_own_default(snapshot, spec, c, found_in):
             continue  # another table's share of the asker's scope: that table's part holds it
+        if read_as is None:
+            elsewhere.append((c, at, told))
+            refused = refused or unreachable(f"{c.table}.{c.column}")
+            continue
         found = reached(read_as, f"{c.table}.{c.column}")
         if found.one_of is not None:
             followed[at] = found.one_of
@@ -1432,6 +1453,11 @@ def _part_spec(
             )
         )
         paths.append(at)
+    whose = None
+    if refused is not None:
+        whose = _belonging(snapshot, spec, table, among, elsewhere)
+        if whose is None:
+            raise refused
     period: Period | RelativePeriod | None = moved or spec.period
     if period is not None and not _counted_by(snapshot, spec, table, counted):
         period = period.model_copy(update={"column": None})
@@ -1451,7 +1477,45 @@ def _part_spec(
             "compare": [],
         }
     )
-    return asked, paths, followed
+    return asked, paths, followed, whose
+
+
+def _belonging(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    table: str,
+    among: Collection[str],
+    asked: Sequence[Asked],
+) -> Belonging | None:
+    """The rows that hold the conditions no row of `table` does, each of them of one of its own
+    (belonging.py): every column read from there as it is where that table is counted."""
+
+    def found(of: str, name: Named, told: bool) -> _Found | None:
+        there, column, via = name
+        said = _said_of(snapshot, spec, of, among, there, via, told)
+        try:
+            return _read_as(snapshot, of, there, column, said)
+        except ResolveError:
+            return None  # in several ways, or by none that was named
+
+    def holds(name: Named, told: bool) -> bool:
+        return found(table, name, told) is not None
+
+    def said_there(of: str, c: ConditionWritten, told: bool) -> ConditionWritten | None:
+        def read(
+            t: str, column: str, via: list[str], told: bool = told
+        ) -> tuple[str, str, Sequence[str]]:
+            at = found(of, (t, column, tuple(via)), told)
+            if at is None or at.one_of is not None or at.axis is not None:
+                raise LookupError(column)
+            return at.table, at.column, at.via
+
+        try:
+            return with_columns(c, read, partial(read, told=True))
+        except LookupError:
+            return None
+
+    return belonging(snapshot, spec, table, asked, holds, said_there)
 
 
 def _met(
@@ -1477,7 +1541,9 @@ def _met(
         shift = key[2]
         moved = _moved(snapshot, spec, tables, today, shift) if shift else None
         try:
-            asked, paths, followed = _part_spec(snapshot, spec, key, figures, axes, among, moved)
+            asked, paths, followed, whose = _part_spec(
+                snapshot, spec, key, figures, axes, among, moved
+            )
             read.update(paths)
             if (twice := in_spec(snapshot, asked)) is not None:
                 # Two tables' codes of one thing asked to be two: of this part's rows, one column.
@@ -1494,6 +1560,9 @@ def _met(
                 reading,
                 followed,
             )
+            if whose is not None:
+                read.update(at for at, _ in whose.conditions)
+                found = with_belonging(snapshot, key[0], found, whose)
         except ResolveError as error:
             if error.code not in DATA_UNMET:
                 raise

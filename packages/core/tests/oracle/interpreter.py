@@ -300,7 +300,8 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # spec is refused (I1, M6). The period means the figures' dates; the partitions are read in
 # full (the compiler's same-range pruning of another date is a pending definition, a reading).
 # D15 A question condition on a table a measure cannot reach through N:1 joins: not
-# covered (the doc does not say whether it applies to the other measures only).
+# covered (the doc does not say whether it applies to the other measures only), but of rows that
+# each belong to one of those the measure counts (D80).
 # D16 = H4 (decided) Snapshot additivity (§3): a running total along the snapshot's day of
 # a count or count_distinct, and a share whose groups add up several of its days, are
 # refused; a period of one day is one day.
@@ -1010,6 +1011,21 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # figure moved so is counted over that one day, whatever the period's length, and meets the others
 # as any moved figure does (D26). It is of the day by the figure's own date. A day of which the
 # table has no row is read as D26 has it for a group without one.
+
+# D80 (definition table across.belonging) Of figures of several tables, a condition of the question
+# may be on rows that each belong to one row of another of those tables: the claims over a limit,
+# asked of the drivers beside the claims. No column of a driver says it. A driver is counted where
+# one of the claims that belong to it meets every condition a driver cannot hold, one such claim all
+# of them, among the claims their own table counts (I10); once, however many of them do. The rows
+# are those of the one table named in these conditions whose rows are each of one of the counted
+# ones, by the one relationship there is (D50), and read every column of them as they do where they
+# are counted (D57). Not covered, as D15: with no such table, or two; where a condition gives to
+# choose between something those rows hold and something the counted row holds by itself (the
+# drivers of a claim over a limit or in good standing: one with no claim is of them, or is not); of
+# one row kept of each thing, of what the rows of a thing come to, of entries (D21); and in a
+# question that says when, or asks of rows elsewhere besides (a period, a window, time buckets,
+# every registered thing, rows_in, periods of their own), whose tables a default gives a scope each,
+# or of tables of dated partitions.
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -3320,20 +3336,19 @@ def _moment_columns(e: contract.Expression) -> Iterator[contract.ColumnRef]:
 
 def _reads(items: Iterable[Written]) -> list[tuple[str, tuple[str, ...]]]:
     """(table, via) of each column the conditions read, the numbers they compare too."""
-    found: list[tuple[str, tuple[str, ...]]] = []
-    for c in items:
-        for x in _leaves(c):
-            if isinstance(x, Condition):
-                found.append((x.table, tuple(x.via)))
-            elif isinstance(x, contract.ColumnsCompared):
-                found += [(r.table, tuple(r.via)) for r in (x.column, x.other)]
-            elif isinstance(x, contract.OneRow):
-                found.append((x.table, tuple(x.via)))
-            elif isinstance(x, contract.NumbersCompared):
-                found += _expression_reads(x.expression)
-                if x.other is not None:
-                    found += _expression_reads(x.other)
-    return found
+    return [read for c in items for x in _leaves(c) for read in _leaf_reads(x)]
+
+
+def _leaf_reads(x: Any) -> list[tuple[str, tuple[str, ...]]]:
+    """The same of one of their leaves."""
+    if isinstance(x, Condition | contract.OneRow):
+        return [(x.table, tuple(x.via))]
+    if isinstance(x, contract.ColumnsCompared):
+        return [(r.table, tuple(r.via)) for r in (x.column, x.other)]
+    if isinstance(x, contract.NumbersCompared):
+        compared = [x.expression, *([x.other] if x.other is not None else [])]
+        return [read for e in compared for read in _expression_reads(e)]
+    return []
 
 
 def _shape(c: Written) -> tuple[int, int]:
@@ -3875,8 +3890,8 @@ def _shares_elsewhere(
     return elsewhere
 
 
-def said_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
-    """D57: the question's breakdowns and conditions as they are said of the rows of a table."""
+def _hears(data: Data, spec: QuerySpec, table_id: str) -> Callable[[Any], Any]:
+    """D57: how what the question says of a column is said of the rows of a table."""
 
     def heard(x: Any, told: bool = False) -> Any:
         if isinstance(x, list):
@@ -3897,14 +3912,94 @@ def said_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
                 said |= {"table": found[0], "column": found[1], "via": list(found[2])}
         return x.model_copy(update=said)
 
+    codes = _codes_read(spec.dimensions, spec.filters)
+    return heard
+
+
+def said_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
+    """D57: the question's breakdowns and conditions as they are said of the rows of a table."""
     if not data.among - {table_id}:
         return spec
-    codes = _codes_read(spec.dimensions, spec.filters)
+    heard = _hears(data, spec, table_id)
     # Whose rows elsewhere a breakdown is by is asked of every table.
     dims = [d if d.rows_in is not None else heard(d) for d in spec.dimensions]
     elsewhere = _shares_elsewhere(data, spec, table_id, heard)
     filters = [heard(c) for i, c in enumerate(spec.filters) if i not in elsewhere]
     return spec.model_copy(update={"dimensions": dims, "filters": filters})
+
+
+def _tells_apart(c: Written, reads: Callable[[Any], bool]) -> bool:
+    """D80: whether nothing a condition gives to choose from is of the counted row alone (`reads`:
+    whether the row holds all a leaf reads)."""
+    if isinstance(c, Condition):
+        return True
+    if c.all_of:
+        return all(_tells_apart(x, reads) for x in c.all_of)
+    return not (c.any_of or c.none_of) or not any(map(reads, _leaves(c)))
+
+
+def rows_belonging(
+    data: Data, spec: QuerySpec, table_id: str
+) -> tuple[QuerySpec, Callable[[dict], bool] | None]:
+    """D80: the question as it is said of a table's rows, and of the conditions they do not hold,
+    left out of it, whether one of the rows that belong to a row holds them all. None: they hold
+    every one, or it is not covered (D15)."""
+    own = said_of(data, spec, table_id)
+    if not data.among - {table_id}:
+        return own, None
+    heard = _hears(data, spec, table_id)
+    shares = _shares_elsewhere(data, spec, table_id, heard)
+    said = {i: heard(c) for i, c in enumerate(spec.filters) if i not in shares}
+
+    def here(leaf: Any) -> bool:
+        return all(data.reaches(table_id, table, via) for table, via in _leaf_reads(leaf))
+
+    apart = [i for i, c in said.items() if not all(map(here, _leaves(c)))]
+    asked = [spec.filters[i] for i in apart]
+    leaves = [x for c in asked for x in _leaves(c)]
+    timed = spec.period or spec.windows or spec.during or spec.near or spec.rows_in
+    if (
+        not apart
+        or timed
+        or any(d.time_grain or d.fill or d.rows_in for d in spec.dimensions)
+        or any(isinstance(x, contract.OneRow) for x in leaves)
+        or any(True for c in asked for _ in _leaves_of_things(c))
+        or any(getattr(x, "reading", None) for x in leaves)
+        or spec.defaulted
+        or not all(_tells_apart(said[i], here) for i in apart)
+    ):
+        return own, None
+    found = []
+    for other in {table for table, _ in _reads(asked)} - {table_id}:
+        ways = data.shortest(other, table_id)
+        if not ways or not data.one_relationship(ways):
+            continue
+        dated = (data.table(t) for t in (other, *(j.parent_table for j in ways[-1])))
+        if any(t.temporal_partition_keys for t in dated):
+            continue
+        there = [_hears(data, spec, other)(c) for c in asked]
+        if all(data.reaches(other, table, via) for table, via in _reads(there)):
+            found.append((other, ways[-1], there))
+    if len(found) != 1:
+        return own, None
+    [(other, way, there)] = found
+    keys = [key for _, key in way[-1].pairs]
+    whose = set()
+    for row in data.rows[other]:
+        belongs: dict | None = row
+        for join in way:
+            belongs = data.parent_row(join, belongs) if belongs is not None else None
+        if (
+            belongs is not None
+            and kept_by_rules(data, other, row)
+            and all(condition_holds(data, other, row, c) for c in there)
+        ):
+            whose.add(tuple(belongs.get(k) for k in keys))
+    left = [c for i, c in said.items() if i not in apart]
+    return (
+        own.model_copy(update={"filters": left}),
+        lambda row: tuple(row.get(k) for k in keys) in whose,
+    )
 
 
 def _asked_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
@@ -4942,6 +5037,8 @@ class Context:
     said: frozenset[str] = frozenset()
     # D57: the table whose rows the question here is said of already.
     rows_of: str | None = None
+    # D80: whether one of the rows that belong to a row of it holds the conditions it does not.
+    whose: Callable[[dict], bool] | None = None
 
     def asked_of(self, table_id: str) -> QuerySpec:
         """D57: the question as it is said of a table's rows, said of them once."""
@@ -6173,6 +6270,8 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     _columns_kinds(data, [*question, *f.conditions])
     holds = _holds_picked_last if f.once else condition_holds
     rows = [r for r in rows if all(holds(data, f.table, r, c) for c in question)]
+    if ctx.whose is not None:
+        rows = [r for r in rows if ctx.whose(r)]  # D80
     if spec.windows:
         points = Points(ctx)
         for w in spec.windows:
@@ -9299,7 +9398,7 @@ def aggregated_answer(ctx: Context) -> Answer:
         bucket is the same question asked of that bucket)."""
         slot = (id(f), asked)
         if slot not in cache:
-            own = said_of(data, spec, f.table)  # D57
+            own, whose = rows_belonging(data, spec, f.table)  # D57, D80
             tables = frozenset(g.table for g in everything)
             here = Context(
                 data,
@@ -9310,6 +9409,7 @@ def aggregated_answer(ctx: Context) -> Answer:
                 read_on=read_on,
                 said=said,
                 rows_of=f.table,
+                whose=whose,
             )
             whens = [b.when for d in own.dimensions if d.labels for b in d.labels.branches]
             for c in (*own.filters, *f.conditions, *whens):

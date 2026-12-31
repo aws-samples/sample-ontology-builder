@@ -1268,7 +1268,8 @@ def test_conditions_and_labels_of_several_tables_answer_as_the_interpreter_count
     """Definition table across.via, period.parent (D57, D54) with cond.tree, expression.case,
     dim.labels and measure.labels: the figures of two tables or three, each table's rows by the
     way they reach the player, one named or the one there is; asked of each player first and
-    counted again; a column one of them has no way to, or several, refused by both."""
+    counted again; by what rows that belong to them are (across.belonging, D80); a column one of
+    them has no way to, or several, refused by both."""
     kinds: Counter = Counter()
     wrong = []
     n = max(200, N // 10)

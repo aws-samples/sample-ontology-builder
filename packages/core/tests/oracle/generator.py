@@ -7457,7 +7457,8 @@ def step_example(c: Chooser, kind: str | None = None) -> Example:
 # reach the player the conditions and the breakdowns are of, each figure's own conditions of its
 # own table's; the same asked of each player first ("inner"); a period of the row each row
 # belongs to, of a table of several dates (period.parent, D54); a way named to one table's player
-# ("via"), which those of a table whose rows belong to it follow ("via_beside"); and what is
+# ("via"), which those of a table whose rows belong to it follow ("via_beside"); what is asked of
+# rows that belong to those of one of the tables, asked of these ("belonging", D80); and what is
 # refused, by both.
 ACROSS_KINDS = (
     "tree",
@@ -7475,6 +7476,7 @@ ACROSS_KINDS = (
     "refused",
     "by_code",
     "by_key",
+    "belonging",
 )
 _ACROSS_REFUSED = ("unreachable", "case_elsewhere", "several_ways", "no_way", "grain", "as_figure")
 BUYER, GIVEN = "pay.buyer", "pay.given"
@@ -7927,6 +7929,84 @@ def _by_key(c: Chooser) -> Example:
     return Example(w, QuerySpec(answerable=True, **asked), feats)
 
 
+def _of_a_line(c: Chooser) -> Condition | ConditionTree:
+    """A condition a line holds, by itself or by its head and its player: a head has several lines,
+    and a player several heads."""
+    kind = c.pick(["leaf", "leaf", "all", "any", "none", "number", "deep"])
+    lines = [
+        Condition(table=LINES, column="goods", op="=", value="a"),
+        Condition(table=LINES, column="goods", op="!=", value="b"),
+        Condition(table=LINES, column="qty", op=">=", value="2"),
+        Condition(table=LINES, column="qty", op="<", value="10"),
+        Condition(table=LINES, column="goods", op="is null", value=""),
+    ]
+    heads = [
+        Condition(table=HEADS, column="state", op="=", value="P"),
+        Condition(table=HEADS, column="state", op="is null", value=""),
+    ]
+    players = [
+        Condition(table=PLAYERS, column="country", op="=", value="KR"),
+        Condition(table=PLAYERS, column="country", op="not in", value=["KR"]),
+    ]
+    if kind == "leaf":
+        return c.pick([*lines, *heads, *players])
+    if kind == "all":
+        return ConditionTree(all_of=[c.pick(lines), c.pick([*lines, *heads, *players])])
+    if kind in ("any", "none"):
+        # Of the lines alone, or of what a head or a player could hold without one as well.
+        second = c.pick([*lines, *lines, *heads, *players])
+        return ConditionTree(**{f"{kind}_of": [c.pick(lines), second]})
+    # A number of the line and of its player, as a score of a case and of whose it is.
+    qty = Expression(column=ColumnRef(table=LINES, column="qty"))
+    twice = CaseBranch(when=c.pick([*heads, *players]), then=Expression(number=2))
+    by = Expression(case=Case(branches=[twice], otherwise=Expression(number=1)))
+    over = NumbersCompared(
+        expression=Expression(op=c.pick(["*", "/"]), left=qty, right=by),
+        op=c.pick([">", ">=", "<"]),
+        value=c.pick([1, 2, 4]),
+    )
+    number = ConditionTree(compared=over)
+    if kind == "number":
+        return number
+    return ConditionTree(all_of=[ConditionTree(any_of=[number, c.pick(lines)]), number])
+
+
+def _belonging(c: Chooser) -> Example:
+    """Figures of players, of their heads and of the lines of those, by what the lines or the heads
+    are: a player is counted whose line it is, once (D80). A line of no head, and a head of no
+    player, are of nobody; one that a rule leaves out is no line of theirs."""
+    w = lines_world(c)
+    who = {"aggregation": "count_distinct", "column": "player_id"}
+    figures = {
+        PLAYERS: Measure(table=PLAYERS, label="사람", **c.pick([{"aggregation": "count"}, who])),
+        HEADS: c.pick(
+            [
+                Measure(metric="o.heads.heads", label="주문"),
+                Measure(table=HEADS, label="주문", **who),
+                Measure(table=HEADS, aggregation="count", label="주문"),
+            ]
+        ),
+        LINES: _line_figure(c),
+    }
+    counted = c.pick([(PLAYERS, LINES), (HEADS, LINES), (PLAYERS, HEADS), (PLAYERS, HEADS, LINES)])
+    measures = [figures[t] for t in (counted if c.chance(0.6) else counted[::-1])]
+    filters = [_of_a_line(c) for _ in range(c.pick([1, 1, 2]))]
+    by = c.pick(["none", "none", "none", "country", "state"])
+    of = {"country": (PLAYERS, "country"), "state": (HEADS, "state")}.get(by)
+    dims = [Dimension(table=of[0], column=of[1], label="기준")] if of is not None else []
+    feats = w.features | {"across.belonging", f"across.belonging.by_{by}"}
+    if by != "none" and c.chance(0.4):
+        inner = InnerQuery(measures=measures, dimensions=dims, filters=filters)
+        again = [
+            Measure(table="over", aggregation="sum", column=f"m{i}", label=f"합 {i}")
+            for i in range(len(measures))
+        ]
+        feats.add("across.belonging.inner")
+        return Example(w, QuerySpec(answerable=True, measures=again, over=inner), feats)
+    asked = {"measures": measures, "dimensions": dims, "filters": filters}
+    return Example(w, QuerySpec(answerable=True, **asked), feats)
+
+
 def _across_refused(c: Chooser, why: str) -> Example:
     """What figures of several tables may not be asked: a column one of them has no way to, a
     way none of them starts, one of several not named, and what no question may be."""
@@ -7976,6 +8056,8 @@ def across_example(c: Chooser, kind: str | None = None) -> Example:
         return _by_code(c)
     if kind == "by_key":
         return _by_key(c)
+    if kind == "belonging":
+        return _belonging(c)
     if kind == "refused":
         return _across_refused(c, c.pick(_ACROSS_REFUSED))
     if kind in ("via", "via_inner"):

@@ -109,9 +109,11 @@ def test_drivers_kept_by_what_their_trips_are_are_not_kept_by_one_of_them():
         spec(measures=[DRIVEN], filters=[light]),
         spec(measures=[DRIVEN], filters=[where(TRIPS, "kind", "local")]),
         spec(measures=[DRIVEN], dimensions=[{"table": TRIPS, "column": "kind", "label": "종류"}]),
-        spec(measures=[DRIVEN, number(CLAIMS, "사고")], filters=[light]),
     ):
         assert refused(asked) in {"path.none", "across.unreachable", "condition.unreachable"}
+    # Beside the claims, a driver is asked for by those of the driver's own, of every trip (D80).
+    beside = spec(measures=[DRIVEN, number(CLAIMS, "사고")], filters=[light])
+    assert answered(beside) == [(3, 3)]
     # What is asked is told of the trips, or by whether there is such a trip.
     of_trips = DRIVEN | {"table": TRIPS, "column": "driver_id"}
     assert answered(spec(measures=[of_trips], filters=[where(TRIPS, "kind", "local")])) == [(3,)]
