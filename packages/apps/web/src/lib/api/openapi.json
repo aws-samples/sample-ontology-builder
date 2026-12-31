@@ -37950,8 +37950,7 @@
      "expression": {
       "anyOf": [
        {
-        "$ref": "#/components/schemas/Expression",
-        "description": "그 조건일 때의 수 (number 하나, 또는 식)"
+        "$ref": "#/components/schemas/Expression"
        },
        {
         "type": "null"

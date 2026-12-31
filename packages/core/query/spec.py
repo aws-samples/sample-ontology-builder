@@ -2630,5 +2630,9 @@ def spec_hash(spec: QuerySpec) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
 
-for _model in (Expression, CaseBranch, Case, NumbersCompared, ConditionTree, LabelBranch, Labels):
-    _model.model_rebuild()
+# Every model that names one written after it is finished here. Left to its first use, it is made
+# then, and not safely by two threads at once: of the parts of a question read side by side in a
+# process just started, one failed (2026-12-31).
+for _model in [m for m in vars().values() if isinstance(m, type) and issubclass(m, BaseModel)]:
+    if _model is not BaseModel:
+        _model.model_rebuild()
