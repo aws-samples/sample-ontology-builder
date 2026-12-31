@@ -203,3 +203,34 @@ test('no date goes on to a second line on a narrow screen, in a table or in its 
     expect(await splitDates(page)).toEqual([]);
   }
 });
+
+test('a table is headed by words, where its query names what it shows for itself', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await oneAnswer(page, id, {
+    question: '8월 매장별 신규 고객과 그 비율',
+    message: '**성수 본점**에 신규 고객이 가장 많습니다.',
+    columns: ['shop_nm', 'new_cnt', 'rate_pct'],
+    types: ['varchar', 'bigint', 'double'],
+    readings: ['', 'number', 'number'],
+    figures: 2,
+    rows: [
+      ['성수 본점', '312', '10.4'],
+      ['제주 애월점', '41', '5.8'],
+    ],
+    more: {
+      engine: 'ontop',
+      spec: null,
+      headings: { shop_nm: '매장', new_cnt: '신규 고객 수', rate_pct: '신규 비율 (%)' },
+    },
+  });
+  const table = page.getByRole('region', { name: '결과 표' });
+  await expect(table.getByRole('columnheader')).toHaveText([
+    '매장',
+    '신규 고객 수',
+    '신규 비율 (%)',
+  ]);
+  await expect(page.locator('.question-thread')).not.toContainText(/shop_nm|new_cnt|rate_pct/);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+});
