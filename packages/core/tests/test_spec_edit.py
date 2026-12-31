@@ -980,6 +980,33 @@ def test_an_edit_dropping_the_definition_is_sent_back_once_and_said():
     assert found.spec.measures[0].expression.held == d.tag()
 
 
+@pytest.mark.parametrize(
+    ("year", "readings"),
+    [
+        (2026, 1),  # the days a month said without its year is: nothing was dropped
+        (2025, 2),  # the same month of another year: told of, as any other days are
+    ],
+)
+def test_a_follow_up_that_says_the_month_again_keeps_the_days_it_was_of(year, readings):
+    """The answer before is kept with its days, and a question that says "in July" again is
+    written of July: told that it had dropped 1 to 31 July, it was written once more, 12 s, the
+    same (2026-12-31: 4 of the 17 follow-ups of the business questions told of a part)."""
+    d = score()
+    days = {"start": f"{year}-07-01", "end": f"{year}-07-31"}
+    july = {
+        "answerable": True,
+        "measures": [avg_of({"definition": d.id}), COUNT],
+        "dimensions": BY_CUSTOMER,
+        "period_relative": {"relative": "named", "month": 7},
+    }
+    engine = Edits([(july, [])])
+    found = _followed(engine, d, held_spec(d, period=days), "and how many rows each in July?")
+    assert found.status == "answered" and len(engine.asked) == readings
+    if readings > 1:
+        assert "period {" in str(engine.asked[1].failed[1])
+    assert ("sent_back.unkept" in [n.code for n in found.notes]) == (readings > 1)
+
+
 def test_a_follow_up_asking_back_is_asked_on_its_first_reading_never_held_as_an_edit():
     # A question back keeps no part of the spec before it: it asks. Read as an edit
     # dropping every part, it was sent back to keep them and never asked (BIRD-Interact

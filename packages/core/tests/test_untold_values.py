@@ -415,6 +415,43 @@ def test_a_number_of_a_row_two_columns_of_one_and_a_group_s_figure_are_read_too(
     assert untold_in(given(BOUGHT, "buyers"), spec_conditions(BOUGHT, spec)) == []
 
 
+def test_what_keeps_one_figure_s_rows_of_an_inner_question_is_read_by_the_column_there():
+    """By whichever way that column is read there. What puts the rows in a class keeps none, and a
+    month of a date is no column of the catalog."""
+
+    def kept(*filters: dict, on: str = "measures") -> list[tuple[str, str, tuple[str, ...]]]:
+        each = [
+            {"table": "dw.buys", "column": "buyer_id", "label": "Buyer"},
+            {"table": "dw.buys", "column": "place", "via": ["dw.gifts->dw.buys"], "label": "Place"},
+            {"table": "dw.buys", "column": "bought_on", "time_grain": "month", "label": "Month"},
+        ]
+        paid = {"table": "dw.buys", "aggregation": "sum", "column": "paid", "label": "Paid"}
+        counted: dict = {"table": "over", "aggregation": "count", "label": "Buyers"}
+        spec: dict = {"measures": [counted]}
+        if on == "measures":
+            counted["filters"] = list(filters)
+        elif on == "filters":
+            spec["filters"] = list(filters)
+        else:
+            branches = [{"when": f, "label": "Near"} for f in filters]
+            labels = {"branches": branches, "otherwise": "Far"}
+            spec["dimensions"] = [{"table": "over", "label": "Where", "labels": labels}]
+        spec |= {"answerable": True, "over": {"dimensions": each, "measures": [paid]}}
+        found = spec_conditions(BOUGHT, QuerySpec.model_validate(spec))
+        return [(c.name, k.op, k.texts) for k in found for _, c in k.columns]
+
+    north = {"table": "over", "column": "d1", "op": "=", "value": "North"}
+    for on in ("measures", "filters"):
+        assert kept(north, on=on) == [("place", "=", ("North",))]
+        assert kept({"any_of": [north, north | {"value": "East"}]}, on=on) == [
+            ("place", "=", ("North",)),
+            ("place", "=", ("East",)),
+        ]
+        assert kept(north | {"column": "d2", "value": "2026-07-01"}, on=on) == []
+        assert kept(north | {"column": "m0", "op": ">", "value": "9"}, on=on) == []
+    assert kept(north, on="labels") == []
+
+
 def _case(when, then, otherwise=None) -> Expression:
     branch = CaseBranch(when=when, then=then)
     return Expression(case=Case(branches=[branch], otherwise=otherwise))

@@ -158,6 +158,7 @@ def unkept(
         reading = [
             (k, table, column)
             for k in conditions
+            if _keeps(snapshot, k, record)
             for table, column in k.columns
             if any(_named(snapshot, b, table, column) for b in record.by)
         ]
@@ -174,6 +175,18 @@ def unkept(
         if guessed:
             found.append(Unkept(record, "guessed", guessed))
     return found
+
+
+def _keeps(snapshot: KnowledgeSnapshot, kept: Kept, record: Restricting) -> bool:
+    """Whether what keeps the rows and is no condition the writer wrote (kept_unwritten) may keep
+    those a word means: a metric's own condition does where the metric goes by that word, and the
+    period where the word is recorded by nothing but the column that is read on ("returned", by
+    the day of return, and never "late", by that and the day it was due back)."""
+    from core.query.document_statements import said
+
+    if kept.period:
+        return all(any(_named(snapshot, b, t, c) for t, c in kept.columns) for b in record.by)
+    return not kept.called or said(record.words, kept.called)
 
 
 def made_up(snapshot: KnowledgeSnapshot, given: Given, words: str, kept: Kept) -> list[str]:

@@ -57,7 +57,7 @@ from core.query.plan.held import (
     tagged,
     unplaced,
 )
-from core.query.plan_only import all_kept, left_out_alone, relationship
+from core.query.plan_only import all_kept, left_out_alone, relationship, to_its_table
 from core.query.previous_answer import previous_answer
 from core.query.relative_days import as_written, resolved
 from core.query.scope_choice import every_reading, picked, picked_all_notes, scope_choice
@@ -257,7 +257,8 @@ def author_reading(
     spec = requested_time(
         question, authored.spec, membership_writer=engine.name == "llm_membership"
     )
-    return replace(authored, spec=stated_sum(hinted, spec, person_words() or question))
+    spec = stated_sum(hinted, spec, person_words() or question)
+    return replace(authored, spec=to_its_table(spec, hinted))
 
 
 @dataclass(frozen=True)

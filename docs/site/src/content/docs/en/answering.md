@@ -196,6 +196,7 @@ A follow-up that changes the answer before it is written as an edit of that answ
 - The question before is asked over again inside the new one ("and on average over all of them?")
 - The change is recorded under another kind, but names the part, or the value a condition holds the rows to
 - The same calculation is written another way: a metric as the figure it computes, or a ratio whose figures moved to other places
+- The question says the days of that answer again ("and in May, by region?" after an answer of 1 to 31 May). The same month of another year is other days
 - The rows shown are now summarized, and the record says so
 
 A period recorded as changed whose days are still those of the answer before is sent back once too: "and July?" after an answer of August, written of August again. Written so again, it is answered, and the answer says which days it counts (`period.range`).

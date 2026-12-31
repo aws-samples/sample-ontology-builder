@@ -22,9 +22,11 @@ from test_spec_edit import Edits
 from core.analysis.athena import QueryResult
 from core.knowledge.model import (
     DefinitionStructure,
+    Filter,
     MetricKnowledge,
     TermKnowledge,
     TermRef,
+    TextForm,
     ValueLabel,
 )
 from core.knowledge.rdf import column_property, table_class
@@ -48,6 +50,7 @@ from core.query.untold_values import (
     REST_KEPT,
     UNTOLD_SAID,
     given,
+    kept_unwritten,
     sparql_conditions,
     spec_conditions,
     sql_conditions,
@@ -634,6 +637,143 @@ def test_a_term_or_a_metric_a_measure_uses_carries_its_word():
     found, model = _asked_of(
         CLUB.model_copy(update={"metrics": [metric]}), "How many regulars?", spec
     )
+    assert found.status == "answered" and len(model.calls) == 1
+
+
+MARCH = {"start": "2026-03-01", "end": "2026-03-31", "quote": "March 2026"}
+MARCH_ON = {"table": "club.members", "column": "seen_on"}
+
+
+def _metric(name: str = "members", time: str | None = None, *kept: Filter, **extra):
+    return MetricKnowledge(
+        id=f"club.members.{name}",
+        name=name,
+        label=extra.pop("label", name),
+        table="club.members",
+        aggregation="count",
+        target_column=None,
+        time_column=time,
+        filters=list(kept),
+        **extra,
+    )
+
+
+def _in_march(*by: str, column: str | None = "seen_on", metric=None, **fields) -> QuerySpec:
+    """The members of March, whom the question says were "seen", recorded by these columns."""
+    on = {} if column is None else {"column": {"table": "club.members", "column": column}}
+    counted = {"table": "club.members", "aggregation": "count"}
+    return QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "measures": [
+                {"label": "Members"} | (counted if metric is None else {"metric": metric})
+            ],
+            "period": MARCH | on,
+            "restricting": [_words("seen", *by)],
+            **fields,
+        }
+    )
+
+
+SEEN = "How many members were seen in March 2026?"
+
+
+def test_a_word_recorded_by_the_period_s_column_alone_is_kept_by_the_period():
+    """ "The members seen in March" are kept by March, on the day each was seen."""
+    found, model = _asked_of(CLUB, SEEN, _in_march("club.members.seen_on"))
+    assert found.status == "answered" and len(model.calls) == 1
+    # The metric's own date, where the period names none.
+    known = CLUB.model_copy(update={"metrics": [_metric(time="seen_on")]})
+    by_metric = _in_march("club.members.seen_on", column=None, metric="club.members.members")
+    found, model = _asked_of(known, SEEN, by_metric)
+    assert found.status == "answered" and len(model.calls) == 1
+    # Said of a month without its year.
+    march = {"relative": "named", "month": 3, "column": MARCH_ON}
+    in_a_month = _in_march("club.members.seen_on", period=None, period_relative=march)
+    found, model = _asked_of(CLUB, "How many members were seen in March?", in_a_month)
+    assert len(model.calls) == 1 and found.spec.period.column.column == "seen_on"
+
+
+def test_the_period_and_the_metrics_of_an_inner_question_keep_its_rows():
+    regular = _metric("regulars", None, Filter(column="grade", op="=", value="G1"))
+    known = CLUB.model_copy(update={"metrics": [regular]})
+    each = {"table": "club.members", "column": "member_id", "label": "Member"}
+    inner = {
+        "measures": [{"metric": regular.id, "label": "Regulars"}],
+        "dimensions": [each],
+        "period": MARCH | {"column": MARCH_ON},
+    }
+    counted = {"table": "over", "aggregation": "count", "label": "Members"}
+    spec = QuerySpec.model_validate({"answerable": True, "over": inner, "measures": [counted]})
+    kept = [(c.name, k.op, k.period) for k in kept_unwritten(known, spec) for _, c in k.columns]
+    assert kept == [("seen_on", "BETWEEN", True), ("grade", "=", False)]
+
+
+@pytest.mark.parametrize(
+    "by, fields",
+    [
+        # By another column too, the word says more of the day than that it is in the period.
+        (("club.members.seen_on", "club.members.grade"), {}),
+        # By another column alone, or by none.
+        (("club.members.grade",), {}),
+        ((), {}),
+        # No period: every member, seen or not.
+        (("club.members.seen_on",), {"period": None}),
+    ],
+)
+def test_a_word_the_period_does_not_say_is_sent_back(by, fields):
+    _, model = _asked_of(CLUB, SEEN, _in_march(*by, **fields))
+    assert len(model.calls) == 2 and RESTRICTING_SAID in told(model.calls[1])
+
+
+def _by_grade(**named) -> list:
+    """What is told of "how many regulars" counted by a metric that keeps the members of a grade."""
+    kept = Filter(column="grade", op=named.pop("op", "="), value=named.pop("value", "G1"))
+    club = named.pop("club", CLUB)
+    known = club.model_copy(update={"metrics": [_metric("m", None, kept, **named)]})
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="club.members.m", label="Regulars")],
+        restricting=[_words("regulars", "club.members.grade")],
+    )
+    kept_by = [*spec_conditions(known, spec), *kept_unwritten(known, spec)]
+    asked = given(known, "How many regulars are there?")
+    return [u.why for u in unkept(known, asked, spec.restricting, kept_by, [])]
+
+
+def test_a_word_is_kept_by_the_condition_of_the_metric_that_goes_by_it():
+    assert _by_grade(label="Number of regulars") == []
+    assert _by_grade(label="Count", synonyms=["regulars"]) == []
+    forms = {"ko": TextForm(label="단골 수", synonyms=["regulars 수"], origin="edited", basis="b")}
+    assert _by_grade(label="Count", i18n=forms) == []
+    # By its value said beside the word, and by there being one.
+    assert _by_grade(label="Number of regulars (G1)") == []
+    assert _by_grade(label="Number of regulars", op="is not null", value="") == []
+    # That it keeps a grade says nothing of the word where it is called something else.
+    assert _by_grade(label="Number of members") == ["unread"]
+    # What it is called names more than what it keeps, or it keeps the others: not told which.
+    assert _by_grade(label="Share of regulars, G2 to all") == ["unread"]
+    guests = MEMBERS.columns[1].model_copy(
+        update={"value_labels": {"G2": ValueLabel(display="guest")}}
+    )
+    club = snapshot(
+        [MEMBERS.model_copy(update={"columns": [guests, *MEMBERS.columns[2:]]}), VISITS]
+    )
+    assert _by_grade(label="Number of regulars", club=club) == []
+    assert _by_grade(label="Number of regulars (no guest)", club=club) == ["unread"]
+    for op, value in (("!=", "G1"), ("is null", ""), ("in", ["G1", "G2"])):
+        assert _by_grade(label="Number of regulars", op=op, value=value) == ["unread"]
+
+
+def test_a_word_kept_by_the_metric_s_own_condition_is_not_sent_back():
+    regular = _metric("regulars", None, Filter(column="grade", op="=", value="G1"))
+    known = CLUB.model_copy(update={"metrics": [regular]})
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric=regular.id, label="Regulars")],
+        restricting=[_words("regulars", "club.members.grade")],
+    )
+    found, model = _asked_of(known, "How many regulars are there?", spec)
     assert found.status == "answered" and len(model.calls) == 1
 
 

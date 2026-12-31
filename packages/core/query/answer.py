@@ -41,6 +41,7 @@ from core.query import (
     other_date,
     own_limits,
     path_progress,
+    period_as_condition,
     period_coverage,
     repeated_rows,
     roster_kinds,
@@ -1330,6 +1331,8 @@ def _edit_unkept(
     authored: Authored,
     spec: QuerySpec,
     question: str,
+    today: date,
+    chosen: Sequence[str] = (),
     said: Sequence[Condition | ConditionTree] = (),
 ) -> list[str]:
     """What of the spec shown before the question `spec`, written as its edit, no longer
@@ -1340,14 +1343,18 @@ def _edit_unkept(
     edit dropping every part, a question back was sent back to keep them and never asked
     (BIRD-Interact, 2026-12-06/07: 16 follow-ups over five full runs, 15 of them questions
     back, ended "records.source_required", one task's in every run). `said`: the conditions
-    it says of the whole question, read as a definition's own (HeldReading.conditions)."""
+    it says of the whole question, read as a definition's own (HeldReading.conditions). Its days
+    are compared, however each says them: the answer before is kept with its days, and a
+    follow-up that says "in May" again was told that it had dropped 1 to 31 May (2026-12-31)."""
     from core.query.held import held_in
+    from core.query.relative_days import in_days
 
     edit, edited = authored.edit, _spec_edited(authored)
     if edit is None or edited is None or authored.replayed or not spec.answerable:
         return []
     behind = {term.term for term, _ in left_behind(snapshot, edited, spec, question)}
     before = without_placed(snapshot, uncounted_rows.as_written(snapshot, edited), behind)
+    before, spec = (in_days(snapshot, s, today, question, chosen) for s in (before, spec))
     return spec_edit.unkept(before, spec, edit.changed, held_in(snapshot), said, snapshot)
 
 
@@ -1995,7 +2002,9 @@ def _spec_path(
             # A follow-up's edit of the spec shown before it that no longer holds a part of
             # it and does not list it as changed (spec_edit).
             edit_lost = (
-                _edit_unkept(state.snapshot, authored, spec, question, held.conditions)
+                _edit_unkept(
+                    state.snapshot, authored, spec, question, today, chosen, held.conditions
+                )
                 if checked
                 else []
             )
@@ -2585,6 +2594,24 @@ def _spec_path(
         ]
         with span("spec.validate", correction=bool(state.failed)):
             made = _compiled(state.snapshot, spec, question, today, sense_read=reading.read)
+            more = partial(
+                _more_compiled,
+                state.snapshot,
+                question=question,
+                today=today,
+                sense_read=reading.read,
+            )
+            if (
+                made.refusal is not None
+                and made.refusal.code == period_as_condition.UNUSED
+                and (days := period_as_condition.as_condition(state.snapshot, spec))
+                and (beside := more(days.of(spec), added="period_as_condition"))
+            ):
+                # A period on a date that no figure is counted by, said as the condition its writer
+                # would be told to write it as (query/period_as_condition.py).
+                spec, undefaulted, made = days.of(spec), days.of(undefaulted), beside
+                result.spec = spec
+                scoped.append(days.said)
             # A smaller answer after a partial refusal cannot vouch for the whole reading.
             may_tell_dates = made.ready is not None and not (
                 dates_told or authored.replayed or state.via_repair
@@ -2602,13 +2629,6 @@ def _spec_path(
                 result.spec = spec
                 scoped.append(left_out)
             added_keys: tuple[str, ...] = ()
-            more = partial(
-                _more_compiled,
-                state.snapshot,
-                question=question,
-                today=today,
-                sense_read=reading.read,
-            )
             if (
                 made.ready is not None
                 and (keyed := with_row_keys(state.snapshot, spec, question))
@@ -6599,7 +6619,7 @@ def _spec_unsaid(
         snapshot,
         given,
         records,
-        conditions,
+        [*conditions, *untold_values.kept_unwritten(snapshot, spec)],
         used,
         partial(restricting_words.term_applied, snapshot, spec, conditions),
         names_of(held_in(snapshot), rows_kept(spec)),

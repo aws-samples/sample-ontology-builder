@@ -53,7 +53,7 @@ from core.query.restricting_words import ASK_UNDEFINED
 from core.query.text_match import said_not
 
 if TYPE_CHECKING:
-    from core.query.spec import Measure, QuerySpec
+    from core.query.spec import Dimension, Measure, QuerySpec
 
 # The comparisons that keep rows by a value as it is written (a range, a pattern or a
 # function of it is not read here).
@@ -190,6 +190,10 @@ class Kept:
     op: str
     texts: tuple[str, ...] = ()
     numbers: tuple[str, ...] = ()
+    # Of a condition that is a metric's own, and none its writer wrote: what that metric is
+    # called. And whether it is the period the question counts by, on the column it is read on.
+    called: tuple[str, ...] = ()
+    period: bool = False
 
 
 def untold_in(given: Given, kept: Iterable[Kept]) -> list[str]:
@@ -494,13 +498,14 @@ def spec_conditions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Kept]:
     (Condition.defined) is the definition's, not read. A value is a text where its column
     holds texts, else a number."""
     from core.query.default_filter import _conditions
-    from core.query.over_columns import direct_dimensions
 
     by_id = {t.id: t for t in snapshot.tables}
-    projected = direct_dimensions(spec.over) if spec.over else {}
-    # _conditions also traverses labels and local measure filters; those do not
-    # establish that the outer report filtered this source dimension.
-    outer_rows = {id(c) for c in _conditions(spec.filters)} if projected else set()
+    projected = _inner_columns(spec)
+    # _conditions also traverses labels and cases: those class rows and leave none out, so they
+    # do not establish that a column of the inner question's rows was filtered by. What keeps
+    # the rows of one figure does, as it does where that names the column itself.
+    kept_by = [spec.filters, *(m.filters for m in spec.measures)]
+    outer_rows = {id(c) for part in kept_by for c in _conditions(part)} if projected else set()
     limits = _limits(spec)
     found: list[Kept] = []
     for c in _conditions(spec):
@@ -541,6 +546,66 @@ def spec_conditions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Kept]:
             )
         )
     return [*found, *_figure_conditions(snapshot, by_id, spec, limits)]
+
+
+def _inner_columns(spec: QuerySpec) -> dict[str, Dimension]:
+    """What the places of an inner question's rows (d0) are, of those that hold a column of the
+    catalog as it is, by whichever relationship it is read: never a part of a date, a range, a
+    label or a thing's belonging somewhere."""
+    return {
+        f"d{at}": d
+        for at, d in enumerate(spec.over.dimensions if spec.over is not None else ())
+        if d.column and not (d.time_grain or d.bins or d.labels or d.membership)
+    }
+
+
+# What keeps a metric's rows by one thing of a column: by one value, or by holding one.
+_BY_ONE = ("=", "is not null")
+
+
+def kept_unwritten(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Kept]:
+    """What keeps the rows of a spec that its writer wrote no condition for: the period its rows
+    are counted by, on each column it is read on, and the one thing a metric it counts is defined
+    to keep. "The loans returned in March" are those of a return day in March, and "the overdue
+    loans" are what the metric of that name counts: such words were read as kept by nothing, and
+    the spec sent back to be written again as it was (2026-12-31)."""
+    from core.query.spec_forms import read_on
+
+    def held(table_id: str, name: str) -> _Columns:
+        table = tables.get(snapshot.table_aliases.get(table_id, table_id))
+        columns = table.columns if table is not None else ()
+        return tuple((table, c) for c in columns if table is not None and c.name == name)
+
+    tables = {t.id: t for t in snapshot.tables}
+    metrics = {m.id: m for m in snapshot.metrics}
+    found: list[Kept] = []
+    for asked in (spec, *([spec.over] if spec.over is not None else [])):
+        relative = asked.period_relative if asked is spec else None
+        for period in (asked.period, relative):
+            for table_id, name, _ in read_on(period, asked.measures, snapshot) if period else ():
+                found.append(Kept(held(table_id, name), False, "BETWEEN", period=True))
+        for metric in (metrics[m.metric] for m in asked.measures if m.metric in metrics):
+            names = [metric.name, metric.label, *metric.synonyms]
+            names += [w for form in metric.i18n.values() for w in (form.label, *form.synonyms)]
+            found += [
+                Kept(columns, False, f.op, called=tuple(names))
+                for f in metric.filters
+                if f.op in _BY_ONE
+                and not _another_said(columns := held(metric.table, f.column), f.value, names)
+            ]
+    return [k for k in found if k.columns]
+
+
+def _another_said(columns: _Columns, value: object, names: list[str]) -> bool:
+    """Whether what a metric is called names a value of the column it keeps rows by beside its own
+    ("renewals, of renewals and first loans"): which of them a word means is not told by it."""
+    for _, column in columns:
+        for other in {*column.values, *column.value_labels} - {str(value)}:
+            label = column.value_labels.get(other)
+            called = [other, *([label.display, label.meaning] if label is not None else [])]
+            if any(w.strip() and said(w, names) for w in called):
+                return True
+    return False
 
 
 def _nested[T: BaseModel](value: Any, kind: type[T]) -> Iterator[T]:

@@ -177,6 +177,34 @@ def by_choice[T: BaseModel](part: T, snapshot: KnowledgeSnapshot) -> T:
     return part
 
 
+def to_its_table[T: BaseModel](part: T, snapshot: KnowledgeSnapshot) -> T:
+    """A spec, or a part of one, with each path it names to a column ending at that column's
+    table. The key a relationship leads on by is a column of the rows it leads from: "the branch
+    of a loan", read as the loan's own branch code by the relationship to the branches, names a
+    path past the loan. It chooses nothing, for the code is the same whichever way the loan leads
+    on, and read as a choice it was one the reading before had not made: the figures asked for were
+    refused (2026-12-31). One that ends at the column's table is as it was, a relationship of a
+    table's rows to others of its own among them; so is one that never comes by the column."""
+    joins = {join.id: join for join in snapshot.joins}
+
+    def ends(read: Reads) -> list[str]:
+        table = snapshot.table_aliases.get(read.table, read.table)
+        chain = [joins[ident] for ident in read.via if ident in joins]
+        if len(chain) != len(read.via) or not chain or chain[-1].parent_table == table:
+            return list(read.via)
+        for at, join in enumerate(chain):
+            if join.child_table == table and read.column in {child for child, _ in join.pairs}:
+                return list(read.via[:at])
+        return list(read.via)
+
+    if all(ends(read) == list(read.via) for _, read in _columns_read(part)):
+        return part
+    part = part.model_copy(deep=True)
+    for _, read in _columns_read(part):
+        read.via = ends(read)
+    return part
+
+
 def _said(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> set[tuple[str, ...]]:
     """Every relationship a spec says, as `relationship` tells one: by the path it names, with
     each stretch of it to a table on the way, or by the one column a join meets another table
