@@ -271,6 +271,10 @@ def test_the_state_of_a_day_is_of_the_rows_up_to_the_end_of_the_period():
     last = one(CHECKS, "state", by="id")
     assert answered(asked(CHECKS, state, last, period=_up_to(D(2026, 2, 7)))) == [(1, 11)]
     assert answered(asked(CHECKS, state, last, period=_up_to(D(2026, 2, 1)))) == [(0, 0)]
+    # Where every row counted is one of that day, another is asked of the same day: b's is the last
+    # of those that were ok by the end of January, so that only a's is left.
+    other = none_of(one(CHECKS, "state", by="sent_on", as_of=True))
+    assert answered(asked(CHECKS, state, other, period=JANUARY)) == [(1, 2)]
     inner = InnerQuery(
         measures=[nights], dimensions=[Dimension(table=CHECKS, column="state", label="state")]
     )
@@ -328,7 +332,6 @@ def test_the_state_of_a_day_beside_what_else_reads_the_period_is_not_answered():
     for spec in (
         asked(CHECKS, own=[state], period=JANUARY),  # the nights of every row beside it
         asked(CHECKS, none_of(state), period=JANUARY),
-        asked(CHECKS, state, none_of(one(CHECKS, "state", by="sent_on", as_of=True))),
         asked(CHECKS, ConditionTree(any_of=[state, CHECKED]), period=JANUARY),
         asked(CHECKS, dimensions=[Dimension(table=CHECKS, label="kept", labels=labels)]),
         asked(CHECKS, state, period=JANUARY, rows_in=[shipped]),

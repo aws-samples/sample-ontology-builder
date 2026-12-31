@@ -2,8 +2,8 @@
 labels.of_things).
 
 A document grades each ship by its latest finished survey: a ship whose latest one scores high
-enough is of the first grade. Asked how many ships there are of each grade, the figure counts the ships of the
-surveys, and each label asks of a survey whether it is that latest one. The older ones
+enough is of the first grade. Asked how many ships there are of each grade, the figure counts the
+ships of the surveys, and each label asks of a survey whether it is that latest one. The older ones
 are of no label. Left in the count they were a group of their own, of no grade, in which every ship
 with an older survey was counted once more.
 

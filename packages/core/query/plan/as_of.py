@@ -6,7 +6,12 @@ The period is written into the condition, among which the rows are picked, and a
 more: its first day is not read, and with no period every row can be the one. It is one period with
 one end, so every figure of the question is of rows kept so; beside one of other rows the period
 would be read in two ways. A bucket of time has an end of its own each, and is refused as an order
-read in time is everywhere else (expression.apart_from_time)."""
+read in time is everywhere else (expression.apart_from_time).
+
+What things are graded by may be such a row too, where they are counted by their grade
+(graded.py). The rows after the day are then not there: a ship first surveyed in July had no survey
+to be graded by at the end of June, and is no ship of no grade among those that had.
+"""
 
 from collections.abc import Iterable, Iterator
 from datetime import timedelta
@@ -18,6 +23,7 @@ from core.query.plan.resolve_tables import _table
 from core.query.spec import (
     Condition,
     ConditionTree,
+    InnerQuery,
     OneRow,
     QuerySpec,
     one_rows,
@@ -35,18 +41,15 @@ _GROUP_IN_TIME = ("rows_in", "membership")
 def as_of_its_end(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
     """`spec` with each row it keeps as of the end of its period kept among the rows up to that day,
     and no period of its own; as it is where it keeps none so. Not planned: one asked where a row
-    counted need not be it (an alternative, a complement, a label, a case, another table's rows),
-    a figure of other rows beside it, and anything else the period is read by."""
+    counted need not be it (an alternative, a complement, a case, another table's rows; a label, but
+    of what things are graded by: graded_by_its_state), a figure of other rows beside it, and
+    anything else the period is read by."""
     states = [x for x in one_rows(spec) if x.as_of]
     if not states:
         return spec
     level = spec.over or spec
-    figures = [m for m in level.measures if m.derive is None and m.labels is None]
-    of_all = list(_each_met(level.filters))
-    of_each = [list(_each_met(m.filters)) for m in figures]
-    if not (of_all or (of_each and all(of_each))) or len(states) != len(of_all) + sum(
-        map(len, of_each)
-    ):
+    graded = graded_by_its_state(spec)
+    if not (graded or _of_every_row(level)):
         raise Unsupported("plan.unplanned", field="one_row.as_of")
     grouped = [d for q in (spec, spec.over) if q is not None for d in q.dimensions]
     inner = spec.over
@@ -68,7 +71,32 @@ def as_of_its_end(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
         assert x.by is not None
         return [Condition(table=x.table, column=x.by, op="<", value=after)]
 
-    return states_among(spec, up_to_its_end).model_copy(update={"period": None})
+    read = states_among(spec, up_to_its_end).model_copy(update={"period": None})
+    if not graded:
+        return read
+    kept = [*level.filters, *up_to_its_end(states[0])]
+    if spec.over is None:
+        return read.model_copy(update={"filters": kept})
+    assert read.over is not None
+    return read.model_copy(update={"over": read.over.model_copy(update={"filters": kept})})
+
+
+def _of_every_row(level: QuerySpec | InnerQuery) -> bool:
+    """Whether every row a figure of the question counts, or it lists, is one kept as of a day."""
+    figures = [m for m in level.measures if m.derive is None and m.labels is None]
+    of_each = [any(True for _ in _each_met(m.filters)) for m in figures]
+    return any(True for _ in _each_met(level.filters)) or (bool(of_each) and all(of_each))
+
+
+def graded_by_its_state(spec: QuerySpec) -> bool:
+    """Whether a question asks for one such row, the same in every place, in what its rows are
+    labelled by and nowhere else: what things are graded by (graded.one_row_of_each), where they
+    are what is counted."""
+    level = spec.over or spec
+    in_labels = [x for d in level.dimensions for x in one_rows(d.labels) if x.as_of]
+    states = [x for x in one_rows(spec) if x.as_of]
+    same = all(x == states[0] for x in states)
+    return bool(states) and same and len(in_labels) == len(states)
 
 
 def _each_met(conditions: Iterable[Condition | ConditionTree]) -> Iterator[OneRow]:

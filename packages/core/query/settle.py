@@ -26,6 +26,7 @@ from core.knowledge.semantics import _norm, namesakes
 from core.knowledge.sql import table_cover
 from core.knowledge.time_sense import last_activity, record_keeping
 from core.query.asked_words import READER
+from core.query.day_state import of_its_day
 from core.query.document_days import days_of
 from core.query.key_days import KeyConditionRefused, as_period
 from core.query.notes import Note, note
@@ -981,7 +982,9 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
     judged by the days the plan counts them over (_as_dated).
 
     Rows listed with no figure are read as they are where that is the sense asked for
-    (_listed_as_asked); any other sense of a listing the plan does not plan."""
+    (_listed_as_asked); any other sense of a listing the plan does not plan. A day's state asked
+    where the newest row of each thing is, is that row's (day_state.of_its_day)."""
+    spec = of_its_day(snapshot, spec)
     if spec.over is not None and spec.time_sense != "unstated":
         return _over_inner(snapshot, spec)
     if _listed_as_asked(snapshot, spec):

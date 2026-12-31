@@ -81,6 +81,7 @@ from core.query.spec import (
     RowsHaving,
     RowsIn,
     Sort,
+    Stated,
     Step,
     Top,
     TopPerGroup,
@@ -9455,6 +9456,8 @@ def own_bucket_example(c: Chooser, kind: str | None = None) -> Example:
 # not), and under a figure of every row of the question. `once`: always of no order, so that a
 # count is of things, asked by what the rows of a thing do not share, and by what they do.
 # `graded`: in every label, so that the label is the thing's (D81), mostly under a number of things.
+# `state`: a day's state asked for by the question's sense of time, of the rows kept, of what things
+# are graded by or of both, its day the period's last or said by conditions (D83).
 ONE_ROW_KINDS = (
     "rows",
     "figure",
@@ -9473,6 +9476,7 @@ ONE_ROW_KINDS = (
     "overall",
     "once",
     "graded",
+    "state",
 )
 
 
@@ -9730,6 +9734,75 @@ def _things_counted(c: Chooser) -> dict[str, Any]:
     return {"measures": measures, "dimensions": dims, "filters": filters, **more}
 
 
+def _state_said(c: Chooser) -> dict[str, Any]:
+    """A day's state asked of the newest row of each thing, named or not (D60's `as_of`, D83): of
+    the rows a question keeps, of what things are graded by, or of both. Its day is the last of a
+    period, the last that conditions keep of a date of the rows, or none; or it is told otherwise,
+    and the question is read as it was."""
+    days = [d.isoformat() for d in sorted(DAYS)[:6]]
+    thing = c.pick(["player_id", "player_id", "order_no", "platform"])
+    by = c.pick(["shipped_on", "shipped_on", "paid_on"])
+    named = c.chance(0.2)
+    one = _one_row(c, each=[thing], by=by, earliest=c.chance(0.06), as_of=named)
+    where = c.pick(["graded", "graded", "graded", "kept", "both", "case"])
+    things = Measure(table=PAY, aggregation="count_distinct", column=thing, label="대상 수")
+    asked: dict[str, Any] = {"dimensions": [], "measures": [], "filters": []}
+    if where in ("graded", "both"):
+        branches = [
+            LabelBranch(when=ConditionTree(all_of=[_one_row_leaf(c, PAY), one]), label=f"L{i}")
+            for i in range(c.int(1, 2))
+        ]
+        labels = Labels(branches=branches, otherwise=c.pick([None, None, "그 외"]))
+        asked["dimensions"] = [Dimension(table=PAY, label="등급", labels=labels)]
+        asked["measures"] = [] if c.chance(0.1) else [things]
+    if where in ("kept", "both"):
+        besides = [_one_row_leaf(c, PAY)] if c.chance(0.4) else []
+        asked["filters"] = [ConditionTree(all_of=[*besides, one]) if besides else one]
+    if where == "case" or (where == "both" and c.chance(0.4)):
+        amount = Expression(column=ColumnRef(table=PAY, column="amt"))
+        case = Case(branches=[CaseBranch(when=one, then=amount)])
+        scored = Measure(
+            table=PAY, aggregation="max", label="점수", expression=Expression(case=case)
+        )
+        asked["measures"] = [*asked["measures"], scored]
+    if c.chance(0.25):
+        asked["filters"].append(_one_row_leaf(c, PAY))
+    first, last = sorted((c.int(0, 5), c.int(0, 5)))
+    on = c.pick([by, by, "shipped_on", "paid_on"])
+
+    def says(column: str, op: str, value: Any) -> Condition:
+        return Condition(table=PAY, column=column, op=op, value=value)
+
+    otherwise = ("none", "two", "choice", "own", "listed")
+    by_condition = ("up_to", "up_to", "before", "between", "since")
+    told = c.pick([*(["period"] * 3), "one_day", "one_day", *by_condition, *otherwise])
+    if told in ("period", "one_day"):
+        start = sorted(DAYS)[last if told == "one_day" else first]
+        of = c.pick([None, "paid_on", "shipped_on"])
+        column = ColumnRef(table=PAY, column=of) if of else None
+        asked["period"] = Period(start=start, end=sorted(DAYS)[last], column=column)
+    elif told in ("up_to", "before", "since"):
+        op = {"up_to": "<=", "before": "<", "since": ">="}[told]
+        asked["filters"].append(says(on, op, days[last]))
+    elif told == "between":
+        asked["filters"].append(says(on, "between", [days[first], days[last]]))
+    elif told == "two":
+        asked["filters"] += [
+            says("paid_on", "<=", days[first]),
+            says("shipped_on", "<=", days[last]),
+        ]
+    elif told == "choice":
+        either = [says(on, "<=", days[last]), _one_row_leaf(c, PAY)]
+        asked["filters"].append(ConditionTree(any_of=either))
+    elif told == "own" and asked["measures"]:
+        m = asked["measures"][0]
+        asked["measures"][0] = m.model_copy(update={"filters": [says(on, "<=", days[last])]})
+    elif told == "listed":
+        asked["stated"] = [Stated(kind="period", quote="그날")]
+    asked["time_sense"] = c.pick(["day_state"] * 6 + ["unstated"]) if named else "day_state"
+    return asked
+
+
 def one_row_example(c: Chooser, kind: str | None = None) -> Example:
     kind = kind or c.pick(ONE_ROW_KINDS)
     w = _one_row_world(c, several=kind == "once")
@@ -9841,6 +9914,11 @@ def one_row_example(c: Chooser, kind: str | None = None) -> Example:
         if c.chance(0.2):
             measures.append(c.pick([things.model_copy(update={"label": "또"}), counted, summed]))
         filters = [leaf] if c.chance(0.3) else []
+    elif kind == "state":
+        said = _state_said(c)
+        dims = [*said.pop("dimensions"), *(dims if c.chance(0.3) else [])]
+        measures = said.pop("measures") or [counted, *([summed] if c.chance(0.5) else [])]
+        filters, more = said.pop("filters"), said
     elif kind == "case":
         amount = Expression(column=ColumnRef(table=PAY, column="amt"))
         when_one = _one_row(c)

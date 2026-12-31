@@ -1077,6 +1077,15 @@ def states_among[T](value: T, those: Callable[[OneRow], list[Condition]]) -> T:
     return _written_as(value, among)
 
 
+def as_states[T](value: T) -> T:
+    """A spec, or a part of one, with each row kept of each thing `as_of` a day."""
+
+    def state(x: BaseModel) -> BaseModel | None:
+        return x.model_copy(update={"as_of": True}) if isinstance(x, OneRow) else None
+
+    return _written_as(value, state)
+
+
 def of_measures_at[T](value: T, to: Callable[[int], int]) -> T:
     """A part of a spec with each measure it names by its place, one it is made of or one a
     label of its groups compares, at another."""

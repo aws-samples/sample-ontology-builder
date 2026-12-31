@@ -30,7 +30,7 @@ from core.query.contradiction import SPEC_CODE, in_spec
 from core.query.default_filter import defaulted_by
 from core.query.held import tag_of
 from core.query.over_columns import as_inner_columns, direct_dimensions
-from core.query.plan.as_of import as_of_its_end
+from core.query.plan.as_of import as_of_its_end, graded_by_its_state
 from core.query.plan.belonging import Asked, Belonging, Named, belonging, with_belonging
 from core.query.plan.belonging import Written as ConditionWritten
 from core.query.plan.bound import (
@@ -39,6 +39,7 @@ from core.query.plan.bound import (
     BoundGiven,
     BoundJoin,
     BoundMeasure,
+    BoundOneRow,
     BoundSpec,
     BoundStep,
     OneOf,
@@ -290,7 +291,14 @@ def resolve(
     today: date,
     question: str | None = None,
 ) -> BoundSpec:
-    return _resolved(snapshot, spec, today=today, question=question)
+    bound = _resolved(snapshot, spec, today=today, question=question)
+    if graded_by_its_state(spec) and not any(
+        isinstance(c, BoundOneRow) and c.or_has_none for _, c in (bound.inner or bound).filters
+    ):
+        # A label asks for a thing's state, and what is counted is not the things: the other rows
+        # of each, which the period was to leave out, would be counted for all time.
+        raise Unsupported("plan.unplanned", field="one_row.as_of")
+    return bound
 
 
 def _resolved(

@@ -747,9 +747,10 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # thing's are then those of a day in `by` no later than the last of the question's period (a row of
 # no day is not known to be); the period is asked of nothing else, and its first day is not read.
 # With no period every row can be, as without the word. The question has one period and it is of
-# the state alone: every row its figures count is one kept so. A day's state asked for besides
-# (`time_sense`, D29) is that of a period of one day. A time bucket is of several ends:
-# refused as above. Not covered: a state asked where a row counted need not be it, a figure of
+# the state alone: every row its figures count is one kept so, and then any other row may be asked
+# for so as well. A day's state asked for besides (`time_sense`, D29) is that of a period of one
+# day, where it is not D83's. A time bucket is of several ends: refused as above. Not covered: a
+# state asked where a row counted need not be it (but what things are graded by, D83), a figure of
 # other rows beside it, or anything else the period is read by.
 # It is a condition on a row as any is (D36), of the row's own table or of one it reaches N:1, and
 # has three values: a row that is not picked is another row of its thing, one of no thing is
@@ -1045,6 +1046,19 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # ones the counted rows have, a NULL none. Of the row's own column it is that column's figure; of a
 # row it reaches N:1 (the donor of each gift), the value there, as who that row is (D22), none for
 # an orphan. Such values may be alike in two groups, so they are never added up.
+
+# D83 (definition table sense.state_row) A day's state (time_sense day_state) asked of a question
+# whose rows of one of each thing (D60) are all picked as the newest by a day of the table it
+# counts, one table's own rows, is the state of that day (D60's `as_of`, as if each were named so),
+# and no figure is asked to be a state (D29). The day is the last of the question's period. With no
+# period it is the last day that its own conditions keep of a date of those rows, each condition one
+# of every row and all of them of the same last day; with none said, and no period listed as the
+# question's (`stated`), every row can be the one. Of a last day told otherwise (two of them, one
+# inside a choice, part of a day, a day of one figure's own) the question is as it was.
+# What things are graded by (D81) may be asked so alone, the same row in every label. The rows of
+# after that day, and of no day, are then not there: a thing none of whose rows is of a day up to it
+# is not counted, and one that has some, none of which can be the one, is with those of no label.
+# Not covered where D81 grades nothing (what is counted is not the things).
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -2573,12 +2587,16 @@ def _with_days_said(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
 _TIMES = ("date", "timestamp")
 
 
-def _with_period_of_days(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
-    """D4b: the days from one to another that the conditions of a question keep of one date of the
-    rows it counts, as its period."""
+def _says_days_apart(spec: QuerySpec | contract.InnerQuery) -> bool:
+    """D4b, D83: whether a question says its days otherwise than by conditions."""
     otherwise = ("period", "period_relative", "windows", "during", "funnel")
-    if any(getattr(spec, x, None) for x in otherwise) or any(m.window for m in spec.measures):
-        return spec
+    return any(getattr(spec, x, None) for x in otherwise) or any(m.window for m in spec.measures)
+
+
+def _rows_counted(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec | contract.InnerQuery
+) -> tuple[TableKnowledge | None, set[str]]:
+    """D4b, D83: the one table whose rows a question counts, and the dates its metrics are of."""
     counted, dates_of = set(), set()
     for m in spec.measures:
         if m.derive is not None or m.labels is not None:
@@ -2594,16 +2612,31 @@ def _with_period_of_days(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QueryS
     if not spec.measures:
         source = getattr(spec, "records_from", None)
         counted = {source.table} if source else {d.table for d in spec.dimensions}
-    t = next((t for t in snapshot.tables if {t.id} == counted), None)
+    return next((t for t in snapshot.tables if {t.id} == counted), None), dates_of
+
+
+def _timed(t: TableKnowledge) -> dict[str, ColumnKnowledge]:
+    """The dates and times of a table, its texts of one too."""
+    return {c.name: c for c in t.columns if _text_time(c) or c.type.lower()[:4] in ("date", "time")}
+
+
+def _says_a_day_of(t: TableKnowledge, timed: Collection[str], c: Any) -> bool:
+    ours = isinstance(c, Condition) and c.table == t.id and not c.via and c.column in timed
+    return ours and any(day(v) is not None for v in _texts(c.value))
+
+
+def _with_period_of_days(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
+    """D4b: the days from one to another that the conditions of a question keep of one date of the
+    rows it counts, as its period."""
+    if _says_days_apart(spec):
+        return spec
+    t, dates_of = _rows_counted(snapshot, spec)
     if t is None:
         return spec
-    timed = {
-        c.name: c for c in t.columns if _text_time(c) or c.type.lower()[:4] in ("date", "time")
-    }
+    timed = _timed(t)
 
     def says(c: Any) -> bool:
-        ours = isinstance(c, Condition) and c.table == t.id and not c.via and c.column in timed
-        return ours and any(day(v) is not None for v in _texts(c.value))
+        return _says_a_day_of(t, timed, c)
 
     every = list(_every_held(spec.filters))
     held = [c for c in every if says(c) and not _of_a_definition(c)]
@@ -2989,10 +3022,55 @@ def _kept_of_each(data: Data, x: contract.OneRow) -> dict[int, bool | None]:
 
 
 STATE_OF = "the state of "
+GRADES_THINGS = "a state that things are graded by"
 
 
-def _state_asked(spec: QuerySpec) -> tuple[QuerySpec, date | None]:
-    """D60: a question of the state of a day, as one of no period, and that day."""
+def _state_by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
+    """D83: a question of a day's state asked of the newest row of each thing, as one that names
+    the state of that day (D60)."""
+    asked = spec.over if spec.over is not None else spec
+    ones = list(_one_rows(spec))
+    if spec.time_sense != "day_state" or not ones:
+        return spec
+    t, _ = _rows_counted(snapshot, asked)
+    if t is None or t.temporal_partition_keys:
+        return spec
+    days = {c.name for c in t.columns if c.type.lower()[:4] in ("date", "time")}
+    if any(x.table != t.id or x.via or x.earliest or x.by not in days for x in ones):
+        return spec
+
+    def named(node: Any) -> Any:
+        if isinstance(node, list):
+            return [named(x) for x in node]
+        if isinstance(node, contract.OneRow):
+            return node.model_copy(update={"as_of": True})
+        if not isinstance(node, BaseModel):
+            return node
+        held = {name: getattr(node, name) for name in type(node).model_fields}
+        return node.model_copy(update={name: named(x) for name, x in held.items()})
+
+    state = named(spec).model_copy(update={"time_sense": "unstated"})
+    if _says_days_apart(spec) or _says_days_apart(asked):
+        return state
+    timed = _timed(t)
+    every = list(_every_held(asked.filters))
+    said = [c for c in _own_leaves(every) if _says_a_day_of(t, timed, c)]
+    apart = [c for m in asked.measures for c in _own_leaves(m.filters)]
+    if any(c not in every for c in said) or any(_says_a_day_of(t, timed, c) for c in apart):
+        return spec
+    ends = [_first_and_last(t, timed[c.column], c) for c in said]
+    if None in ends:
+        return spec
+    last = {day_ for _, day_ in ends} - {date.max}
+    if len(last) > 1 or (not last and any(x.kind == "period" for x in spec.stated)):
+        return spec
+    period = Period(start=min(last), end=min(last)) if last else None
+    return state.model_copy(update={"period": period})
+
+
+def _state_asked(spec: QuerySpec) -> tuple[QuerySpec, date | None, bool]:
+    """D60: a question of the state of a day, as one of no period, and that day. And whether it is
+    what things are graded by (D83), whose rows after that day are not there."""
     asked = spec.over if spec.over is not None else spec
 
     def whole(conditions: Iterable[Written]) -> list[contract.OneRow]:
@@ -3005,11 +3083,14 @@ def _state_asked(spec: QuerySpec) -> tuple[QuerySpec, date | None]:
 
     counted = [m for m in asked.measures if m.derive is None and m.labels is None]
     apart = [len(whole(m.filters)) for m in counted]
-    together = len(whole(asked.filters))
-    if together + sum(apart) != sum(1 for x in _one_rows(spec) if x.as_of):
-        raise uncovered("plan.unplanned", "the state of a day of a row that need not be it")
-    if not together and (not apart or 0 in apart):
-        raise uncovered("plan.unplanned", "the state of a day beside other rows")
+    states = [x for x in _one_rows(spec) if x.as_of]
+    grades = [x for d in asked.dimensions if d.labels for x in _one_rows(d.labels) if x.as_of]
+    by_grade = False
+    if not whole(asked.filters) and (not apart or 0 in apart):
+        same = len(grades) == len(states) and all(x == states[0] for x in states)
+        by_grade = same and bool(counted)
+        if not by_grade:
+            raise uncovered("plan.unplanned", "the state of a day of a row that need not be it")
     groups = [*spec.dimensions, *(asked.dimensions if asked is not spec else [])]
     if any(d.time_grain for d in groups):
         raise Undefined("condition.one_row_period", "a state of several days")
@@ -3018,7 +3099,13 @@ def _state_asked(spec: QuerySpec) -> tuple[QuerySpec, date | None]:
     others += [m.period_shift or m.opening for m in asked.measures] + [d.rows_in for d in groups]
     if any(others):
         raise uncovered("plan.unplanned", "the period of a state read by more than it")
-    return spec.model_copy(update={"period": None}), spec.period.end if spec.period else None
+    last = spec.period.end if spec.period else None
+    if by_grade and last is not None:
+        x, after = states[0], (last + timedelta(days=1)).isoformat()
+        there = Condition(table=x.table, column=x.by, op="<", value=after)
+        kept = asked.model_copy(update={"filters": [*asked.filters, there]})
+        spec = kept if asked is spec else spec.model_copy(update={"over": kept})
+    return spec.model_copy(update={"period": None}), last, by_grade
 
 
 def _can_be_kept(data: Data, x: contract.OneRow, r: dict) -> bool:
@@ -7505,11 +7592,13 @@ def _answer_placed(
         found = membership_answer(snapshot, spec, rows, readings, shown)
         return _decimals_shown(snapshot, spec, found)
     snapshot, rows = _combined(snapshot, spec, rows)
+    if not any(r.startswith(STATE_OF) for r in readings):
+        spec = _state_by_sense(snapshot, spec)
     if any(x.as_of for x in _one_rows(spec)) and not any(r.startswith(STATE_OF) for r in readings):
         _read_sense(snapshot, spec)  # D29: of the period as written, before the state takes it
         spec = _with_days_said(snapshot, spec)
-        spec, last = _state_asked(spec.model_copy(update={"time_sense": "unstated"}))
-        readings |= {f"{STATE_OF}{last}"}
+        spec, last, by_grade = _state_asked(spec.model_copy(update={"time_sense": "unstated"}))
+        readings |= {f"{STATE_OF}{last}"} | ({GRADES_THINGS} if by_grade else set())
     if any(True for _ in _one_rows(spec)) and not any(
         r.startswith(ONE_ROW_TAKEN) for r in readings
     ):
@@ -7686,7 +7775,8 @@ def _interpret(
     _refuse_derived_fields(spec)
     _refuse_windows_of_no_rows(spec)
     _read_sense(snapshot, spec)
-    spec = _with_days_said(snapshot, spec)
+    if not any(r.startswith(STATE_OF) for r in readings):  # (the one period it has is the state's)
+        spec = _with_days_said(snapshot, spec)
     spec = _with_days_asked(snapshot, spec)
     _refuse_contradictions(snapshot, spec)
     data = Data(snapshot, rows, readings)
@@ -9489,6 +9579,11 @@ def aggregated_answer(ctx: Context) -> Answer:
         if slot not in cache:
             own, whose = rows_belonging(data, spec, f.table)  # D57, D80
             tables = frozenset(g.table for g in everything)
+            graded = _graded(own, f.table, [g for g in everything if g.table == f.table])
+            if graded is None and GRADES_THINGS in data.readings:
+                raise uncovered(
+                    "plan.unplanned", "the state of a day of what is not counted"
+                )  # D83
             here = Context(
                 data,
                 own,
@@ -9499,7 +9594,7 @@ def aggregated_answer(ctx: Context) -> Answer:
                 said=said,
                 rows_of=f.table,
                 whose=whose,
-                graded=_graded(own, f.table, [g for g in everything if g.table == f.table]),
+                graded=graded,
             )
             whens = [b.when for d in own.dimensions if d.labels for b in d.labels.branches]
             for c in (*own.filters, *f.conditions, *whens):
