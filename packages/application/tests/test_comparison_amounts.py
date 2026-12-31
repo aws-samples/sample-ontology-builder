@@ -142,3 +142,50 @@ def test_comparing_an_amount_does_not_allow_conversion_between_lines():
     text = "141,433,202.99 USD\n200,123,888.71 EUR\nChange " + CHANGE + " USD"
     assert CHANGE in doubts(text, one_row())
     assert not doubts(text.replace("EUR", "USD"), one_row())
+
+
+TURNED = "- 40: 200,123,888.71\n- 30: 141,433,202.99"
+IN_DOLLARS = LINES.replace("\n", " USD\n") + " USD"
+
+
+@pytest.mark.parametrize(
+    ("lines", "change", "said", "right"),
+    [
+        (LINES, "차이는 약 {}입니다.", "5,869만", True),
+        (LINES, "차이는 약 {} 원입니다.", "5,870만", True),
+        (LINES, "The change is {}.", "58.7 million", True),
+        ("- 30: 약 1억 4,143만\n- 40: 약 2억 12만", "차이는 약 {}입니다.", "5,869만", True),
+        (LINES, "차이는 약 {}입니다.", "5,896만", False),
+        (LINES, "차이는 약 {}입니다.", "5,840만", False),
+        (LINES, "The change is {}.", "58.9 million", False),
+        # Of the later one from the earlier: a fall says so, and a rise is none.
+        (TURNED, "차이는 -{}입니다.", "5,869만", True),
+        (TURNED, "차이는 {}입니다.", "5,869만", False),
+        (LINES, "차이는 -{}입니다.", "5,869만", False),
+        # Of what is counted or weighed, or in another currency.
+        (LINES, "차이는 {} 건입니다.", "5,869만", False),
+        (LINES, "차이는 {} kg입니다.", "5,869만", False),
+        (IN_DOLLARS, "차이는 {} 원입니다.", "5,869만", False),
+    ],
+)
+def test_a_difference_said_with_a_scale_is_held_to_its_digits(lines, change, said, right):
+    text = f"{lines}\n기간 조건은 없습니다.\n{change.format(said)}"
+    assert (said in doubts(text, one_row())) is not right
+    # Two results that are not one comparison give none, with a scale or without.
+    assert said in doubts(text, *pair()["part_results"])
+
+
+def test_one_amount_rounded_to_both_does_not_show_the_two():
+    data = one_row()
+    data["rows"] = [["141433202.99", "142133202.99"]]
+    assert "70만" in doubts("둘 다 약 1억 4,000만입니다.\n차이는 약 70만입니다.", data)
+    apart = "- 30: 약 1억 4,143만\n- 40: 약 1억 4,213만\n차이는 약 70만입니다."
+    assert "70만" not in doubts(apart, data)
+
+
+def test_a_scale_the_amounts_do_not_have_is_no_part_of_their_difference():
+    data = one_row()
+    data["rows"] = [["14143.20", "20012.39"]]
+    text = "- 30: 14,143.20\n- 40: 20,012.39\n기간 조건은 없습니다.\n차이는 {}입니다."
+    assert "5,869.19" not in doubts(text.format("5,869.19"), data)
+    assert "5,869만" in doubts(text.format("5,869만"), data)

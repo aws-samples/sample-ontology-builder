@@ -20,11 +20,13 @@ A row named for none of these is a doubt, as is one standing first with others t
 same value and are not named. So is a number said of a row that is another row's, a count said
 of a value that is another value's, and a number nothing holds: no cell, no count of rows,
 nothing the person, the definitions or the SQL say, and nothing one step of arithmetic gives
-from those said (a sum, a share, a change). A table is held to the one result it is of, and a
-line of it read back whole from there (written_tables) is right, however its writer put it.
-A small number is said of anything ("both stores"), but not of the rows in a column that no
-result has: there it is their place, where the heading says so, or what arithmetic gives of
-every line alike, or a doubt as any other.
+from those said (a sum, a share, a change). That step may be over two cells of the row the
+number is said of, or of one row with both said a few lines away; and of several rows named
+before several numbers, each has the one in its turn. A table is held to the one result it is
+of, and a line of it read back whole from there (written_tables) is right, however its writer
+put it. A small number is said of anything ("both stores"), but not of the rows in a column
+that no result has: there it is their place, where the heading says so, or what arithmetic
+gives of every line alike, or a doubt as any other.
 
 A doubt is not a verdict: the words are looked at again with the result's facts beside them
 (application.questions.agent_figures), and a description with no doubt costs nothing. What
@@ -40,7 +42,7 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, localcontext
 from functools import cached_property, lru_cache
-from itertools import combinations, groupby, pairwise
+from itertools import combinations, groupby, pairwise, permutations, takewhile
 from typing import Any, Literal, NamedTuple
 
 from core.query.caption_scope import (
@@ -302,9 +304,39 @@ def _verbatim_row(
     return [cell.strip(" \t") for cell in cells] == [str(value).strip(" \t") for value in row]
 
 
+# A month or a day written whole, and the last of the run it begins, which is not ("2031-10~12").
+_BEGUN = re.compile(r"(?:19|20)\d{2}[-/](\d{1,2})(?:[-/](\d{1,2}))?")
+_RUN_TO = re.compile("[~\u223c\u301c\u2013](\\d{1,2})(?!\\d|[.,]\\d|\\s?[%\uff05])")
+
+
+def _date_spans(text: str) -> list[tuple[int, int]]:
+    """calendar_spans, a run of months or days to its last one."""
+    found = []
+    for start, end in calendar_spans(text):
+        begun, last = _BEGUN.fullmatch(text, start, end), _RUN_TO.match(text, end)
+        if begun and last:
+            month, day = begun.groups()
+            first, most = (int(day), 31) if day else (int(month), 12)
+            end = last.end() if first < int(last[1]) <= most else end
+        found.append((start, end))
+    return found
+
+
+def _rounded(number: Number) -> Number:
+    """The noughts a number written with its scale ends in are none of its digits: "5,180만" is
+    said to three, "1억 2,000만" to two as "1.2억" is. The first two are digits whatever they
+    are, and those of a number written out ("100") all are."""
+    step = number.half * 2
+    if step <= 1 or not number.whole:
+        return number
+    digits = str(round(number.value / step))
+    noughts = min(len(digits) - len(digits.rstrip("0")), len(digits) - 2)
+    return replace(number, half=number.half * 10**noughts) if noughts > 0 else number
+
+
 def _read(text: str, tables: Sequence[Table]) -> list[_Unit]:
     names = [named(text, table.words) for table in tables]
-    aside = [(a, b) for each in names for a, b, _ in each] + calendar_spans(text)
+    aside = [(a, b) for each in names for a, b, _ in each] + _date_spans(text)
     found: list[_Unit] = []
     headings: tuple[str, ...] = ()
     for start, end in units(text):
@@ -312,6 +344,9 @@ def _read(text: str, tables: Sequence[Table]) -> list[_Unit]:
         rows = [_pointed(each, table) for each, table in zip(within, tables, strict=True)]
         said = numbers(text, start, end, aside)
         line = text[start:end]
+        if "|" not in line:
+            # The figures of a table are all written to the same digit.
+            said = [_rounded(n) for n in said]
         if "|" not in line or not found or start > found[-1].end + 1:
             headings = ()
         elif "|" in found[-1].said and (
@@ -576,6 +611,43 @@ class Results:
             key=lambda each: each.start,
         )
 
+    def left_hanging(self, text: str, gone: Collection[tuple[int, int]]) -> list[tuple[int, int]]:
+        """Where `text`, once its sentences `gone` are out of it, has others that tell the
+        figures of the rows those named and name nothing themselves ("지난해에는 21위와
+        34위였습니다"): said of nobody, they would be read as another's. They follow on the same
+        line, up to the first that is none."""
+        tables = [table for table in self.tables if table.rows]
+        found: list[tuple[int, int]] = []
+        rows: list[set[int]] = [set() for _ in tables]
+        end = 0
+        for unit in _read(text, tables):
+            if "\n" in text[end : unit.start]:
+                rows = [set() for _ in tables]
+            where, end = (unit.start, unit.end), unit.end
+            if where in gone:
+                rows = [had | set(own) for had, own in zip(rows, unit.rows, strict=True)]
+            elif self._tells_only(unit, tables, rows):
+                found.append(where)
+            else:
+                rows = [set() for _ in tables]
+        return found
+
+    def _tells_only(self, unit: _Unit, tables: Sequence[Table], rows: Sequence[set[int]]) -> bool:
+        """Whether a sentence that names nothing says figures and places of these `rows` and no
+        other number, one of them at least neither small nor a count or a number told: those
+        are said of anything."""
+        if any(unit.names) or "|" in unit.said:
+            return False
+        among = list(zip(tables, rows, strict=True))
+        return any(not n.small and not _known(n, tables, self.given) for n in unit.numbers) and all(
+            any(
+                table.holding(n) & own
+                or (n.small and any(n.value in table.places(row) for row in own))
+                for table, own in among
+            )
+            for n in unit.numbers
+        )
+
     def worked_out(self, said: str, arithmetic: str) -> bool:
         """Whether `arithmetic`, in plain numbers the results or the rest hold, gives the
         number `said`."""
@@ -721,13 +793,8 @@ def _of_another_row(
                     yield Doubt(unit.start, unit.end, "paired", _words(unit, n), {"candidates": []})
             continue
         t = eligible[0]
-        for row, said in _said_of(unit, t, tables[t]):
-            same = [
-                (tables[i], r)
-                for i in eligible
-                for r in unit.rows[i]
-                if tables[i].name(r) == tables[t].name(row)
-            ]
+        in_turn = {n for i in eligible for n in _in_turn(unit, i, tables[i])}
+        for row, said, same in _said_of_each(unit, eligible, tables):
             own = [n for n in said if any(r in table.holding(n) for table, r in same)]
             own += [n for n in said if n.small and any(n.value in k.places(r) for k, r in same)]
             wrong = [
@@ -739,6 +806,8 @@ def _of_another_row(
                 and (n.small or not _known(n, tables, given))
                 and not _computed(n, [other for other in said if other is not n])
                 and not _a_share(n, same)
+                and n not in in_turn
+                and not _of_its_own(unit, n, same)
             ]
             yield from _paired(unit, tables, tables[t], row, wrong)
 
@@ -763,21 +832,148 @@ def _words(unit: _Unit, number: Number) -> str:
     return unit.said[number.start - unit.start : number.end - unit.start].strip()
 
 
+def _said_of_each(
+    unit: _Unit, among: Sequence[int], tables: Sequence[Table]
+) -> list[tuple[int, list[Number], list[tuple[Table, int]]]]:
+    """Each row named of the first of the tables `among`, the numbers said of it, and the rows
+    of that name in all of them."""
+    table = tables[among[0]]
+    return [
+        (
+            row,
+            said,
+            [(tables[i], r) for i in among for r in unit.rows[i] if tables[i].name(r) == name],
+        )
+        for row, said in _said_of(unit, among[0], table)
+        for name in [table.name(row)]
+    ]
+
+
 def _said_of(unit: _Unit, t: int, table: Table) -> list[tuple[int, list[Number]]]:
     """Each row the words name with the numbers said of it: all of them of the only row
-    named; of several, those after each name and before the next, when each has some."""
+    named; of several, those after each name and before the next, when each has some, but for
+    one written before every name in the same words (_before_each), which is of that name."""
     if len(unit.rows[t]) == 1:
         return [(unit.rows[t][0], unit.numbers)]
+    first = _first_named(unit, t, table)
+    ends = [*list(first.values())[1:], unit.end]
+    said = [
+        [n for n in unit.numbers if start < n.start < end]
+        for start, end in zip(first.values(), ends, strict=True)
+    ]
+    if not all(said):
+        return []
+    if before := _before_each(unit, list(first.values())):
+        said = [
+            [own, *(n for n in each if n not in before)]
+            for own, each in zip(before, said, strict=True)
+        ]
+    return list(zip(first, said, strict=True))
+
+
+def _first_named(unit: _Unit, t: int, table: Table) -> dict[int, int]:
+    """The rows named by a name of their own, in the order they are, and where each first is."""
     first: dict[int, int] = {}
     for start, _, name in unit.names[t]:
         if len(table.rows_of[name]) == 1:
             first.setdefault(next(iter(table.rows_of[name])), start)
-    ends = [*list(first.values())[1:], unit.end]
-    said = [
-        (row, [n for n in unit.numbers if start < n.start < end])
-        for (row, start), end in zip(first.items(), ends, strict=True)
-    ]
-    return said if all(each for _, each in said) else []
+    return first
+
+
+# What an English place ends in is another one from place to place.
+_ORDINAL = re.compile(r"^(?:st|nd|rd|th)\b")
+
+
+def _before_each(unit: _Unit, names: Sequence[int]) -> list[Number]:
+    """The number before each of the `names` (where they start), when every one has one and
+    the words between the two are the same ("5위인 A와 8위인 B"); else none."""
+    found, links = [], set()
+    for since, start in pairwise([unit.start, *names]):
+        ahead = [n for n in unit.numbers if since <= n.start < start]
+        if not ahead:
+            return []
+        found.append(ahead[-1])
+        links.add(_ORDINAL.sub("", unit.said[ahead[-1].end - unit.start : start - unit.start]))
+    return found if len(links) == 1 and any(map(str.isalpha, links.pop())) else []
+
+
+def _in_turn(unit: _Unit, t: int, table: Table) -> set[Number]:
+    """The numbers said of several rows at once, one of each in the order the rows are named
+    ("A와 B는 각각 21위와 34위"): after the last name, all of one column that nothing before it
+    says of them. In another order they are another row's."""
+    first = _first_named(unit, t, table)
+    after = [n for n in unit.numbers if first and n.start > max(first.values())]
+    before = [n for n in unit.numbers if n not in after]
+    many = len(first)
+    found: set[Number] = set()
+    for column in table.values.values() if 1 < many <= len(after) else ():
+        cells = [column[row] for row in first if row in column]
+        if len(cells) < many or any(n.says(cell) for n in before for cell in cells):
+            continue
+        # Of two columns at once: "10과 3, 20과 4".
+        for step in {1, len(after) // many} if len(after) % many == 0 else {1}:
+            for at in range(len(after) - step * (many - 1)):
+                each = after[at::step][:many]
+                if all(n.says(cell) for n, cell in zip(each, cells, strict=True)):
+                    found.update(each)
+    return found
+
+
+def _a_place(unit: _Unit, number: Number) -> bool:
+    """Whether a number is written as a place is ("3위", "3rd", "#3")."""
+    start, end = number.start - unit.start, number.end - unit.start
+    around = [(0, 1), (0, 2), (0, 3), (1, 0), (3, 0), (4, 0)]
+    found = [place(unit.said[max(0, start - a) : end + b]) for a, b in around]
+    return any(each is not None and each.written.strip("1.") for each in found)
+
+
+def _of_its_own(unit: _Unit, number: Number, rows: Sequence[tuple[Table, int]]) -> bool:
+    """Whether one step of arithmetic over two cells of the row itself gives the number, said
+    of it without them: how many times the one is the other, what part of it or what change
+    from it, how far the two are apart. Two cells give a number of few digits by chance: a
+    ratio is met to a twentieth, and a whole share and a rough gap are taken only beside one
+    of the two. A gap that is nearly one of them is that one, miswritten."""
+    if _a_place(unit, number):
+        return False
+    scaled = number.half * 2 > 1
+    others = [n for n in unit.numbers if n is not number]
+    a_ratio = not (
+        number.percent
+        or number.points
+        or scaled
+        or (number.whole and number.value <= 1)
+        or _currency(unit, number)
+        or _COUNTED.match(unit.said, number.end - unit.start)
+    )
+    for table, row in rows:
+        cells = [
+            (column[row], "%" in str(table.rows[row][i]))
+            for i, column in table.values.items()
+            if row in column
+        ]
+        for (a, a_share), (b, b_share) in combinations(cells, 2):
+            if a_share != b_share:
+                continue
+            ways = [(x, y) for x, y in ((a, b), (b, a)) if y]
+            if a_ratio and any(
+                abs(x / y - number.value) <= min(number.half, 0.05) + 1e-9 for x, y in ways
+            ):
+                return True
+            less, more = sorted((abs(a), abs(b)))
+            if number.percent and not number.points and not a_share:
+                given = [x / y * 100 - whole for x, y in ways for whole in (0, 100)]
+                rough = number.whole
+            elif a_share != (number.percent or number.points) or less * 10 < more:
+                continue
+            else:
+                in_whole = a.is_integer() and b.is_integer()
+                given = [a - b] if a_share or scaled or not number.whole or in_whole else []
+                rough = (number.whole and not scaled) or number.half * 200 > more
+            if any(map(number.says, given)) and (
+                not rough or any(n.says(a) or n.says(b) for n in others)
+            ):
+                return True
+    return False
 
 
 def _alone(unit: _Unit, t: int, number: Number) -> bool:
@@ -1454,6 +1650,40 @@ def _plain_amount(unit: _Unit, number: Number) -> Decimal | None:
     return Decimal(value)
 
 
+# What is counted or measured, right after a number: that is no ratio, and no difference of two
+# amounts of money.
+_COUNTED = re.compile(
+    r"\s*(?:[건件]|(?:kg|km|lb|m|g|tons?|records?|units?|cases?)(?![A-Za-z]))", re.IGNORECASE
+)
+_IN_A_UNIT = re.compile(rf"[A-Za-z]|\s*[%\uff05]|{_COUNTED.pattern}", re.IGNORECASE)
+
+
+def _in_reach(read: list[_Unit], at: int, text: str) -> list[list[_Unit]]:
+    """The lines just before one and just after it, three at most of each: one that explains
+    may separate two figures from what is worked out of them. Never past a composed answer's
+    section, a Markdown table or a line that names a row, whose figures are its own."""
+
+    def apart(line: _Unit) -> bool:
+        between = text[min(line.start, read[at].start) : max(line.end, read[at].end)]
+        return "|" in line.said or any(line.rows) or "\x1e" in between
+
+    before = list(takewhile(lambda line: not apart(line), reversed(read[max(0, at - 3) : at])))
+    return [before[::-1], list(takewhile(lambda line: not apart(line), read[at + 1 : at + 4]))]
+
+
+def _numbers_of(lines: Sequence[_Unit]) -> list[tuple[_Unit, Number]]:
+    return [(line, n) for line in lines for n in line.numbers]
+
+
+def _amounts_to(unit: _Unit, number: Number, amount: Decimal) -> bool:
+    """Whether a number is this amount: every digit of one written out, and of one written
+    with its scale ("3,120만") those it has. The sign is said."""
+    if number.percent or number.half * 2 <= 1:
+        return _plain_amount(unit, number) == amount
+    below = _NEGATIVE.search(unit.said[: number.start - unit.start]) is not None
+    return below == (amount < 0) and abs(abs(float(amount)) - number.value) <= number.half
+
+
 def _difference_in_context(
     read: list[_Unit], at: int, number: Number, pairs: Sequence[Difference], text: str
 ) -> bool:
@@ -1462,46 +1692,67 @@ def _difference_in_context(
     unit = read[at]
     if not pairs or "|" in unit.said or any(unit.rows):
         return False
-    amount = _plain_amount(unit, number)
-    suffix = unit.said[number.end - unit.start :]
-    if amount is None or (
-        not _currency(unit, number)
-        and re.match(
-            r"(?:[A-Za-z]|\s*(?:[%\uff05건件]|(?:kg|km|lb|m|g|tons?|records?|units?|cases?)\b))",
-            suffix,
-            re.IGNORECASE,
-        )
-    ):
+    if not _currency(unit, number) and _IN_A_UNIT.match(unit.said, number.end - unit.start):
         return False
     for pair in pairs:
-        if amount not in (pair.amount, pair.amount.copy_negate()):
+        orders = {
+            (pair.base, pair.alternative): pair.amount,
+            (pair.alternative, pair.base): pair.amount.copy_negate(),
+        }
+        if not any(_amounts_to(unit, number, each) for each in orders.values()):
             continue
-        # One explanatory sentence may separate the result from its two
-        # operands. Never cross a composed answer section or a Markdown table.
-        for before, after in ((max(0, at - 3), at), (at + 1, min(len(read), at + 4))):
+        for near in _in_reach(read, at, text):
             shown: list[Decimal] = []
             currencies = {_currency(unit, number)}
-            for line in read[before:after]:
-                if (
-                    "|" in line.said
-                    or any(line.rows)
-                    or "\x1e" in text[min(line.start, unit.start) : max(line.end, unit.end)]
-                ):
-                    shown.clear()
-                    currencies = {_currency(unit, number)}
-                    if before > at:
-                        break
-                    continue
-                for n in line.numbers:
-                    if (value := _plain_amount(line, n)) in (pair.base, pair.alternative):
-                        shown.append(value)
-                        currencies.add(_currency(line, n))
-            if len(currencies - {None}) > 1:
+            for line, n in _numbers_of(near):
+                said = [v for v in (pair.base, pair.alternative) if _amounts_to(line, n, v)]
+                if len(said) == 1:
+                    shown += said
+                    currencies.add(_currency(line, n))
+            given = orders.get((shown[0], shown[1])) if len(shown) == 2 else None
+            if (
+                given is not None
+                and len(currencies - {None}) <= 1
+                and _amounts_to(unit, number, given)
+            ):
+                return True
+    return False
+
+
+def _change_in_context(
+    read: list[_Unit], at: int, number: Number, tables: Sequence[Table], text: str
+) -> bool:
+    """Whether a share or a ratio is of two cells of one row, both said within reach of it:
+    what the one said second is of the first, or by how much it changed from it. The other way
+    round is another figure: a rise of 25% from the one is a fall of 20% from the other."""
+    unit = read[at]
+    a_ratio = not number.whole and number.half * 2 < 1 and not number.points
+    if "|" in unit.said or any(unit.rows) or not (number.percent or a_ratio):
+        return False
+    if not number.percent and (
+        _currency(unit, number) or _COUNTED.match(unit.said, number.end - unit.start)
+    ):
+        return False
+    before, after = _in_reach(read, at, text)
+    for near in (
+        [each for each in _numbers_of([*before, unit]) if each[1].start < number.start],
+        [each for each in _numbers_of([unit, *after]) if each[1].start > number.start],
+    ):
+        for (one, a), (other, b) in combinations(near, 2):
+            if a.percent or b.percent or len({_currency(one, a), _currency(other, b)} - {None}) > 1:
                 continue
-            if shown == [pair.base, pair.alternative] and amount == pair.amount:
-                return True
-            if shown == [pair.alternative, pair.base] and amount == pair.amount.copy_negate():
-                return True
+            for table in tables:
+                if len(table.rows) > 1 and (a.small or b.small):
+                    continue
+                for row in table.holding(a) & table.holding(b):
+                    cells = {i: column[row] for i, column in table.values.items() if row in column}
+                    for i, k in permutations(cells, 2):
+                        if not (cells[i] and a.says(cells[i]) and b.says(cells[k])):
+                            continue
+                        times = cells[k] / cells[i]
+                        given = [times * 100, times * 100 - 100] if number.percent else [times]
+                        if any(map(number.says, given)):
+                            return True
     return False
 
 
@@ -1583,6 +1834,8 @@ def _held_by_nothing(
         rows = [(table, r) for table, each in zip(tables, unit.rows, strict=True) for r in each]
         # Of a line that names its row _in_tables has asked already.
         nobodys = frozenset() if rows else unit.nobodys
+        present = [i for i, each in enumerate(unit.rows) if each]
+        said_of = _said_of_each(unit, present, tables) if present else []
         for number in unit.numbers:
             known = not _wrong_subtraction(unit, number) and (
                 number.small
@@ -1591,6 +1844,8 @@ def _held_by_nothing(
                 or any(number.says(n) for n in named_rows)
                 or _computed(number, _compatible(number, near, currencies))
                 or _difference_in_context(read, at, number, pairs, text)
+                or _change_in_context(read, at, number, tables, text)
+                or any(number in n and _of_its_own(unit, number, same) for _, n, same in said_of)
                 or (number.percent and (_computed(number, counts) or _a_share(number, rows)))
             )
             if known and nobodys and _cell_at(unit, number) in nobodys:

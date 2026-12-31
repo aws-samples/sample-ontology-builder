@@ -4,9 +4,10 @@ The results are computed and shown as they are; the words beside them are a mode
 81 rows they called the second the highest (2026-12-03). They are held to every data result
 the turn read (core.query.said_figures). Most say nothing in doubt and cost nothing. When some
 do, those sentences alone go back once, with what the results hold of them computed by code;
-what comes back is held again, and a sentence still in doubt is left out: the result it misread
-stays on the screen. A row left out of a table leaves a line of dots, or the rows beside it
-would be taken for all there are.
+what comes back is held again, and a sentence still in doubt is left out, with those after it
+that say figures of the rows only it named: the result it misread stays on the screen. A row
+left out of a table leaves a line of dots, or the rows beside it would be taken for all there
+are.
 """
 
 import json
@@ -237,7 +238,8 @@ def put_right(
     text: str, sentences: Sequence[Sentence], back: Any, results: Results
 ) -> tuple[str, int]:
     """`text` with each sentence in doubt as its writer now says it (`back`: the review
-    tool's input), and how many are left out: one not said again, or still in doubt."""
+    tool's input), and how many are left out: one not said again, or still in doubt, and what
+    is said of nobody without it."""
     items = back.get("sentences") if isinstance(back, dict) else None
     said = {
         item["number"]: item
@@ -259,8 +261,28 @@ def put_right(
             if start <= d.start < end
         ):
             out.add(i)
-    held = _replaced(text, sentences, _without(again, sentences, out))[0]
-    return _tidied(held) if out else held, len(out)
+    return _left_out(text, sentences, again, out, results)
+
+
+def _left_out(
+    text: str,
+    sentences: Sequence[Sentence],
+    again: Sequence[str],
+    out: Collection[int],
+    results: Results,
+) -> tuple[str, int]:
+    """`text` with each sentence as `again` has it but for those `out`, and without what these
+    leave hanging (Results.left_hanging); and how many that leaves out."""
+    if not out:
+        return _replaced(text, sentences, again)[0], 0
+    hanging = results.left_hanging(text, {(sentences[i].start, sentences[i].end) for i in out})
+    said = [
+        *zip(sentences, _without(again, sentences, out), strict=True),
+        *((Sentence(0, start, end, text[start:end], []), "") for start, end in hanging),
+    ]
+    said.sort(key=lambda each: each[0].start)
+    held = _replaced(text, [each for each, _ in said], [words for _, words in said])[0]
+    return _tidied(held), len(out) + len(hanging)
 
 
 def _without(
@@ -429,7 +451,4 @@ def shown_so_far(text: str, results: Results) -> str:
     sentences = in_doubt(text, found)
     if not sentences:
         return text
-    everything = range(len(sentences))
-    return _tidied(
-        _replaced(text, sentences, _without([""] * len(sentences), sentences, everything))[0]
-    )
+    return _left_out(text, sentences, [""] * len(sentences), range(len(sentences)), results)[0]
