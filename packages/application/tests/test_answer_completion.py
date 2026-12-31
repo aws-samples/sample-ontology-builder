@@ -5,9 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from application.questions.agent_loop import AgentLoop, StopTurn
+from application.questions.agent_loop import REPAIR, REWRITE, AgentLoop, StopTurn
 from application.questions.agent_models import AgentLimits, AgentTurn, ToolCall
 from application.questions.agent_store import TurnChanged
+from application.questions.agent_words import untrusted
 from application.questions.question_store import AnsweredScope
 from application.refusals import Refused
 from core.query.firewall import EVERYTHING
@@ -52,6 +53,73 @@ def test_missing_parts_receive_one_targeted_repair_and_a_completed_review_is_not
 
     asyncio.run(run())
     assert len(called) == 2 and turn.answer_coverage["state"] == "complete"
+
+
+def read(compacted=False):
+    result = {"status": "completed", "text": "definition"}
+    if compacted:
+        result = {"status": "completed", "compacted_by_host": "compacted"}
+    return {
+        "role": "user",
+        "content": [
+            {"toolResult": {"toolUseId": "read", "content": [{"text": untrusted(result)}]}}
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("spent", "compacted", "asked"),
+    [
+        ({"model_calls": 5}, False, REPAIR),
+        ({"model_calls": 5}, True, REPAIR),
+        ({"model_calls": 6}, False, REWRITE),
+        ({"model_calls": 6}, True, ""),
+        ({"model_calls": 3, "wrap_up": True}, False, REWRITE),
+        ({"model_calls": 3, "wrap_up": True}, True, ""),
+        # One tool call left: the answer's own.
+        ({"model_calls": 3, "limits": AgentLimits(tool_calls=1)}, False, REWRITE),
+        ({"model_calls": 3, "limits": AgentLimits(tool_calls=1)}, True, ""),
+        # No response is left to write it with.
+        ({"model_calls": 8}, False, ""),
+    ],
+)
+def test_an_answer_is_written_again_only_where_that_can_complete_it(spent, compacted, asked):
+    """Told in one message to read what was missing and to read no more, a turn wrote its
+    answer again twice, 24 s, and what was missing was missing still (2026-12-31)."""
+
+    async def partial(_):
+        return {
+            "state": "partial",
+            "requirements": [{"requested": "Explain the terms", "status": "missing"}],
+        }
+
+    async def nothing(*_):
+        pass
+
+    loop = object.__new__(AgentLoop)
+    loop.review_coverage, loop.check, loop.checkpoint = partial, nothing, nothing
+    turn = SimpleNamespace(
+        **{
+            "text": "291 devices",
+            "clarification": None,
+            "answer_coverage": {},
+            "coverage_checks": 0,
+            "messages": [read(compacted)],
+            "calls": [],
+            "limits": AgentLimits(),
+            "response_language": "en",
+            **spent,
+        }
+    )
+    assert asyncio.run(loop._coverage_ready(turn, "compose")) is not bool(asked)
+    if asked:
+        (block,) = turn.messages[-1]["content"]
+        assert block["toolResult"]["content"][0]["text"].startswith(asked + "\n")
+        assert turn.text == "" and turn.composed_fallback["text"] == "291 devices"
+    else:
+        assert turn.messages == [read(compacted)]
+        said = "Requested parts not yet verified: Explain the terms"
+        assert turn.text == "291 devices\n\n" + said
 
 
 def test_missing_evidence_is_not_completed_when_the_review_is_unavailable():

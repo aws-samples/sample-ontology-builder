@@ -42,6 +42,9 @@ KEPT_ENTRIES = frozenset({"part_results"})
 EXPLAINS = frozenset({"notes", "evidence", "sql", "reason"})
 # What a compacted data answer keeps of its message: enough to answer from it.
 KEPT_MESSAGE = 2000
+# And of its reason, which says the definitions it was computed by: an answer asked for them
+# said it had not been given any (2026-12-31).
+KEPT_REASON = 600
 # A data answer this small (its complete rows, with their columns) keeps its rows when
 # compacted, until compacting everything else is not enough.
 KEPT_ROWS = 20
@@ -275,8 +278,9 @@ def small_rows(result: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _rows_dropped(result: dict[str, Any]) -> dict[str, Any]:
-    """A compacted result without the rows it kept (in its parts too)."""
-    kept = {k: v for k, v in result.items() if k not in ("columns", "rows", "column_schema")}
+    """A compacted result without the rows and the reason it kept (in its parts too)."""
+    dropped = ("columns", "rows", "column_schema", "reason")
+    kept = {k: v for k, v in result.items() if k not in dropped}
     if isinstance(result.get("part_results"), list):
         kept["part_results"] = [
             _rows_dropped(part) if isinstance(part, dict) else part
@@ -286,15 +290,16 @@ def _rows_dropped(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def _keeps_rows(result: dict[str, Any]) -> bool:
-    return "rows" in result or any(
+    """Whether a compacted result still holds what _rows_dropped takes."""
+    return bool({"rows", "reason"} & set(result)) or any(
         isinstance(part, dict) and _keeps_rows(part) for part in result.get("part_results") or []
     )
 
 
 def compacted(result: Any, *, keep_rows: bool = False) -> dict[str, Any]:
     """What an older tool result keeps once compacted: its status and resource, a data
-    answer's message (and its rows, when `keep_rows` and they are small), and the
-    references an option of `clarify` may stand for."""
+    answer's message (with `keep_rows`, what it was computed by, and its rows when they are
+    small), and the references an option of `clarify` may stand for."""
     if not isinstance(result, dict):
         return {"compacted_by_host": COMPACTED}
     result = model_data(result)
@@ -321,6 +326,8 @@ def compacted(result: Any, *, keep_rows: bool = False) -> dict[str, Any]:
             kept[key] = result[key]
     if isinstance(result.get("message"), str) and result["message"]:
         kept["message"] = result["message"][:KEPT_MESSAGE]
+    if keep_rows and result.get("status") == "answered" and result.get("reason"):
+        kept["reason"] = str(result["reason"])[:KEPT_REASON]
     if keep_rows and (rows := small_rows(result)):
         kept.update(rows)
     parts = [
@@ -392,6 +399,14 @@ def _compact_block(result: dict[str, Any], *, keep_rows: bool) -> int:
         part["text"] = untrusted(compacted(decoded, keep_rows=keep_rows))
         saved += before - len(part["text"].encode())
     return saved
+
+
+def whole(messages: list[dict[str, Any]]) -> bool:
+    """Whether the turn still holds every tool result as it read it: none is compacted."""
+    return not any(
+        isinstance(result, dict) and result.get("compacted_by_host")
+        for result in tool_results(messages)
+    )
 
 
 def gathered(messages: list[dict[str, Any]]) -> list[str]:

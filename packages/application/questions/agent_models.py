@@ -268,8 +268,12 @@ class AgentLimits(BaseModel):
     tool_calls: int = Field(default=12, ge=1, le=30)
     asks: int = Field(default=3, ge=1, le=6)
     seconds: int = Field(default=900, ge=1, le=1200)
-    # A wire-size bound, independent of tokenization and the model's context window.
-    context_bytes: int = Field(default=96_000, ge=1000, le=160_000)
+    # A wire-size bound, independent of tokenization and the model's context window. The
+    # instructions and the tools' schemas take 40,000 of it before a word is read, and it is
+    # compacted from 80%: at 96,000 the fourth full result took the documents and definitions
+    # of a turn from it, and its answer said it could not read them (2026-12-31). No turn may
+    # hold more than 160,000: a runner of an earlier release reads no such turn.
+    context_bytes: int = Field(default=160_000, ge=1000, le=160_000)
     result_bytes: int = Field(default=12_000, ge=256, le=24_000)
     output_tokens: int = Field(default=2048, ge=128, le=4096)
     admission_wait_seconds: int = Field(default=120, ge=1, le=300)

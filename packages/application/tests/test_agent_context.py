@@ -11,11 +11,13 @@ import pytest
 
 from application.questions.agent_choices import asked_back, grounds, grounds_of
 from application.questions.agent_context import (
+    KEPT_REASON,
     KEPT_ROWS,
     KEPT_ROWS_BYTES,
     compact,
     gathered,
     model_result,
+    whole,
 )
 from application.questions.agent_loop import WRAP_UP, AgentLoop, ModelReply
 from application.questions.agent_models import AgentLimits, AgentTurn
@@ -238,6 +240,48 @@ def test_the_rows_kept_go_too_when_nothing_else_is_left_to_compact():
     settled = json.dumps(messages, ensure_ascii=False)
     assert compact(messages, size(messages), keep_last=False) == 0
     assert json.dumps(messages, ensure_ascii=False) == settled
+
+
+def test_a_calculation_keeps_what_it_was_computed_by_as_long_as_its_rows():
+    """Asked which definitions its figures were computed by, a turn answered that it had been
+    given none: they went with the calculation's SQL and notes (2026-12-31)."""
+    said = {**licenses(), "reason": "해지하지 않은 라이선스만 셉니다."}
+    long = {**licenses(), "reason": "가" * (KEPT_REASON + 1)}
+    asking = {"status": "needs_clarification", "reason": "어느 상태인지 정해지지 않았습니다."}
+    messages = [batch(split(said, long, asking)), batch(documents(40)), batch(asking)]
+    compact(messages, 1_000, keep_last=True)
+    first, second = next(tool_results(messages[:1]))["part_results"]
+    assert first["reason"] == said["reason"] and first["rows"] == licenses()["rows"]
+    assert second["reason"] == "가" * KEPT_REASON
+    compact(messages, size(messages), keep_last=False)
+    assert "해지하지" not in json.dumps(messages, ensure_ascii=False)
+    assert all("reason" not in result for result in tool_results(messages))
+    settled = json.dumps(messages, ensure_ascii=False)
+    assert compact(messages, size(messages), keep_last=False) == 0
+    assert json.dumps(messages, ensure_ascii=False) == settled
+
+
+def test_a_turn_holds_what_it_read_until_one_result_is_compacted():
+    messages = [batch(documents(40)), batch(licenses())]
+    assert whole(messages) and whole([{"role": "user", "content": [{"text": "질문"}]}])
+    compact(messages, 1, keep_last=True)
+    assert not whole(messages)
+
+
+def test_a_turn_as_long_as_one_may_be_keeps_the_documents_it_read_for_its_answer():
+    """Two responses that read definitions, one that searches, one that reads and one that
+    calculates, each result as long as one may be: at the bound before, the fourth result took
+    the first ones from the turn, and its answer could not say what it had read."""
+    limits = AgentLimits()
+    loop, turn = loop_for(Script(obeys=True), limits)
+    turn.messages = [{"role": "user", "content": [{"text": "질문"}]}]
+    # The tools' schemas, as long as the product's are.
+    schemas = [{"toolSpec": {"name": "read", "description": "x" * 22_000}}]
+    for start in range(6):
+        turn.messages.append(batch(model_result(documents(200), limits.result_bytes), start=start))
+    assert size(turn.messages) > 5.5 * limits.result_bytes
+    assert asyncio.run(loop._within_context(turn, schemas))
+    assert whole(turn.messages) and not turn.wrap_up
 
 
 def test_only_a_small_and_complete_data_answer_keeps_its_rows():

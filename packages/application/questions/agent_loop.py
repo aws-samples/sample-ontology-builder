@@ -28,6 +28,7 @@ from application.questions.agent_context import (
     model_result,
     read_anything,
     sources_read,
+    whole,
 )
 from application.questions.agent_counts import row_cuts, sections_held, text_held
 from application.questions.agent_errors import ModelUnavailable
@@ -78,6 +79,7 @@ from core.prompts import text
 from core.query.data_dates import checked
 from core.query.firewall import EVERYTHING
 from core.query.said_figures import Results, Table
+from core.query.tooluse import as_declared
 from core.response_language import ResponseLanguage, response_instruction
 from core.untrusted import BLOCK
 
@@ -110,6 +112,22 @@ DOCUMENTS_SPENT = (
     "Document reading for this turn is at its limit. If the question asks for figures "
     "or records from the database, call ask now for that part; otherwise answer from what "
     "was read. Call no further document tool."
+)
+# What a turn is asked for once its review found a part missing: to read or compute it, or,
+# with nothing left to do either with, to write it from what it read. Asked to read it and, in
+# the same message, to read no more, a turn wrote its answer again twice and added nothing
+# (2026-12-31).
+REPAIR = (
+    "Some requested parts remain incomplete. Read or compute only the missing "
+    "parts, keeping the original customer, service and period. Never replace "
+    "a requested procedure by a related one. If you cannot complete a part, "
+    "say exactly what remains unavailable."
+)
+REWRITE = (
+    "Some requested parts remain incomplete, and nothing more can be read or computed in "
+    "this turn. Write the answer again with those parts completed from the results above, "
+    "keeping the rest of it. Never replace a requested procedure by a related one. Where the "
+    "results do not hold a part, say exactly what remains unavailable."
 )
 # The turn's room kept for a data question while none has run: its tool call, and the
 # response that asks it (the compose after it is RESERVED's).
@@ -251,6 +269,18 @@ def spent(turn: AgentTurn) -> int:
     return used + sum(c.id == "user-reply" for c in turn.calls)
 
 
+def more_to_do(turn: AgentTurn) -> bool:
+    """Whether the turn may still read or compute: a response and a tool call are left for it
+    before the ones its answer takes (_run sets wrap_up where they are not)."""
+    if not hasattr(turn, "limits"):
+        return True
+    return (
+        not getattr(turn, "wrap_up", False)
+        and getattr(turn, "model_calls", 0) + RESERVED + 1 < turn.limits.model_calls
+        and spent(turn) + 1 < turn.limits.tool_calls
+    )
+
+
 def with_original_question(schemas: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Offer the agent a reference to the current question for one whole calculation.
 
@@ -278,6 +308,14 @@ def with_original_question(schemas: list[dict[str, Any]]) -> list[dict[str, Any]
         # goes through MCP's unchanged required-question schema.
         return [*schemas[:index], ask, *schemas[index + 1 :]]
     return schemas
+
+
+def input_schema(schemas: list[dict[str, Any]], name: str) -> dict[str, Any]:
+    """The arguments the tool `name` declares; none for a tool that is not offered."""
+    for schema in schemas:
+        if offers([schema], name):
+            return dict(schema["toolSpec"].get("inputSchema", {}).get("json", {}))
+    return {}
 
 
 def offers(schemas: list[dict[str, Any]], name: str) -> bool:
@@ -517,6 +555,7 @@ class AgentLoop:
         coverage["answer_hash"] = digest
         turn.answer_coverage = coverage
         await self.check(turn)
+        more = more_to_do(turn)
         if (
             coverage.get("state") in {"partial", "unverified"}
             and coverage.get("requirements")
@@ -529,16 +568,14 @@ class AgentLoop:
                 not hasattr(turn, "limits")
                 or getattr(turn, "model_calls", 0) < turn.limits.model_calls
             )
+            # Written again only where that can complete it: from what is still to be read or
+            # computed, or from results the turn holds whole. What it lacks is said otherwise.
+            and (more or whole(turn.messages))
         ):
             turn.coverage_repair_attempted = True
             turn.completion_ready = False
             turn.answer_check_pending, turn.answer_check_call = False, ""
-            text = (
-                "Some requested parts remain incomplete. Read or compute only the missing "
-                "parts, keeping the original customer, service and period. Never replace "
-                "a requested procedure by a related one. If you cannot complete a part, "
-                "say exactly what remains unavailable.\n" + untrusted(coverage)
-            )
+            text = (REPAIR if more else REWRITE) + "\n" + untrusted(coverage)
             content = (
                 [
                     {
@@ -1389,7 +1426,9 @@ class AgentLoop:
                     if any(c.id == use["toolUseId"] for c in turn.calls):
                         raise ValueError("중복된 도구 호출 ID입니다.")
                     contract = agent_commentary.offered(schemas, use["name"])
-                    arguments = use["input"]
+                    # By the tool's own arguments: use_original, offered beside them on the first
+                    # response, is the person's whole question only when it is said as true.
+                    arguments = as_declared(use["input"], input_schema(schemas, use["name"]))
                     commentary = None
                     if isinstance(arguments, dict):
                         arguments = dict(arguments)
