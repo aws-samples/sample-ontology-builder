@@ -261,19 +261,19 @@ function laidOut() {
   ) {
     return [this.getBoundingClientRect()] as unknown as DOMRectList;
   });
+  // A browser never says that a thread is shorter than what is shown of it.
   vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
-    return this.matches('[data-testid="thread"]') ? height(this) : 0;
+    return this.matches('[data-testid="thread"]') ? Math.max(SHOWN, height(this)) : 0;
   });
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
     return this.matches('[data-testid="thread"]') ? SHOWN : 0;
   });
-  // A browser stops at the end; jsdom takes any number.
-  const to = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!.set!;
-  vi.spyOn(Element.prototype, 'scrollTop', 'set').mockImplementation(function (
-    this: Element,
-    down: number,
-  ) {
-    to.call(this, Math.max(0, Math.min(down, this.scrollHeight - this.clientHeight)));
+  // A browser stops at the end, also of a thread that has become shorter; jsdom takes any number.
+  const { get, set } = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!;
+  vi.spyOn(Element.prototype, 'scrollTop', 'get').mockImplementation(function (this: Element) {
+    const end = Math.max(0, this.scrollHeight - this.clientHeight);
+    if ((get!.call(this) as number) > end) set!.call(this, end);
+    return get!.call(this) as number;
   });
   return { box, boxes };
 }
@@ -347,7 +347,7 @@ test('what a reader scrolls is theirs, and what a shorter thread takes back is n
   laidOut();
   const blocks = [
     { id: 'a', tall: 300 },
-    { id: 'b', tall: 300 },
+    { id: 'b', tall: 340 },
   ];
   const { rerender } = render(<Results blocks={blocks} live report="turn" />);
   const thread = screen.getByTestId('thread');
@@ -356,20 +356,123 @@ test('what a reader scrolls is theirs, and what a shorter thread takes back is n
   expect([stands('a'), stands('b')]).toEqual([-200, 100]);
   // They scroll on by 20 as another is laid out over what they read: it is told a frame late.
   rerender(<Results blocks={[{ id: 'z', tall: 50 }, ...blocks]} live report="turn" />);
-  thread.scrollTop = 1120;
+  thread.scrollTop += 20;
   fireEvent.scroll(thread);
   sized.forEach((tell) => tell());
   expect(stands('a')).toBe(-220);
 
-  // A line folded away over it leaves the thread too short for where it stood: the browser
-  // itself moves it to its new end. What was read is put back, with room made for it.
+  // Lines folded away over it and under it leave the thread too short for where it stood: the
+  // browser itself moves it to its new end. What was read is put back, with room made for it.
   const said = document.querySelector<HTMLElement>('p[data-tall]')!;
+  const under = document.querySelector<HTMLElement>('[data-result-id="b"]')!;
   const from = stands('a');
   said.dataset.tall = '500';
+  under.dataset.tall = '300';
   thread.scrollTop = thread.scrollHeight - SHOWN;
   fireEvent.scroll(thread);
   sized.forEach((tell) => tell());
   expect(stands('a')).toBe(from);
+  vi.restoreAllMocks();
+});
+
+/** The next frame of a browser: that it was scrolled is told, then what was laid out. */
+function frame(thread: HTMLElement, sized: (() => void)[]) {
+  fireEvent.scroll(thread);
+  sized.forEach((tell) => tell());
+}
+
+test('a thread shorter than what it shows is given all the room that what is read needs', () => {
+  const sized = layouts();
+  laidOut();
+  const [a, b] = [
+    { id: 'a', tall: 120 },
+    { id: 'b', tall: 500 },
+  ];
+  const { rerender } = render(<Results blocks={[a, b]} said={100} live report="turn" />);
+  const thread = screen.getByTestId('thread');
+  thread.scrollTop = 5;
+  fireEvent.scroll(thread);
+  expect(stands('a')).toBe(95);
+  // 220 of it are left, and 400 are shown.
+  rerender(<Results blocks={[a]} said={100} live report="turn" />);
+  frame(thread, sized);
+  expect(stands('a')).toBe(95);
+  expect(document.querySelector<HTMLElement>('[data-room]')!.style.height).toBe('185px');
+  vi.restoreAllMocks();
+});
+
+test('what was pressed is taken away: the result read beside it stays where it is', () => {
+  const sized = layouts();
+  laidOut();
+  const [a, b] = [
+    { id: 'a', tall: 320 },
+    { id: 'b', tall: 500 },
+  ];
+  const { rerender } = render(<Results blocks={[a, b]} said={100} live report="turn" />);
+  const thread = screen.getByTestId('thread');
+  thread.scrollTop = 200;
+  fireEvent.scroll(thread);
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'b' }));
+  expect([stands('a'), stands('b')]).toEqual([-100, 220]);
+  // Something between them is longer: what was pressed stays, and the other is over it then.
+  rerender(<Results blocks={[{ ...a, tall: 360 }, b]} said={100} live report="turn" />);
+  sized.forEach((tell) => tell());
+  expect([stands('a'), stands('b')]).toEqual([-140, 220]);
+  rerender(<Results blocks={[{ ...a, tall: 360 }]} said={100} live report="turn" />);
+  frame(thread, sized);
+  expect(stands('a')).toBe(-140);
+  // It is what is kept from then on.
+  rerender(<Results blocks={[{ ...a, tall: 360 }]} said={180} live report="turn" />);
+  sized.forEach((tell) => tell());
+  expect(stands('a')).toBe(-140);
+  vi.restoreAllMocks();
+});
+
+test('the result being read is taken away and comes in over another, which stays where it is', () => {
+  const sized = layouts();
+  laidOut();
+  const [a, b] = [
+    { id: 'a', tall: 200 },
+    { id: 'b', tall: 400 },
+  ];
+  const { rerender } = render(<Results blocks={[a, b]} said={300} live report="turn" />);
+  const thread = screen.getByTestId('thread');
+  thread.scrollTop = 250;
+  screen.getByRole('button', { name: 'b' }).focus();
+  fireEvent.scroll(thread);
+  expect([stands('a'), stands('b')]).toEqual([50, 250]);
+  rerender(<Results blocks={[a]} said={300} live report="turn" />);
+  rerender(<Results blocks={[b, a]} said={300} live report="turn" />);
+  frame(thread, sized);
+  expect([stands('b'), stands('a')]).toEqual([-350, 50]);
+  vi.restoreAllMocks();
+});
+
+test('one that comes in as another has just gone moves nothing being read', () => {
+  const sized = layouts();
+  laidOut();
+  const [a, b, c] = [
+    { id: 'a', tall: 260 },
+    { id: 'b', tall: 420 },
+    { id: 'c', tall: 90 },
+  ];
+  const { rerender } = render(<Results blocks={[b, c]} said={300} live report="turn" />);
+  const thread = screen.getByTestId('thread');
+  thread.scrollTop = 1000;
+  fireEvent.scroll(thread);
+  expect([thread.scrollTop, stands('b')]).toEqual([410, -110]);
+  // The thread ends sooner, is longer again before that was told, and only then comes a frame.
+  rerender(<Results blocks={[b]} said={300} live report="turn" />);
+  expect(thread.scrollTop + stands('b')).toBe(300);
+  rerender(<Results blocks={[a, b]} said={300} live report="turn" />);
+  frame(thread, sized);
+  expect(stands('b')).toBe(-110);
+
+  // What its reader scrolls just before something comes in is theirs also then.
+  thread.scrollTop -= 30;
+  rerender(<Results blocks={[a, b, c]} said={340} live report="turn" />);
+  frame(thread, sized);
+  expect(stands('b')).toBe(-80);
   vi.restoreAllMocks();
 });
 

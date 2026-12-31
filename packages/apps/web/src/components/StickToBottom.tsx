@@ -93,7 +93,8 @@ export function useStickToBottom<T extends HTMLElement>(
   // Kept free under the last line, so that what has just begun can stand at the top.
   const spacer = useRef<HTMLDivElement | null>(null);
   const room = useRef(0);
-  const mark = useRef<Mark | null>(null);
+  // What the reader looks at: the first of these that is still there is what is kept in place.
+  const marks = useRef<Mark[]>([]);
   // Where the thread stood, and how long it was, when what is looked at was last put in place.
   const placed = useRef({ at: 0, tall: 0 });
   const known = useRef(new Set<string>());
@@ -104,9 +105,9 @@ export function useStickToBottom<T extends HTMLElement>(
 
   /** Keeps that in place from now on. The browser's own way of it waits meanwhile: both would
    * move the thread for the same change. */
-  const hold = useCallback((next: Mark | null) => {
-    mark.current = next;
-    if (box.current) box.current.style.overflowAnchor = next ? 'none' : '';
+  const hold = useCallback((next: Mark[]) => {
+    marks.current = next;
+    if (box.current) box.current.style.overflowAnchor = next.length ? 'none' : '';
   }, []);
 
   const free = useCallback((height: number) => {
@@ -119,10 +120,11 @@ export function useStickToBottom<T extends HTMLElement>(
     (to: number) => {
       const element = box.current;
       if (!element) return;
-      for (let turn = 0; spacer.current && turn < 4; turn++) {
-        const short = to - (element.scrollHeight - element.clientHeight);
-        if (short < 1) break;
-        free(room.current + short);
+      const over = () => element.scrollHeight - element.clientHeight - to;
+      if (spacer.current && over() <= -1) {
+        // One shorter than what it shows does not tell by how much. Made longer, it does.
+        free(room.current - over() + element.clientHeight);
+        free(room.current - over());
       }
       element.scrollTop = to;
       top.current = element.scrollTop;
@@ -145,31 +147,43 @@ export function useStickToBottom<T extends HTMLElement>(
       const element = box.current;
       const how = kept.current;
       if (!element || !how) return;
-      hold(
-        (pressed && inView(element, pressed) && markElement(element, pressed)) ||
-          (!how.aside && how.live && markRows(element, how.rows, how.values)) ||
-          (how.aside && markLine(element)) ||
-          null,
-      );
+      const used = pressed && inView(element, pressed) ? markElement(element, pressed) : null;
+      const line = how.aside && !used ? markLine(element) : null;
+      const read = how.live && !how.aside ? markRows(element, how.rows, how.values) : [];
+      hold([used ?? line ?? [], read].flat());
       // Its height was read with the thread there: only what is scrolled from here on counts.
       placed.current = { at: element.scrollTop, tall: element.scrollHeight };
     },
     [hold],
   );
 
+  /** What the thread was scrolled by since it was last put in place is its reader's: what they
+   * looked at is kept from there. That a shorter thread ends sooner is not their scrolling. */
+  const scrolled = useCallback(() => {
+    const element = box.current;
+    if (!element) return;
+    const { at, tall } = placed.current;
+    const by = element.scrollTop - Math.min(at, element.scrollHeight - element.clientHeight);
+    marks.current = marks.current.map((one) => ({ ...one, top: one.top - by }));
+    placed.current = { at: element.scrollTop, tall };
+  }, []);
+
   /** Puts what the reader looked at back where it stood; whether it had moved. */
   const keep = useCallback((): boolean => {
     const element = box.current;
-    if (!element || !mark.current) return false;
-    const now = heightOf(element, mark.current);
-    if (now === null) {
-      hold(null);
+    if (!element || !marks.current.length) return false;
+    const there = marks.current.filter((one) => heightOf(element, one) !== null);
+    if (!there.length) {
+      hold([]);
       return false;
     }
-    const by = now - mark.current.top;
-    if (Math.abs(by) < 1) return false;
-    moveTo(element.scrollTop + by);
-    return true;
+    const [one, ...others] = there;
+    const by = heightOf(element, one)! - one.top;
+    const moved = Math.abs(by) >= 1;
+    if (moved) moveTo(element.scrollTop + by);
+    // What came in between them has moved the others: they are read where they stand since.
+    marks.current = [one, ...others.map((other) => ({ ...other, top: heightOf(element, other)! }))];
+    return moved;
   }, [moveTo, hold]);
 
   const follow = useCallback(() => {
@@ -194,8 +208,20 @@ export function useStickToBottom<T extends HTMLElement>(
     settled.current = performance.now() + SETTLES_MS;
     top.current = box.current?.scrollTop ?? 0;
     known.current = new Set();
-    hold(null);
+    hold([]);
   }, [thread, hold]);
+
+  // Put back with every change, not with the next frame: one that takes something away and one
+  // that brings something may both come before it, and the end that the thread had in between
+  // would then be taken for where its reader went.
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element || stuck.current || !marks.current.length) return;
+    scrolled();
+    keep();
+    placed.current = { at: element.scrollTop, tall: element.scrollHeight };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scrolled, keep, ...grown]);
 
   // The first results of an answer are led to once, and only a reader who was following it:
   // under them there is room for those that come. A result already read on a card of its own
@@ -252,21 +278,16 @@ export function useStickToBottom<T extends HTMLElement>(
         stuck.current = near && (stuck.current || !still);
       setAtEnd(stuck.current || (still && near));
       // A scroll is told a frame late. With something laid out in between, what was looked at
-      // is what the reader scrolled, not what has come in where it was; that a shorter thread
-      // now ends sooner is not their scrolling either.
-      const { at, tall } = placed.current;
-      if (mark.current && element.scrollHeight !== tall) {
-        const from = Math.min(at, element.scrollHeight - element.clientHeight);
-        mark.current = { ...mark.current, top: mark.current.top - (element.scrollTop - from) };
-        placed.current = { at: element.scrollTop, tall };
-      } else {
+      // is what the reader scrolled, not what has come in where it was.
+      if (marks.current.length && element.scrollHeight !== placed.current.tall) scrolled();
+      else {
         trim();
         look();
       }
     };
     element.addEventListener('scroll', read, { passive: true });
     return () => element.removeEventListener('scroll', read);
-  }, [shown, trim, look]);
+  }, [shown, trim, look, scrolled]);
 
   useEffect(() => {
     if (stuck.current) follow();
@@ -277,7 +298,7 @@ export function useStickToBottom<T extends HTMLElement>(
           one.getAttribute(attribute)!,
         ),
       );
-      if (!mark.current) look();
+      if (!marks.current.length) look();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown, ...grown]);

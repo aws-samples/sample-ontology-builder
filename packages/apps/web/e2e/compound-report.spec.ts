@@ -474,69 +474,113 @@ for (const [why, withdraw] of WITHDRAWN)
     }
   });
 
-test('what was only checked so far is no result yet, and is gone when it is taken back', async ({
+/** A part is checked before it is settled, which its reader may open under the results. */
+async function check(page: Page, c: Awaited<ReturnType<typeof parcels>>, id: ResultId) {
+  const at = new Date().toISOString();
+  const ref = { part_id: id, call_id: 'calculation', preview_id: `run-${id}`, ready_at: at };
+  const part = c.results.find((one) => one.id === id)!;
+  const told = {
+    ...part,
+    status: 'running',
+    answer: null,
+    step: 'evidence',
+    revision: 4,
+    calculation_preview: {
+      id: ref.preview_id,
+      revision: 4,
+      created_at: at,
+      observed_at: at,
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      answer: part.answer,
+    },
+  };
+  const checked = {
+    type: 'calculation_ready',
+    turn_id: c.root.id,
+    elapsed_ms: 1000,
+    question: told,
+    ...ref,
+  };
+  c.read([told]);
+  await c.progress({ calculation_previews: [ref] });
+  await c.emit(checked);
+  const folded = page.locator('details.agent-checked-calculations');
+  await expect(folded).toBeVisible();
+  await page.waitForTimeout(450);
+  return { part, told, checked, folded };
+}
+
+const down = (page: Page, by: number) =>
+  page.locator('.question-thread').evaluate((box, far) => box.scrollBy(0, far), by);
+
+// Its lines are opened by a reader who then goes on a little, or who had to go down to them:
+// without them the thread is too short for where it stands.
+for (const { height, scrolled } of [
+  { height: 1000, scrolled: 'after' },
+  { height: 800, scrolled: 'before' },
+])
+  test(`what was only checked so far is no result yet, and is gone when it is taken back, scrolled ${scrolled}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height });
+    const c = await parcels(page);
+    try {
+      await c.begin();
+      await c.arrive('counts');
+      const { part, told, checked, folded } = await check(page, c, 'urgency');
+      if (scrolled === 'before') await down(page, 1000);
+      await folded.locator('summary').click();
+      await expect(folded.getByText('134', { exact: true })).toBeVisible();
+      if (scrolled === 'after') await down(page, 5);
+      // It is told apart from the answer's results, which are those settled for good.
+      await expect(page.locator('.stored-report [data-result-id]')).toHaveCount(1);
+      await page.waitForTimeout(450);
+      const before = await places(page);
+
+      c.read([{ ...told, revision: 5, calculation_preview: null }]);
+      await c.progress({ calculation_previews: [] });
+      // Told again by a stream that went over what it had said, it does not come back.
+      await c.emit(checked);
+      await expect(folded).toHaveCount(0);
+      for (const value of ['134', '아주 급함']) expect(await given(page)).not.toContain(value);
+      // What stood under the row is gone, and the thread is shorter: the row is put back at once.
+      const moved = async () => Math.abs((await places(page)).counts.y - before.counts.y);
+      await expect.poll(moved).toBeLessThan(1.5);
+      expect((await places(page)).counts.same).toBe(true);
+
+      // Settled, it is one of them, once.
+      part.revision = 6;
+      await c.arrive('urgency');
+      await expect(report(page).getByText('134', { exact: true })).toHaveCount(1);
+    } finally {
+      await c.clean();
+    }
+  });
+
+// The thread ends sooner as the lines go, and is longer again as the result comes in, both of them
+// before the next frame.
+test('one settled over what is read, as its checked lines under it go, moves nothing', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const c = await parcels(page);
   try {
     await c.begin();
-    await c.arrive('counts');
-    const at = new Date().toISOString();
-    const ref = {
-      part_id: 'urgency',
-      call_id: 'calculation',
-      preview_id: 'run-urgency',
-      ready_at: at,
-    };
-    const part = c.results.find(({ id }) => id === ref.part_id)!;
-    const told = {
-      ...part,
-      status: 'running',
-      answer: null,
-      step: 'evidence',
-      revision: 4,
-      calculation_preview: {
-        id: ref.preview_id,
-        revision: 4,
-        created_at: at,
-        observed_at: at,
-        expires_at: new Date(Date.now() + 60_000).toISOString(),
-        answer: part.answer,
-      },
-    };
-    const checked = {
-      type: 'calculation_ready',
-      turn_id: c.root.id,
-      elapsed_ms: 1000,
-      question: told,
-      ...ref,
-    };
-    c.read([told]);
-    await c.progress({ calculation_previews: [ref] });
-    await c.emit(checked);
-    const folded = page.locator('details.agent-checked-calculations');
-    await folded.locator('summary').click();
-    await expect(folded.getByText('134', { exact: true })).toBeVisible();
-    // It is told apart from the answer's results, which are those settled for good.
-    await expect(page.locator('.stored-report [data-result-id]')).toHaveCount(1);
-    const before = await places(page);
-
-    c.read([{ ...told, revision: 5, calculation_preview: null }]);
-    await c.progress({ calculation_previews: [] });
-    // Told again by a stream that went over what it had said, it does not come back.
-    await c.emit(checked);
-    await expect(folded).toHaveCount(0);
-    for (const value of ['134', '아주 급함']) expect(await given(page)).not.toContain(value);
-    await page.waitForTimeout(450);
-    const now = await places(page);
-    expect(now.counts.same).toBe(true);
-    expect(Math.abs(now.counts.y - before.counts.y)).toBeLessThan(1.5);
-
-    // Settled, it is one of them, once.
-    part.revision = 6;
     await c.arrive('urgency');
-    await expect(report(page).getByText('134', { exact: true })).toHaveCount(1);
+    const { part, folded } = await check(page, c, 'counts');
+    await folded.locator('summary').click();
+    await expect(folded.getByText('398', { exact: true })).toBeVisible();
+    await down(page, 100);
+    await page.waitForTimeout(450);
+    const before = await places(page);
+    part.revision = 6;
+    await c.progress({ calculation_previews: [] });
+    await c.arrive('counts');
+    await expect(report(page).getByText('398', { exact: true })).toBeVisible();
+    await expect(folded).toHaveCount(0);
+    const moved = async () => Math.abs((await places(page)).urgency.y - before.urgency.y);
+    await expect.poll(moved).toBeLessThan(1.5);
+    expect((await places(page)).urgency.same).toBe(true);
   } finally {
     await c.clean();
   }

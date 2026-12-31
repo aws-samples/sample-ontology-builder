@@ -32,21 +32,25 @@ export function inView(thread: Element, element: Element): boolean {
 /**
  * The rows being read among those the thread keeps in place (`rows`, each with an id in that
  * attribute; `values`, the figures or table inside): those under the pointer, else where the
- * focus is, else the first in view. Found again by their id: a card that becomes part of a
- * report has other elements for the same rows.
+ * focus is, else the first in view. After them what is kept should they be taken away: the
+ * others in view, which are where they were, then the same rows found again by their id (a card
+ * that becomes part of a report has other elements for them).
  */
-export function markRows(thread: Element, rows: string, values: string): Mark | null {
+export function markRows(thread: Element, rows: string, values: string): Mark[] {
   const shown = [...thread.querySelectorAll(`[${rows}]`)].filter((one) => inView(thread, one));
   const one =
     shown.find((each) => each.matches(':hover')) ??
     shown.find((each) => each.contains(document.activeElement)) ??
     shown[0];
-  if (!one) return null;
+  if (!one) return [];
   const id = CSS.escape(one.getAttribute(rows)!);
-  return marked(thread, () => {
-    const again = one.isConnected ? one : thread.querySelector(`[${rows}="${id}"]`);
-    return again?.querySelector(values) ?? again ?? null;
-  });
+  const read = (row: Element | null) => row?.querySelector(values) ?? row;
+  const itself = (row: Element) => marked(thread, () => (row.isConnected ? read(row) : null));
+  return [
+    itself(one),
+    ...shown.filter((other) => other !== one).map(itself),
+    marked(thread, () => read(one.isConnected ? one : thread.querySelector(`[${rows}="${id}"]`))),
+  ].filter((mark) => mark !== null);
 }
 
 type Caret = { offsetNode: Node; offset: number };
