@@ -2,7 +2,7 @@ import { act as flush, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ComponentProps } from 'react';
-import { afterEach, vi } from 'vitest';
+import { afterEach, describe, vi } from 'vitest';
 import i18n from '../../i18n';
 import type { AgentTurn } from '../../lib/agentChat';
 import {
@@ -648,6 +648,105 @@ test('certified results appear before the final reply, in the order they were as
   expect(screen.getByRole('region', { name: '답변 진행' })).toBe(workspace);
 });
 
+describe('the places of several results, from when their question is taken apart', () => {
+  const SHARED = 'For the whole year, among the demo shops that opened twice or more, ';
+  const PARTS = ['count the shops', 'count the visits by region', 'list the five busiest shops'];
+  const IDS = ['shops', 'visits', 'busiest'];
+  const running = { ...parent, status: 'running' as const, answer: null };
+  const active = { ...turn, status: 'running' as const, finished_at: null, question_ids: IDS };
+  const child = (at: number, change: Partial<Question> = {}): Question => ({
+    ...result,
+    id: IDS[at],
+    question: `${SHARED}${PARTS[at]}. Leave out the closed ones.`,
+    status: 'running',
+    answer: null,
+    revision: 1,
+    ...change,
+  });
+  const told = (at: number, value: string) => {
+    const event = part(IDS[at], value, at, 3);
+    event.question = child(at, { ...event.question, question: child(at).question, revision: 2 });
+    return event;
+  };
+  const headings = () =>
+    screen.getAllByRole('heading', { level: 3 }).map(({ textContent }) => textContent);
+  const states = (container: HTMLElement) =>
+    [...container.querySelectorAll('.report-result-state')].map(({ textContent }) => textContent);
+
+  test('each result comes in where its place was, in whatever order they come', () => {
+    const waiting = IDS.map((_, at) => child(at));
+    const { container, rerender } = render(view(running, active, waiting));
+    const report = screen.getByRole('region', { name: '분석 결과' });
+    expect(headings()).toEqual([
+      '01Count the shops',
+      '02Count the visits by region',
+      '03List the five busiest shops',
+    ]);
+    expect(states(container)).toEqual(['계산 중', '계산 중', '계산 중']);
+    expect(within(report).getByRole('status')).toHaveTextContent('3개 계산 중');
+    // Its whole question is a press away, as under the title of a result.
+    expect(within(report).getAllByRole('button')).toHaveLength(3);
+    const places = [...container.querySelectorAll('[data-place]')];
+    expect(places).toHaveLength(3);
+    expect(container.querySelector('[data-result-id]')).toBeNull();
+
+    const [first, second, third] = [told(0, '12'), told(1, '7'), told(2, '9')];
+    const tried = child(0, { tried: ['queryspec'], stage: 'direct' });
+    rerender(view(running, active, [tried, waiting[1], waiting[2]], ready(second)));
+    expect(states(container)).toEqual(['다른 방법으로 계산 중', '완료', '계산 중']);
+    expect(within(report).getByRole('status')).toHaveTextContent('3개 중 1개 완료');
+    expect(container.querySelector('[data-result-id="visits"]')).toBe(places[1]);
+    expect(within(places[1] as HTMLElement).getByText('Shops visits')).toBeVisible();
+
+    rerender(view(running, active, [tried, waiting[1], waiting[2]], ready(second, third, first)));
+    expect([...container.querySelectorAll('[data-result-id]')]).toEqual(places);
+    // What says how far each is goes once nothing is left to wait for.
+    expect(states(container)).toEqual([]);
+    expect(within(report).getByRole('status')).not.toHaveTextContent('완료');
+  });
+
+  test('words that come after the places go under them', async () => {
+    await i18n.changeLanguage('en');
+    const say = (sequence: number, text: string) => ({
+      sequence,
+      source: 'agent' as const,
+      kind: 'preface',
+      text,
+    });
+    const before = { ...active, narration: [say(1, 'I will count three things.')] };
+    const waiting = IDS.map((_, at) => child(at));
+    const { container, rerender } = render(view(running, before, waiting));
+    const words = (text: string) => (_: string, node: Element | null) =>
+      node?.tagName === 'P' && node.textContent === text;
+    const intro = await screen.findByText(words('I will count three things.'));
+    const place = container.querySelector('[data-place]')!;
+    expect(intro.compareDocumentPosition(place) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const after = { ...before, narration: [...before.narration, say(2, 'The visits are long.')] };
+    rerender(view(running, after, waiting));
+    const later = await screen.findByText(words('The visits are long.'));
+    expect(place.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test.each<[string, Partial<Question>, Partial<AgentTurn>]>([
+    ['stopped', { cancel_requested: true }, { cancel_requested: true, status: 'cancelled' }],
+    ['not the reader’s any more', { withheld: 'access.narrowed' }, {}],
+    ['withdrawn with its turn', {}, { withheld: 'access.narrowed' }],
+  ])('nothing of them is left once the answer is %s', (_, asked, own) => {
+    const waiting = IDS.map((_, at) => child(at));
+    const { container, rerender } = render(view(running, active, waiting));
+    expect(container.querySelectorAll('[data-place]')).toHaveLength(3);
+    rerender(view({ ...running, ...asked }, { ...active, ...own }, waiting));
+    expect(container.querySelector('[data-place]')).toBeNull();
+    expect(container).not.toHaveTextContent('Count the visits by region');
+  });
+
+  test('one calculation has no place: it is the answer', () => {
+    const { container } = render(view(running, { ...active, question_ids: ['shops'] }, [child(0)]));
+    expect(container.querySelector('[data-place]')).toBeNull();
+    expect(screen.queryByRole('region', { name: '분석 결과' })).toBeNull();
+  });
+});
+
 test('a visible result keeps earlier narration above and new narration and prose below', async () => {
   await i18n.changeLanguage('en');
   const running = { ...parent, status: 'running' as const, answer: null };
@@ -879,22 +978,20 @@ test('an actionable child appears before parent completion with siblings, but wa
     view(runningParent, { ...turn, status: 'running' }, children),
   );
   await waitFor(() =>
-    expect(container.querySelectorAll('.agent-results .answer-slot')).toHaveLength(3),
+    expect(container.querySelectorAll('.agent-results .answer-slot')).toHaveLength(2),
   );
   expect(screen.getByText('Which demo region?')).toBeVisible();
   expect(screen.getByRole('radio', { name: /East/ })).toBeDisabled();
   expect(screen.getByText(pendingSibling.question)).toBeVisible();
   const readyCard = container.querySelector('[data-result-id="calculation"] .answer-slot');
-  const workingCard = container.querySelector('[data-result-id="still-running"] .answer-slot');
-  expect(workingCard?.querySelector('.question-progress')).not.toBeNull();
+  const place = container.querySelector('[data-place="still-running"]')!;
+  expect(place.querySelector('.report-result-state')).toHaveTextContent('계산 중');
   // The private turn may be final before its public parent projection catches up.
   rerender(view(runningParent, turn, children));
   expect(screen.getByRole('radio', { name: /East/ })).toBeEnabled();
   expect(container.querySelector('.agent-turn[data-active]')).toBeNull();
   expect(container.querySelector('[data-result-id="calculation"] .answer-slot')).toBe(readyCard);
-  expect(container.querySelector('[data-result-id="still-running"] .answer-slot')).toBe(
-    workingCard,
-  );
+  expect(container.querySelector('[data-place="still-running"]')).toBe(place);
   rerender(
     view(parent, turn, [
       result,
@@ -907,7 +1004,9 @@ test('an actionable child appears before parent completion with siblings, but wa
     ]),
   );
   expect(container.querySelector('[data-result-id="calculation"] .answer-slot')).toBe(readyCard);
-  expect(container.querySelector('[data-result-id="still-running"] .question-progress')).toBeNull();
+  // It comes in where its place was.
+  expect(container.querySelector('[data-result-id="still-running"]')).toBe(place);
+  expect(container.querySelector('.report-result-state')).toBeNull();
   expect(screen.getByText('Remaining shops')).toBeVisible();
 });
 
@@ -916,10 +1015,9 @@ test('fresh running and clarified child states replace stale ready-event copies'
   const { container, rerender } = render(
     view(parent, turn, [pendingSibling, choiceSibling], ready(stale)),
   );
-  expect(container.querySelectorAll('.agent-results .answer-slot')).toHaveLength(2);
-  expect(
-    container.querySelector('[data-result-id="still-running"] .question-progress'),
-  ).not.toBeNull();
+  const waits = () => container.querySelector('[data-place="still-running"]');
+  expect(container.querySelectorAll('.agent-results .answer-slot')).toHaveLength(1);
+  expect(waits()).toHaveTextContent('계산 중');
   expect(screen.queryByText('999', { exact: true })).toBeNull();
   rerender(
     view(parent, turn, [pendingSibling, { ...choiceSibling, status: 'clarified' }], ready(stale)),
@@ -927,9 +1025,7 @@ test('fresh running and clarified child states replace stale ready-event copies'
   expect(screen.queryByRole('radio', { name: /East/ })).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: '선택 기록' }));
   expect(within(screen.getByRole('dialog')).getByText('선택한 답변을 제출했습니다.')).toBeVisible();
-  expect(
-    container.querySelector('[data-result-id="still-running"] .question-progress'),
-  ).not.toBeNull();
+  expect(waits()).toHaveTextContent('계산 중');
 });
 
 test.each(['question', 'turn'])(
@@ -958,7 +1054,7 @@ test.each(['failed', 'cancelled'] as const)(
   },
 );
 
-test('multiple pending children share one form while finished and running siblings retain their cards', async () => {
+test('multiple pending children share one form while finished and running siblings keep their places', async () => {
   const choice = (id: string): Question => ({
     ...result,
     id,
@@ -1003,7 +1099,7 @@ test('multiple pending children share one form while finished and running siblin
   expect(screen.getAllByRole('region', { name: '확인할 사항' })).toHaveLength(1);
   expect(container.querySelectorAll('.clarify')).toHaveLength(0);
   expect(container.querySelector('[data-result-id="calculation"]')).toBeInTheDocument();
-  expect(container.querySelector('[data-result-id="west"] .question-progress')).toBeInTheDocument();
+  expect(container.querySelector('[data-place="west"]')).toHaveTextContent('계산 중');
   rerender(draw([result, { ...south, status: 'clarified' }, north, running]));
   expect(screen.getAllByRole('region', { name: '확인할 사항' })).toHaveLength(1);
   expect(container.querySelectorAll('.clarify')).toHaveLength(0);

@@ -442,6 +442,51 @@ describe('the results of one answer', () => {
     expect(container.querySelector('[data-result-id="shops"] table')).toBe(table);
   });
 
+  test('one that has only its place yet tells nothing of what its record has already', () => {
+    const noted = { code: 'answer.truncated', params: {}, text: '처음 1,000행입니다.' };
+    const early = part('shops', shops.answer!.columns, shops.answer!.rows as string[][], {
+      notes: [noted],
+    });
+    const props = { order, titles, onChecks: () => {} };
+    const { container, rerender } = render(
+      <StoredReport
+        results={[early, staff]}
+        waiting={new Map([['shops', 'checking']])}
+        {...props}
+      />,
+    );
+    const place = container.querySelector('[data-place="shops"]')!;
+    expect(place).toHaveTextContent(/^02Shops by city확인 중/);
+    expect(place.querySelector('table')).toBeNull();
+    expect(screen.queryByRole('button', { name: /확인할 점/ })).toBeNull();
+    expect(screen.queryByText('Bergen', { exact: true })).toBe(
+      container.querySelector('[data-result-id="staff"] tbody tr:last-child td'),
+    );
+    // The one that is in says so for as long as another is not.
+    expect(container.querySelector('[data-result-id="staff"] header')).toHaveTextContent('완료');
+    rerender(<StoredReport results={[early, staff]} waiting={new Map()} {...props} />);
+    expect(container.querySelector('[data-result-id="shops"]')).toBe(place);
+    expect(place.querySelector('table')).not.toBeNull();
+    expect(screen.getByRole('button', { name: /확인할 점/ })).toBeVisible();
+    expect(container.querySelector('.report-result-state')).toBeNull();
+  });
+
+  test('a place takes the whole width, and one read beside it stays on its side', () => {
+    const { container, rerender } = render(
+      <StoredReport
+        results={[shops, staff]}
+        waiting={new Map([['shops', 'calculating']])}
+        order={['shops', 'staff']}
+        titles={titles}
+      />,
+    );
+    expect(container.querySelector('[data-place]')).toHaveAttribute('data-wide');
+    const table = container.querySelector('[data-result-id="staff"] table');
+    rerender(<StoredReport results={[shops, staff]} order={['shops', 'staff']} titles={titles} />);
+    expect(sections(container)).toEqual([['shops'], ['staff', 'start']]);
+    expect(container.querySelector('[data-result-id="staff"] table')).toBe(table);
+  });
+
   test('what changes how a number is read is said at its own result, and leads to its checks', async () => {
     const user = userEvent.setup();
     const cut = { code: 'answer.truncated', params: {}, text: 'only the first rows' };

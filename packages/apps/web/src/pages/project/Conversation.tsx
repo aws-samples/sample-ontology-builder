@@ -432,14 +432,15 @@ export function Conversation({
     question.answer && question.status === 'answered'
       ? onTrace(new Set(answerTables(question.answer)))
       : undefined;
-  // The answer whose results come in one by one, from the first of them: they are read where
-  // they stand until it is complete.
+  // The answer whose results come in one by one, from when each of them has its place: they are
+  // read where they stand until it is complete.
   const underWay = exchanges.find(({ question }) => question.status === 'running');
   const underWayId = underWay?.question.id ?? '';
-  const reporting =
+  const coming =
     underWay &&
     severalResults(underWay, live[underWayId]) &&
-    shownResults(underWay, live[underWayId], heldRequestIds.has(underWayId)).certified.length > 0;
+    shownResults(underWay, live[underWayId], heldRequestIds.has(underWayId));
+  const reporting = coming && coming.certified.length + coming.waiting.length > 0;
   // Followed while the reader is at the end; scrolled up, it stays where they read.
   const {
     attach: followThread,

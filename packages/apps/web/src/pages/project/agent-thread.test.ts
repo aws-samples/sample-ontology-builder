@@ -30,6 +30,14 @@ test('split descendants remain in the same turn while unrelated questions keep t
   expect(exchanges[0].results).toEqual([part]);
 });
 
+test('a question taken apart is not one of its own parts while its record still says it runs', () => {
+  const taken = { ...child, agent_turn_id: parent.id };
+  const parts = ['first', 'second'].map((id) => ({ ...child, id, parent_id: taken.id }));
+  const turn = { id: parent.id, question_ids: [taken.id, 'first', 'second'] } as AgentTurn;
+  expect(exchangesOf([parent, taken], [turn])[0].results).toEqual([taken]);
+  expect(exchangesOf([parent, taken, ...parts], [turn])[0].results).toEqual(parts);
+});
+
 test('a missing parent never hides a readable result', () => {
   expect(exchangesOf([{ ...child, agent_turn_id: parent.id }], [])).toHaveLength(1);
 });

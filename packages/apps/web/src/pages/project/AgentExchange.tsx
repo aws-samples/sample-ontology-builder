@@ -27,7 +27,7 @@ import { CalculationPreview } from './CalculationPreview';
 import { cardTable, type DrawnTable } from './drawn-tables';
 import { DrawnTables } from './RepeatedTables';
 import { placeOf, reportTables, StoredReport } from './StoredReport';
-import { resultTitles } from './result-titles';
+import { partNames, resultTitles } from './result-titles';
 import { ResultActions } from './CalculationResults';
 import { usePreviewClock } from './usePreviewClock';
 import { draftIsConsumed, publicNarration } from './AgentResponse';
@@ -36,6 +36,7 @@ import { CompletedCalculation } from './CurrentCalculation';
 import {
   asksBack,
   detailedResults,
+  placeState,
   severalResults,
   shownResults,
   stillToCome,
@@ -60,12 +61,17 @@ function useReported(
   {
     several,
     listed,
+    waiting,
+    parts,
     order,
     said,
     rich,
   }: {
     several: boolean;
     listed: Question[];
+    /** Those of them that have only their place yet, among all the parts of the question. */
+    waiting: Question[];
+    parts: Question[];
     order: string[];
     /** The question they answer. */
     said: string;
@@ -90,10 +96,14 @@ function useReported(
     () => (several && replied ? { results: listed, rich, snapshot } : null),
     [several, replied, listed, rich, snapshot],
   );
-  const titles = useMemo(
-    () => (several ? resultTitles(listed, said, snapshot, language) : undefined),
-    [several, listed, said, snapshot, language],
-  );
+  const titles = useMemo(() => {
+    if (!several) return undefined;
+    const names = waiting.length ? partNames(parts, snapshot) : undefined;
+    return new Map([
+      ...resultTitles(listed, said, snapshot, language),
+      ...waiting.map(({ id }) => [id, names!.get(id)!] as const),
+    ]);
+  }, [several, listed, waiting, parts, said, snapshot, language]);
   return { drawn, explained, titles };
 }
 
@@ -101,9 +111,10 @@ function useReported(
  * Progress and earlier narration keep their places. New prose follows results,
  * so explaining a visible number cannot push that number down the page.
  *
- * Several results stand in one report from the first that may be read (StoredReport), in the
- * question's order. Completing the answer changes the report's one line of status and adds
- * the explanation under it: nothing already read is drawn again or moved.
+ * Several results stand in one report from when the question is taken apart (StoredReport), in
+ * its order, each in its place whichever comes first. Completing the answer changes the report's
+ * one line of status and adds the explanation under it: nothing already read is drawn again or
+ * moved.
  */
 export function AgentExchange({
   exchange,
@@ -197,6 +208,11 @@ export function AgentExchange({
   // Which results may be read now, decided apart from how they are drawn (report-results).
   const state = shownResults(exchange, live, holdResults);
   const { certified, shown, order, settled, needsChoice, readable } = state;
+  const waiting = useSame(state.waiting);
+  const places = useMemo(
+    () => new Map(waiting.map((result) => [result.id, placeState(result)])),
+    [waiting],
+  );
   const awaitingResults =
     holdResults &&
     settled &&
@@ -242,10 +258,13 @@ export function AgentExchange({
   const now = usePreviewClock(Boolean(turn?.calculation_previews?.length));
   const previews = calculationPreviews(question, turn, results, live, now);
   const certifiedIds = new Set(certified.map((result) => result.id));
+  // The places of the results begin what is read under the words that led to them.
   const hasResult =
+    waiting.length > 0 ||
     shown.some(
       (result) => result.answer && ['answered', 'not_answerable'].includes(result.status),
-    ) || responseHost !== undefined;
+    ) ||
+    responseHost !== undefined;
   // Keep the existing request barrier when moving the reply below its results.
   const holdReply = Boolean(
     holdResults && (question.status === 'chat' || results.length > 1 || question.term_answer),
@@ -323,17 +342,25 @@ export function AgentExchange({
       : '';
   // The results of this exchange, each once: several in a report, one on its card. Those that
   // came back empty stand together in the place of the first of them.
-  const own = state.listed.filter(
-    (result) => !groupIds.includes(result.id) && !consolidated?.resultIds.has(result.id),
-  );
+  const here = new Set([...state.listed, ...waiting].map(({ id }) => id));
+  const byId = new Map([...results, ...state.listed].map((result) => [result.id, result]));
+  const own = order
+    .filter((id) => here.has(id) && !groupIds.includes(id) && !consolidated?.resultIds.has(id))
+    .map((id) => byId.get(id)!);
   const listed = useSame(
     own.filter((result) => !emptyIds.has(result.id) || result.id === empties[0]?.question.id),
   );
   const several = severalResults(exchange, live) && listed.some((result) => !asksBack(result));
   const coming = stillToCome(exchange, live, shown);
   const total = listed.filter((result) => !asksBack(result)).length - 1 + (emptyIds.size || 1);
+  const left = listed.filter(({ id }) => places.has(id)).length;
   const status = coming
-    ? agentText(`report.${coming}`)
+    ? coming === 'more' && left
+      ? agentText(left === total ? 'report.running' : 'report.done', {
+          count: total,
+          done: total - left,
+        })
+      : agentText(`report.${coming}`)
     : readable && !holdResults && listed.every(({ status }) => status === 'answered')
       ? agentText('report.total', { count: total })
       : undefined;
@@ -341,6 +368,8 @@ export function AgentExchange({
     {
       several,
       listed,
+      waiting,
+      parts: results,
       order,
       said: question.question,
       // Its words may be drawn only where they are the reply itself, in the reader's language.
@@ -576,6 +605,7 @@ export function AgentExchange({
           order={order}
           said={question.question}
           titles={titles}
+          waiting={places}
           snapshot={shared.snapshot}
           busy={coming !== null}
           status={status}

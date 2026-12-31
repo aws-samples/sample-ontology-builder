@@ -6,6 +6,7 @@ import type { Exchange } from './agent-thread';
 import {
   detailedResults,
   drawnResult,
+  placeState,
   resultOrder,
   severalResults,
   shownResults,
@@ -167,6 +168,69 @@ test.each([
 ])('a result %s has no figures of its own in the report', (_, change) => {
   expect(drawnResult(result('a'))).toBe(true);
   expect(drawnResult(result('a', change as Partial<Question>))).toBe(false);
+});
+
+describe('the place of a result that is still to come', () => {
+  const waiting = (exchange: Exchange, told?: LiveTurn, held = true) =>
+    ids(shownResults(exchange, told, held).waiting);
+
+  test('from when the question is taken apart until its result is settled for good', () => {
+    expect(waiting(running())).toEqual(['a', 'b', 'c']);
+    // Told as settled before its own record is read again, it is a result already.
+    expect(waiting(running(), live([ready(result('b'), 1)]))).toEqual(['a', 'c']);
+    const all = ['a', 'b', 'c'].map((id, i) => ready(result(id), i));
+    expect(waiting(running(), live(all))).toEqual([]);
+  });
+
+  test('also of one that ended before the turn has settled what becomes of it', () => {
+    const results = [
+      result('a'),
+      result('b', { status: 'failed', answer: null }),
+      result('c', { status: 'running', answer: null }),
+    ];
+    expect(waiting(running({ results }), live([ready(result('a'), 0)]))).toEqual(['b', 'c']);
+    // Once the turn has, each is shown as it became.
+    const done = running({
+      question: { ...asked, status: 'chat', answer: { ...answer, status: 'chat' } },
+      turn: { ...turn, status: 'completed' },
+      results: results.slice(0, 2),
+    });
+    expect(waiting(done, undefined, false)).toEqual([]);
+    expect(ids(shownResults(done, undefined).listed)).toEqual(['a', 'b']);
+  });
+
+  test('never of one taken back, of one that asks its reader, or of a single calculation', () => {
+    const results = [
+      result('a', { withheld: 'access.tables', answer: null }),
+      result('b', { status: 'cancelled', answer: null, cancel_requested: true }),
+      result('c', { status: 'clarified', answer: null }),
+      result('d', { status: 'running', answer: null }),
+    ];
+    expect(waiting(running({ results }))).toEqual(['d']);
+    expect(waiting(running({ results: [results[3]] }))).toEqual([]);
+    for (const change of [
+      { turn: { ...turn, withheld: 'access.narrowed' } },
+      { question: { ...asked, withheld: 'access.narrowed' } },
+      { turn: { ...turn, cancel_requested: true, status: 'cancelled' as const } },
+      // What its request is still held for is in another exchange, or it goes on from one: what
+      // that had is numbered with it once all of it is in.
+      { turn: { ...turn, status: 'waiting' as const } },
+      { question: { ...asked, term_answer: { question_id: 'before', option: 0, text: null } } },
+    ])
+      expect(waiting(running(change))).toEqual([]);
+  });
+
+  test('it says how far the calculation is, and of another way only once the first did not answer', () => {
+    const runs = (change: Partial<Question>) =>
+      placeState(result('a', { status: 'running', answer: null, ...change }));
+    expect(runs({})).toBe('calculating');
+    expect(runs({ stage: 'queryspec', step: 'query', tried: [] })).toBe('calculating');
+    expect(runs({ stage: 'direct', step: '', tried: ['queryspec'] })).toBe('another');
+    expect(runs({ stage: 'queryspec', step: 'review' })).toBe('checking');
+    expect(runs({ stage: 'direct', step: 'evidence', tried: ['queryspec'] })).toBe('checking');
+    for (const status of ['answered', 'failed', 'not_answerable'] as const)
+      expect(runs({ status })).toBe('checking');
+  });
 });
 
 test('only what can be relied on is read side by side on the desk', () => {

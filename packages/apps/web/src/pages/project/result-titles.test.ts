@@ -4,7 +4,7 @@ import type { Answer, Question } from '../../lib/questions';
 import { answerColumns } from '../../lib/answer-columns';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { askedColumns } from './asked-columns';
-import { resultTitles } from './result-titles';
+import { partNames, resultTitles } from './result-titles';
 
 beforeAll(async () => {
   await ready;
@@ -424,6 +424,86 @@ describe('a title tells its result from the others, or its question does', () =>
       '3월 급한 정도별 조사 기록 수',
       '급한 정도별 조사 기록 수 · 월 = 4',
     ]);
+  });
+});
+
+describe('what a part is headed by until its result says what it shows', () => {
+  const ALL = '전체 기간을 대상으로, 지연 이력이 있고 지연 반복 점수가 1.5를 넘는 손님의 ';
+  const named = (...questions: string[]) =>
+    [
+      ...partNames(
+        questions.map((question, i) => ({ ...counts, id: String(i), question })),
+        undefined,
+      ).values(),
+    ].map((title) => title.text);
+
+  test('the words that tell it from the others, in one sentence and without what brackets explain', () => {
+    const questions = [
+      `${ALL}고유 손님 수, 늦은 배송 수, 조사 기록 수를 각각 구해 주세요. 같은 손님은 한 번만 셉니다.`,
+      `${ALL}조사 기록을 급한 정도(아주 급함, 급함, 보통)별로 나누어 건수를 보여 주세요.`,
+      `${ALL}조사 기록 중 보상 점수(RPS: 불편 지수(DIX)에 배수를 곱한 값) 상위 5개를 보여 주세요.`,
+    ];
+    expect(named(...questions)).toEqual([
+      '고유 손님 수, 늦은 배송 수, 조사 기록 수를 각각 구해 주세요',
+      '조사 기록을 급한 정도별로 나누어 건수를 보여 주세요',
+      '조사 기록 중 보상 점수 상위 5개를 보여 주세요',
+    ]);
+    // The whole question is there to be read.
+    const [first] = partNames([{ ...counts, id: 'a', question: questions[0] }], undefined).values();
+    expect(first.asked).toBe(questions[0]);
+  });
+
+  test('two that go on alike are told apart where they part', () => {
+    const both = `${ALL}배송 가운데 두 점수 차이가 1.20을 넘는 배송을 대상으로 할 때, `;
+    expect(
+      named(
+        `${both}조사가 참조한 기록으로 구한 배송 건수를 알려 주세요.`,
+        `${both}배송에 이어진 모든 기록으로 구한 배송 건수를 알려 주세요.`,
+        `${ALL}조사 기록을 급한 정도별로 나누어 건수를 보여 주세요.`,
+      ),
+    ).toEqual([
+      '조사가 참조한 기록으로 구한 배송 건수를 알려 주세요',
+      '배송에 이어진 모든 기록으로 구한 배송 건수를 알려 주세요',
+      '조사 기록을 급한 정도별로 나누어 건수를 보여 주세요',
+    ]);
+  });
+
+  test('where only the last words differ, with enough before them to be read, at one word', () => {
+    expect(named(`${ALL}매출 합계와 건수를 지역별로.`, `${ALL}매출 합계와 건수를 월별로.`)).toEqual(
+      ['매출 합계와 건수를 지역별로', '매출 합계와 건수를 월별로'],
+    );
+  });
+
+  test('never from between a number and what it counts', () => {
+    const [name] = named(`${ALL}점수 50 미만인 배송의 건수`, `${ALL}점수 50 이상인 배송의 건수`);
+    expect(name).toBe('50 미만인 배송의 건수');
+  });
+
+  test('in English and in Japanese as well', () => {
+    const en = 'For the whole period, among customers with repeated late deliveries, ';
+    expect(
+      named(`${en}how many deliveries are there?`, `${en}show the surveys by urgency. Skip none.`),
+    ).toEqual(['How many deliveries are there?', 'Show the surveys by urgency']);
+    // A particle belongs to the word before it, which is said again.
+    const ja = '全期間を対象に、配送の遅れを繰り返し経験した登録済みの定義に当てはまる顧客';
+    expect(
+      named(
+        `${ja}について、遅延配送数を求めてください。`,
+        `${ja}の調査記録を緊急度別に示してください。`,
+      ),
+    ).toEqual([
+      '顧客について、遅延配送数を求めてください',
+      '顧客の調査記録を緊急度別に示してください',
+    ]);
+  });
+
+  test('a short one, and one that nothing else tells apart, is its whole question', () => {
+    expect(named('월별 배송 건수를 구해 주세요.', '월별 보상 금액 합계를 구해 주세요.')).toEqual([
+      '월별 배송 건수를 구해 주세요.',
+      '월별 보상 금액 합계를 구해 주세요.',
+    ]);
+    const twice = [`${ALL}매출(세금 제외)을 보여 주세요.`, `${ALL}매출(세금 포함)을 보여 주세요.`];
+    expect(named(...twice)).toEqual(twice);
   });
 });
 

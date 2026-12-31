@@ -34,10 +34,13 @@ export function exchangesOf(questions: Question[], turns: AgentTurn[]): Exchange
     }
     if (!changed) break;
   }
+  // One that was taken apart is its parts, also while its own record still says it runs: counted
+  // among them it would move every one of their numbers.
+  const split = new Set(questions.flatMap((q) => q.parent_id || []));
   const resultsByOwner = new Map<string, Question[]>();
   for (const question of questions) {
     const owner = owners.get(question.id);
-    if (owner === undefined || question.status === 'split') continue;
+    if (owner === undefined || question.status === 'split' || split.has(question.id)) continue;
     const results = resultsByOwner.get(owner) ?? [];
     results.push(question);
     resultsByOwner.set(owner, results);

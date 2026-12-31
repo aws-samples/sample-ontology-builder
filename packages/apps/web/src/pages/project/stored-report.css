@@ -31,18 +31,24 @@
   flex-direction: column;
   gap: 8px;
 }
+/* As high with nothing after its title as with something to press: it stays where it is as its
+   result comes in. */
 .report-result-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 6px;
   min-width: 0;
+  min-height: 24px;
 }
+/* What follows a title stands after it, on its line as long as eleven letters of it are there. */
 .report-result-head > h3 {
   display: flex;
+  flex: 1 1 11em;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
+  max-width: max-content;
   margin: 0;
   line-height: 1.5;
   font-size: inherit;
@@ -57,6 +63,29 @@
   font-variant-numeric: tabular-nums;
   font-weight: 650;
   flex-shrink: 0;
+}
+/* The place of a result still being worked out: what it asks in one line, and how far it is. */
+.report-result-head > h3 > b {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.report-result-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.report-result-state > svg {
+  flex: none;
+  color: var(--brand);
 }
 /* The question a short title stands for, under it. */
 .report-result-head > p {

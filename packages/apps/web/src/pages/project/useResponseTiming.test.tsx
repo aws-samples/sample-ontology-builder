@@ -101,3 +101,37 @@ test('reading a previously completed answer does not create a latency sample', (
   paint();
   expect(fetch).not.toHaveBeenCalled();
 });
+
+test('the places of results are feedback, and none of them is a result', () => {
+  const fetch = vi.fn().mockResolvedValue({ status: 204 });
+  vi.stubGlobal('fetch', fetch);
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(1000);
+  const Places = ({ state, finished = false }: { state: string; finished?: boolean }) => {
+    const ref = useResponseTiming('hook-places', !finished, finished, 'project', 'hook-places');
+    return (
+      <div ref={ref}>
+        <section data-place="counts">
+          Top 5 of them <span data-state={state} />
+        </section>
+      </div>
+    );
+  };
+  const screen = render(<Places state="calculating" />);
+  clock.mockReturnValue(3000);
+  paint();
+  clock.mockReturnValue(8000);
+  screen.rerender(<Places state="another" />);
+  document.dispatchEvent(new Event('visibilitychange'));
+  paint();
+  clock.mockReturnValue(11_000);
+  screen.rerender(<Places state="another" finished />);
+  paint();
+  const body = JSON.parse(fetch.mock.calls[0][1].body);
+  expect(body).toMatchObject({
+    first_feedback_ms: 2000,
+    first_result_ms: null,
+    // From one state to the next, not from the first of them to the end.
+    max_silence_ms: 5000,
+    total_ms: 10_000,
+  });
+});

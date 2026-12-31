@@ -83,6 +83,14 @@ export function resultOrder(results: Question[], turn: AgentTurn | undefined, mo
 export const asksBack = ({ status }: Question): boolean =>
   ['needs_clarification', 'clarified'].includes(status);
 
+/** How far a result is that has only its place yet: being worked out, worked out another way
+ * once the first way did not answer, or worked out and looked over. */
+export type PlaceState = 'calculating' | 'another' | 'checking';
+export function placeState({ status, step, tried }: Question): PlaceState {
+  if (status !== 'running' || step === 'review' || step === 'evidence') return 'checking';
+  return tried?.length ? 'another' : 'calculating';
+}
+
 /**
  * The results a reader may see of an exchange now. While the turn works, only those it has
  * certified, one by one; once it has settled (or asks for a choice) the others as well, each
@@ -99,6 +107,9 @@ export function shownResults(
   shown: Question[];
   /** Those of them that stand in the exchange itself. */
   listed: Question[];
+  /** Those of several that have only their place there so far, from when the question is taken
+   * apart: each result then comes in where it was told to be, never before one being read. */
+  waiting: Question[];
   /** Every result's id in the question's order, shown or not. */
   order: string[];
   settled: boolean;
@@ -136,10 +147,28 @@ export function shownResults(
   const shown = (open ? [...certified, ...later] : certified).toSorted(
     (a, b) => place.get(a.id)! - place.get(b.id)!,
   );
+  const listed = held ? shown.filter((q) => certified.includes(q) || asksBack(q)) : shown;
+  // Told of as settled, it is here also while its own record still says that it runs.
+  const there = new Set(listed.flatMap(({ id, status }) => (status === 'running' ? [] : id)));
+  // One withdrawn or stopped has no place either: its own words are not said any more. What goes
+  // on from a choice is put together and numbered with what came before it, once all of it is in.
+  const waiting =
+    !readable || results.length < 2 || (held && settled) || question.term_answer
+      ? []
+      : results.filter(
+          (result) =>
+            !there.has(result.id) &&
+            !result.withheld &&
+            !result.cancel_requested &&
+            result.status !== 'cancelled' &&
+            !asksBack(result) &&
+            (result.status === 'running' || !settled),
+        );
   return {
     certified,
     shown,
-    listed: held ? shown.filter((q) => certified.includes(q) || asksBack(q)) : shown,
+    listed,
+    waiting,
     order,
     settled,
     needsChoice,

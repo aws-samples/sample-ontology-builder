@@ -1,6 +1,7 @@
 import {
   ChartNoAxesCombined,
   ChartSpline,
+  Check,
   ChevronDown,
   LoaderCircle,
   Table2,
@@ -19,7 +20,7 @@ import { CalculationResult, ReportHeading, ReportResult } from './CalculationRes
 import { exactColumns, type DrawnTable } from './drawn-tables';
 import { checksOf } from './note-group';
 import { REPORT_ROWS, tableFormats, withColumns } from './report-format';
-import { drawnResult, HEEDED_NOTES } from './report-results';
+import { drawnResult, HEEDED_NOTES, type PlaceState } from './report-results';
 import { resultForm } from './result-form';
 import type { ResultTitle } from './result-titles';
 import './stored-report.css';
@@ -100,13 +101,14 @@ function laidOut(cells: Cell[], before?: Laid): Laid {
 }
 const keyOf = (cells: Cell[]) => cells.map(({ id, narrow }) => `${id}:${narrow}`).join('|');
 
-/** One result's number and title, with the question it was calculated for a press away, and
- * what of it is to be checked where that changes how its number is read. */
+/** One result's number and title, with the question it was calculated for a press away, what of
+ * it is to be checked where that changes how its number is read, and how far it is. */
 function ResultHeading({
   id,
   place,
   text,
   asked,
+  state,
   checks,
   onChecks,
 }: {
@@ -114,6 +116,8 @@ function ResultHeading({
   place: string;
   text: string;
   asked?: string;
+  /** Said only while some result of the answer is still to come. */
+  state?: PlaceState | 'done';
   checks: number;
   onChecks?: () => void;
 }) {
@@ -125,7 +129,7 @@ function ResultHeading({
     <header className="report-result-head">
       <h3 id={id}>
         <span aria-hidden="true">{place}</span>
-        {text}
+        {state && state !== 'done' ? <b>{text}</b> : text}
       </h3>
       {asked && (
         <button
@@ -151,6 +155,16 @@ function ResultHeading({
           {project('answer.notesToCheck', { count: checks })}
         </button>
       )}
+      {state && (
+        <span className="report-result-state" data-state={state}>
+          {state === 'done' ? (
+            <Check size={13} aria-hidden="true" />
+          ) : (
+            <LoaderCircle size={13} className="spin" aria-hidden="true" />
+          )}
+          <span>{t(`report.places.${state}`)}</span>
+        </span>
+      )}
       {asked && (
         <p id={question} hidden={!open}>
           {asked}
@@ -161,10 +175,12 @@ function ResultHeading({
 }
 
 /**
- * The results of one answer, from the first that may be read to the last: one heading for all,
- * each under its own number and title. Each keeps its place and its nodes while others arrive
- * and when the answer is complete; only the line that says what is still to come goes. A
- * single result has no report around it, and becomes the first of one where it stands.
+ * The results of one answer, from when its question is taken apart to the last: one heading for
+ * all, each under its own number and title. One still being worked out has its place there, a
+ * line that says what it asks and how far it is, and comes in under it. Each keeps its place and
+ * its nodes while others arrive and when the answer is complete; only what says what is still to
+ * come goes. A single result has no report around it, and becomes the first of one where it
+ * stands.
  *
  * A report is a presentation of the results. Never infer a relationship from matching
  * headings, merge equal rows or rewrite the numbers in the prose.
@@ -176,6 +192,7 @@ export function StoredReport({
   order,
   said = '',
   titles,
+  waiting,
   busy = false,
   status,
   certified,
@@ -194,6 +211,8 @@ export function StoredReport({
   said?: string;
   /** What each is headed by (result-titles). */
   titles?: ReadonlyMap<string, ResultTitle>;
+  /** Those of them that have only their place yet, and how far each is. */
+  waiting?: ReadonlyMap<string, PlaceState>;
   /** Results or their explanation are still to come. */
   busy?: boolean;
   /** One line: what is still to come, then how many there are. */
@@ -215,7 +234,8 @@ export function StoredReport({
   const items = useMemo(
     () =>
       results.map((question) => {
-        const drawn = drawnResult(question);
+        // Of one still to be settled nothing is told, whatever its record has already.
+        const drawn = !waiting?.has(question.id) && drawnResult(question);
         const answer = drawn ? answerLanguage(question.answer!, snapshot, language) : undefined;
         const formats = answer && answerColumns(answer, known);
         const measureAt = formats?.findIndex((f) => f.kind === 'measure') ?? -1;
@@ -236,9 +256,10 @@ export function StoredReport({
           said: [said, question.question],
         };
       }),
-    [results, said, snapshot, known, language],
+    [results, waiting, said, snapshot, known, language],
   );
-  const paired = several && pairedTrends(results.map((q) => q.answer));
+  const paired =
+    several && pairedTrends(results.map((q) => (waiting?.has(q.id) ? null : q.answer)));
   const [table, setTable] = useState(false);
   // Rows already in use when a second trend joins them stay: both are shown as tables then.
   const [used, setUsed] = useState(false);
@@ -297,7 +318,10 @@ export function StoredReport({
           </span>
           {status && (
             <span className="report-status" role="status" data-busy={busy || undefined}>
-              {busy && <LoaderCircle size={13} className="spin" aria-hidden="true" />}
+              {/* Each place still to be filled turns its own. */}
+              {busy && !waiting?.size && (
+                <LoaderCircle size={13} className="spin" aria-hidden="true" />
+              )}
               {status}
             </span>
           )}
@@ -354,7 +378,8 @@ export function StoredReport({
       >
         {before}
         {items.map(({ question, answer, metric, figures, narrow, checks }, index) => {
-          const other = several && instead?.(question);
+          const waits = several ? waiting?.get(question.id) : undefined;
+          const other = several && !waits && instead?.(question);
           if (other)
             return (
               <div
@@ -383,7 +408,9 @@ export function StoredReport({
               ]
                 .filter(Boolean)
                 .join(' ')}
-              data-result-id={question.id}
+              // Only what can be read is what a reader is kept at (Conversation).
+              data-result-id={waits ? undefined : question.id}
+              data-place={waits && question.id}
               data-certified-result={certified?.has(question.id) || undefined}
               data-wide={(several && !paired && !narrow) || undefined}
               data-start={laid.starts.has(question.id) || undefined}
@@ -396,19 +423,22 @@ export function StoredReport({
                   place={place(question, index)}
                   text={named}
                   asked={titles?.get(question.id)?.asked}
+                  state={waits ?? (waiting?.size ? 'done' : undefined)}
                   checks={checks}
                   onChecks={onChecks && (() => onChecks(question))}
                 />
               )}
-              <ReportHeading.Provider value={several}>
-                <ReportResult.Provider
-                  value={several && answer && kept !== question.id ? views[index] : null}
-                >
-                  {draw
-                    ? draw(question)
-                    : answer && <CalculationResult answer={answer} snapshot={known} />}
-                </ReportResult.Provider>
-              </ReportHeading.Provider>
+              {!waits && (
+                <ReportHeading.Provider value={several}>
+                  <ReportResult.Provider
+                    value={several && answer && kept !== question.id ? views[index] : null}
+                  >
+                    {draw
+                      ? draw(question)
+                      : answer && <CalculationResult answer={answer} snapshot={known} />}
+                  </ReportResult.Provider>
+                </ReportHeading.Provider>
+              )}
             </section>
           );
         })}

@@ -51,6 +51,8 @@ export function useResponseTiming(
             node.querySelector('.qa-answer, .calculation-preview-result')?.textContent?.trim(),
           ),
       );
+      // That a result is on its way, and how: each has its place before it comes.
+      const places = [...root.querySelectorAll('[data-place]')].filter(visible);
       const parts = [
         ...prose.map((node) => `text:${digest(node.textContent ?? '')}`),
         ...plans.map(
@@ -61,6 +63,10 @@ export function useResponseTiming(
           (node) =>
             `step:${node.getAttribute('data-response-step')}:${node.getAttribute('data-response-sequence')}`,
         ),
+        ...places.map((node) => {
+          const state = node.querySelector('[data-state]')?.getAttribute('data-state');
+          return `place:${node.getAttribute('data-place')}:${state}`;
+        }),
         ...results.map((node) => `result:${node.getAttribute('data-result-id')}`),
       ];
       recordResponseDisplay(id, parts.join('|'), results.length > 0, finished);

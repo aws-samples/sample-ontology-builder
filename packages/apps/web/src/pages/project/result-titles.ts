@@ -201,6 +201,103 @@ function apart(one: Draft, others: Draft[]): string[] | null {
     : (said as string[]);
 }
 
+// Two names may begin alike for this long and still be told apart at a glance.
+const ALIKE = 12;
+// A name shorter than this says too little of what is asked.
+const LEAST = 12;
+const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' });
+const SENTENCE_END = /[.?!](?=\s|$)|[。？！]/gu;
+
+/** What is asked, without what stands in brackets to explain it. */
+function unexplained(text: string): string {
+  let depth = 0;
+  let left = '';
+  for (const letter of text) {
+    if ('(（'.includes(letter)) depth++;
+    else if (depth && ')）'.includes(letter)) depth--;
+    else if (!depth) left += letter;
+  }
+  return depth
+    ? text
+    : left
+        .replace(/ {2,}/gu, ' ')
+        .replace(/ (?=[.,?!、。，])/gu, '')
+        .trim();
+}
+
+/** Where a name may begin: at a word after a space, or in a script that has none after a letter
+ * of its own; never between a number and what it counts, nor at what only belongs to the word
+ * before it (one letter, a Japanese particle). */
+function beginnings(text: string): number[] {
+  const words = [...WORDS.segment(text)].filter(({ isWordLike }) => isWordLike);
+  return words.flatMap(({ segment, index }, i) => {
+    const at = index - /[\p{Ps}\p{Pi}"']*$/u.exec(text.slice(0, index))![0].length;
+    const before = text.charAt(at - 1);
+    const begins =
+      (!before || /[\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}、。，]/u.test(before)) &&
+      !/^(.|\p{Script=Hiragana}+)$/u.test(segment) &&
+      !/\p{N}$/u.test(words[i - 1]?.segment ?? '');
+    return begins ? [at] : [];
+  });
+}
+
+/** Where a part begins to differ from the others: where it leaves them all, or later, where it
+ * leaves one that goes on like it for longer than a glance. */
+function parting(text: string, others: string[], from: number[]): number {
+  const alike = others.map((other) => {
+    let length = 0;
+    while (length < text.length && text[length] === other[length]) length++;
+    return from.findLast((at) => at <= length) ?? 0;
+  });
+  const most = Math.max(0, ...alike);
+  return Math.min(most, ...alike.filter((at) => most - at <= ALIKE));
+}
+
+/**
+ * What each part of a question is headed by until its result says what it shows: the words of
+ * its own question from where they tell it from the others, as far as the sentence goes. The
+ * parts repeat what they share (the days, whom they are about), so that the first line of each
+ * would read the same.
+ */
+export function partNames(
+  parts: Question[],
+  snapshot: KnowledgeSnapshot | undefined,
+): Map<string, ResultTitle> {
+  const asked = parts.map(({ question }) =>
+    questionLabels(question, snapshot).normalize().replace(/\s+/gu, ' ').trim(),
+  );
+  const texts = asked.map(unexplained);
+  const told = texts.map((text) => {
+    const from = beginnings(text);
+    const parts = parting(
+      text,
+      texts.filter((other) => other !== text),
+      from,
+    );
+    const ends = [...text.matchAll(SENTENCE_END)].map(({ index }) => index);
+    const end = ends.find((at) => at > parts) ?? text.length;
+    const sentence = (ends.findLast((at) => at < parts) ?? -1) + 1;
+    const enough = from.findLast((at) => at >= sentence && end - at >= LEAST) ?? parts;
+    return { shared: text.slice(0, parts), at: Math.min(parts, enough), end };
+  });
+  const names = texts.map((text, i) => {
+    if (asked[i].length <= LONGEST) return asked[i];
+    const { shared, end } = told[i];
+    // Those that part at one word begin at one word.
+    const at = Math.min(...told.flatMap((one) => (one.shared === shared ? one.at : [])));
+    const name = text.slice(at, /[.。]/u.test(text.charAt(end)) ? end : end + 1);
+    return at ? name.charAt(0).toUpperCase() + name.slice(1) : name;
+  });
+  return new Map(
+    parts.map(({ id }, i) => {
+      const alone = names.indexOf(names[i]) === names.lastIndexOf(names[i]);
+      const text = (alone && names[i]) || asked[i];
+      const whole = text === asked[i] && text.length <= LONGEST;
+      return [id, whole ? { text } : { text, asked: asked[i] }];
+    }),
+  );
+}
+
 /**
  * A short title for each result of one answer. The parts of a question repeat what they share,
  * so a long one is headed by what its result shows, from the names in the result itself, and

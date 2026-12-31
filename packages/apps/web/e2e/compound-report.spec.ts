@@ -2,34 +2,50 @@ import { expect, test, type Page } from '@playwright/test';
 import { again } from './agent-turn';
 import { IDS, parcels, TITLES, VALUES, type Part, type ResultId } from './parcels';
 
-// An answer made of several results is one report from the first of them that may be read to
-// its last word: each result keeps its place, its nodes and its height on the screen while
-// others come in (before it or after it) and when the explanation is added under them.
+// An answer made of several results is one report from when its question is taken apart to its
+// last word: each result has its place from then on and comes in there, and keeps its nodes and
+// its height on the screen while others come in (before it or after it) and when the explanation
+// is added under them.
 
 const report = (page: Page) => page.getByRole('region', { name: '분석 결과' });
 
-/** Where each result's own value stands in the thread now, and whether it is the same element
- * as when it was first seen. */
+/** Where each result's own value stands in the thread now, whether it is within what the thread
+ * shows, and whether it is the same element as when it was first seen. */
 async function places(page: Page) {
   return page.evaluate((values) => {
     const w = window as unknown as { seen?: Map<string, Element> };
     const seen = (w.seen ??= new Map<string, Element>());
     const thread = document.querySelector('.question-thread')!;
-    const top = thread.getBoundingClientRect().top;
-    const found: Record<string, { y: number; same: boolean }> = {};
+    const view = thread.getBoundingClientRect();
+    const found: Record<string, { y: number; shown: boolean; same: boolean }> = {};
     for (const [id, text] of Object.entries(values)) {
       const cell = [...thread.querySelectorAll(`[data-result-id="${id}"] :is(dd, td)`)].find(
         (one) => one.textContent!.trim() === text,
       );
       if (!cell) continue;
+      const box = cell.getBoundingClientRect();
       found[id] = {
-        y: cell.getBoundingClientRect().top - top,
+        y: box.top - view.top,
+        shown: box.bottom > view.top && box.top < view.bottom,
         same: (seen.get(id) ?? cell) === cell,
       };
       if (!seen.has(id)) seen.set(id, cell);
     }
     return found;
   }, VALUES);
+}
+
+/** The heading of every result in the report, there or still to come, as it is read; how far each
+ * is; and where each stands in the thread. */
+async function headings(page: Page) {
+  return report(page).evaluate((box) => {
+    const top = document.querySelector('.question-thread')!.getBoundingClientRect().top;
+    return [...box.querySelectorAll<HTMLElement>('.report-result-head')].map((head) => ({
+      text: head.querySelector('h3')!.textContent!,
+      state: head.querySelector('.report-result-state')?.textContent ?? '',
+      y: head.getBoundingClientRect().top - top,
+    }));
+  });
 }
 
 /** What a narrow or enlarged page must never do: scroll sideways, cut a figure, stack a short
@@ -113,9 +129,10 @@ for (const { width, height, wide } of WINDOWS)
         const still = async (when: string) => {
           await page.waitForTimeout(450);
           const now = await places(page);
-          for (const [id, { y }] of Object.entries(before)) {
+          for (const [id, { y, shown }] of Object.entries(before)) {
             expect(now[id], `${id} ${when}`).toBeDefined();
-            expect(Math.abs(now[id].y - y), `${id} ${when}`).toBeLessThan(1.5);
+            // One that came in under what a small page shows is not read there yet.
+            if (shown) expect(Math.abs(now[id].y - y), `${id} ${when}`).toBeLessThan(1.5);
             expect(now[id].same, `${id} ${when} is drawn again`).toBe(true);
           }
           before = now;
@@ -170,8 +187,8 @@ test('the first result stands near the top once, and the reader is not led on fr
       return (document.querySelector('.stored-report')!.getBoundingClientRect().top - top) / height;
     });
     expect(share).toBeLessThan(0.45);
-    // What waits for the others is one line, and is not said a second time over the box.
-    await expect(report(page).locator('.report-status')).toHaveText('나머지 결과 확인 중');
+    // What waits for the others is said there, and not a second time over the box.
+    await expect(report(page).locator('.report-status')).toHaveText('4개 중 1개 완료');
     await expect(page.locator('.conversation-progress')).toHaveCount(0);
     const at = await thread.evaluate((box) => box.scrollTop);
     for (const id of ['urgency', 'top', 'ranks'] as const) await c.arrive(id);
@@ -191,7 +208,113 @@ test('the first result stands near the top once, and the reader is not led on fr
   }
 });
 
-test('what the figures are read with folds to a line under the first result, unless it was opened', async ({
+// Each has its place from when the question is taken apart, and comes in there: the counts, asked
+// first, take longest of the three here.
+for (const { width, height } of [
+  { width: 1366, height: 850 },
+  { width: 720, height: 500 },
+  { width: 390, height: 844 },
+])
+  test(`every result has its place before it comes, and comes in there, ${width} by ${height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const c = await parcels(page);
+    try {
+      await c.begin();
+      const status = report(page).locator('.report-status');
+      await expect(status).toHaveText('4개 계산 중');
+      const waiting = [
+        '고유 손님 수, 늦은 배송 수, 조사 기록 수를 각각 구해 주세요',
+        '조사 기록을 급한 정도별로 나누어 각각의 건수를 보여 주세요',
+        '조사 기록마다 불편 지수에 급한 정도의 배수를 곱한 보상 점수를 계산해 상위 5개를 손님 번호, 배송 번호, 조사 번호, 급한 정도, DRS, DIX, RPS와 함께 보여 주세요',
+        'RPS 순위와 DIX만으로 매긴 순위의 상위 5개에 한 번이라도 든 배송에 대해 두 점수와 각각의 전체 순위를 비교하고, 두 상위 5개에 공통으로 든 배송의 수를 보여 주세요',
+      ];
+      const said = (done: ResultId[]) => {
+        const last = done.length === IDS.length;
+        return IDS.map((id, i) => ({
+          text: `0${i + 1}${done.includes(id) ? TITLES[i] : waiting[i]}`,
+          state: last ? '' : done.includes(id) ? '완료' : '계산 중',
+        }));
+      };
+      const read = async () => (await headings(page)).map(({ text, state }) => ({ text, state }));
+      expect(await read()).toEqual(said([]));
+      // Nothing else says that they are worked out: neither a strip over the box, nor a list of
+      // what each is held to, which waits folded.
+      await expect(page.locator('.conversation-progress')).toHaveCount(0);
+      await expect(page.locator('.current-calculation dl').first()).toBeHidden();
+      await expect(report(page).locator('[data-result-id]')).toHaveCount(0);
+      // One line each, however long the question of it is.
+      const lines = await report(page)
+        .locator('.report-result-head')
+        .evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().height)));
+      expect(new Set(lines).size, `heights ${lines.join(', ')}`).toBe(1);
+      await fits(page);
+
+      const done: ResultId[] = [];
+      let before: Awaited<ReturnType<typeof places>> = {};
+      for (const id of ['urgency', 'top', 'counts', 'ranks'] as const) {
+        const stood = await headings(page);
+        await c.arrive(id);
+        await expect(report(page).locator(`[data-result-id="${id}"]`)).toBeVisible();
+        done.push(id);
+        await page.waitForTimeout(450);
+        expect(await read()).toEqual(said(done));
+        // With nothing read yet, neither its own heading moves nor one before it; from then on
+        // what is read does not.
+        if (done.length === 1)
+          (await headings(page))
+            .slice(0, IDS.indexOf(id) + 1)
+            .forEach(({ y }, i) => expect(Math.abs(y - stood[i].y)).toBeLessThan(0.6));
+        const now = await places(page);
+        for (const [each, { y, shown }] of Object.entries(before)) {
+          if (shown) expect(Math.abs(now[each].y - y), `${each} as ${id} came`).toBeLessThan(1.5);
+          expect(now[each].same, `${each} is drawn again as ${id} came`).toBe(true);
+        }
+        before = now;
+        await fits(page);
+      }
+      await c.write();
+      await c.complete();
+      await expect(status).toHaveText('결과 4개');
+      expect(await read()).toEqual(said(done));
+    } finally {
+      await c.clean();
+    }
+  });
+
+test('a single calculation is its answer, with no place among others', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 850 });
+  const c = await parcels(page);
+  try {
+    const [counts] = c.results;
+    const alone = { ...counts, parent_id: '' };
+    c.setQuestions([c.root, { ...alone, status: 'running', answer: null, revision: 1 }]);
+    await c.progress({ question_ids: [counts.id] });
+    await page.waitForTimeout(700);
+    await expect(report(page)).toHaveCount(0);
+    await expect(page.locator('[data-place]')).toHaveCount(0);
+    c.setQuestions([c.root, alone]);
+    await c.emit({
+      type: 'result_ready',
+      turn_id: c.root.id,
+      part_id: counts.id,
+      call_id: 'calculation',
+      index: 0,
+      of: 1,
+      ready_at: new Date().toISOString(),
+      elapsed_ms: 2000,
+      question: alone,
+    });
+    await expect(page.locator('[data-result-id="counts"]')).toBeVisible();
+    await expect(report(page)).toHaveCount(0);
+    await expect(page.locator('.report-result-state')).toHaveCount(0);
+  } finally {
+    await c.clean();
+  }
+});
+
+test('what the figures are read with stays a line over the results, unless it was opened', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 360, height: 740 });
@@ -199,6 +322,12 @@ test('what the figures are read with folds to a line under the first result, unl
   try {
     await c.begin();
     const basis = page.locator('.current-calculation');
+    // What all four are held to, while none is there yet.
+    await expect(basis.locator('summary')).toHaveText(
+      '계산 기준지연 이력 있음 · 지연 반복 점수 1.5 초과',
+    );
+    await expect(basis.locator('dl').first()).toBeHidden();
+    await basis.locator('summary').click();
     await expect(basis.locator('dl').first()).toBeVisible();
     // A name and its value on one line, in the same two columns while it runs and after.
     const rows = await basis.locator('dl > div').evaluateAll((all) =>
@@ -208,6 +337,7 @@ test('what the figures are read with folds to a line under the first result, unl
       }),
     );
     expect(rows).toEqual([true, true]);
+    await basis.locator('summary').click();
     await c.arrive('counts');
     await expect(basis.locator('dl').first()).toBeHidden();
     // Of the one there is, not as though all four were held to it.
@@ -332,6 +462,13 @@ for (const [why, withdraw] of WITHDRAWN)
         await expect(report(page).locator('[data-result-id="counts"] dd').first()).toHaveText(
           '398',
         );
+      // One that is worked out again, or looked over, has its place; one withdrawn or stopped
+      // leaves nothing of itself, not even what it asked.
+      const place = page.locator('[data-place="top"]');
+      if ('withheld' in gone || gone.status === 'cancelled') {
+        await expect(place).toHaveCount(0);
+        expect(await given(page)).not.toContain('불편 지수에 급한 정도의 배수를 곱한');
+      } else await expect(place).toContainText(gone.status === 'running' ? '계산 중' : '확인 중');
     } finally {
       await c.clean();
     }
@@ -414,6 +551,7 @@ test('results whose turn failed or was stopped keep only what is still theirs to
     await c.begin();
     await c.arrive('ranks');
     await expect(report(page).getByText('D-6117')).toBeVisible();
+    await expect(page.locator('[data-place]')).toHaveCount(3);
     // The turn is stopped before the others: what it had only told of is not an answer.
     c.setQuestions([
       { ...c.root, status: 'cancelled', cancel_requested: true },
@@ -422,6 +560,7 @@ test('results whose turn failed or was stopped keep only what is still theirs to
     ]);
     await c.progress({ status: 'cancelled', cancel_requested: true, current_plans: [] });
     await expect(page.getByText('D-6117')).toHaveCount(0);
+    await expect(page.locator('[data-place]')).toHaveCount(0);
     expect(await given(page)).not.toContain('259.02');
   } finally {
     await c.clean();

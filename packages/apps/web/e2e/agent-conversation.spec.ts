@@ -2254,7 +2254,7 @@ test('a small grouped answer reads plainly: one footer row, no repeated reason, 
 });
 
 for (const width of [1440, 390]) {
-  test(`plain questions keep the composer quiet until multiple items exist at ${width}px`, async ({
+  test(`the composer stays quiet also with several items, which have their places at ${width}px`, async ({
     page,
   }, info) => {
     await page.setViewportSize({ width, height: 900 });
@@ -2280,12 +2280,14 @@ for (const width of [1440, 390]) {
       const second = { ...c.child, id: 'query-second', status: 'running', answer: null };
       c.setQuestions([c.root, c.child, second]);
       await c.progress({ question_ids: [c.child.id, second.id] });
-      await expect(summary).toBeVisible();
-      await expect(summary).toContainText('요청한 항목을 확인하고 있습니다');
-      await expect(summary).not.toContainText('선택한 항목');
+      // The answer itself says how far each of them is: a line over the composer has nothing to add.
+      const results = page.locator('.stored-report .stored-report-result');
+      await expect(results.locator('.report-result-state')).toHaveText(['확인 중', '계산 중']);
+      await expect(summary).toHaveCount(0);
       await c.finish([c.child, { ...second, status: 'answered', answer: c.child.answer }]);
-      // The reply now shows both results: the line over the composer has nothing to add.
-      await expect(page.locator('.stored-report .stored-report-result')).toHaveCount(2);
+      await expect(results.locator('table, .report-counts')).toHaveCount(2);
+      await expect(results.locator('.report-result-state')).toHaveCount(0);
+      await expect(results).toHaveCount(2);
       await expect(summary).toHaveCount(0);
     } finally {
       await c.clean();
