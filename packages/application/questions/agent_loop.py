@@ -299,7 +299,9 @@ def with_original_question(schemas: list[dict[str, Any]]) -> list[dict[str, Any]
             "type": "boolean",
             "description": (
                 "For a standalone data request, even with multiple related parts, use true "
-                "and omit question to send the person's complete message verbatim. Call ask "
+                "and omit question to send the person's complete message verbatim. This holds "
+                "too when they ask for the definitions or basis used: the engine reads the "
+                "approved definitions itself, and its result says which it applied. Call ask "
                 "alone. For part of it or a rewrite, supply question and omit this flag."
             ),
         }
