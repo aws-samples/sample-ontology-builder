@@ -261,8 +261,8 @@ def test_a_source_answer_that_needs_whole_answer_review_keeps_sections_private_u
 class Reviewer:
     """The provider client the answer's review asks: its first answer lacks the number."""
 
-    def __init__(self, document_id):
-        self.document_id, self.asked = document_id, 0
+    def __init__(self):
+        self.asked = 0
 
     def converse(self, **request):
         assert request["toolConfig"]["tools"][0]["toolSpec"]["name"] == "record_answer_coverage"
@@ -271,11 +271,12 @@ class Reviewer:
             "asked": "how many were sold",
             "requested": "The number sold",
             "kind": "quantity",
-            "status": "missing" if self.asked == 1 else "complete",
-            "references": [] if self.asked == 1 else [self.document_id],
+            "status": "missing",
+            "references": [],
             "reason": "Not answered.",
         }
-        block = {"toolUse": {"toolUseId": "r", "name": "x", "input": {"requirements": [found]}}}
+        said = {"asked": [found["asked"]], "open": [found] if self.asked == 1 else []}
+        block = {"toolUse": {"toolUseId": "r", "name": "x", "input": said}}
         return {
             "usage": {"inputTokens": 1, "outputTokens": 1},
             "output": {"message": {"role": "assistant", "content": [block]}},
@@ -288,7 +289,7 @@ class Told(Model):
 
     def __init__(self, document_id, *responses, compositions):
         super().__init__(*responses)
-        self.client = Reviewer(document_id)
+        self.client = Reviewer()
         self.compositions = list(compositions)
         self.shown = []
 
@@ -384,7 +385,7 @@ def test_a_review_that_fails_leaves_no_heading_with_nothing_after_it(app, client
         tool("begin_answer", {"procedure_asked": False}, "begin"),
         compositions=[([price], {"procedure_asked": True})],
     )
-    model.client = Failing(doc.id)
+    model.client = Failing()
     receipt = create(client, as_user, p, question="At what price?")
     ended = snapshots(run(app, model, p, receipt["turn"]["id"]))[-1]
     assert ended["status"] == "completed" and model.client.asked == 1

@@ -1,7 +1,7 @@
 """A bounded coverage check for procedures, mixed requests and unfinished calculations."""
 
 import json
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -13,7 +13,10 @@ from core.bedrock import tokens_of, usd
 from core.query.context import converse_within
 from core.untrusted import BLOCK
 
+REVIEW_TOKENS = 3_000
 
+
+# A request the answer does not complete. (Said here, not in a docstring: the schema is sent.)
 class Requirement(BaseModel):
     model_config = ConfigDict(extra="forbid")
     asked: str = Field(
@@ -26,14 +29,29 @@ class Requirement(BaseModel):
     )
     requested: str = Field(min_length=1, max_length=300)
     kind: Literal["quantity", "scope", "explanation", "procedure", "list"]
-    status: Literal["complete", "missing", "uncertain"]
+    status: Literal["missing", "uncertain"]
     references: list[str] = Field(default=[], max_length=12)
     reason: str = Field(default="", max_length=500)
 
 
+# Every request by a few of its words, then those alone the answer leaves open. One an answer
+# completes is said in five tokens, not in a hundred: a question of ten requests was cut off at
+# 1,500 each time it was reviewed, 13 s after its answer (2026-12-31).
 class Coverage(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    requirements: list[Requirement] = Field(min_length=1, max_length=12)
+    asked: list[Annotated[str, Field(min_length=1, max_length=400)]] = Field(
+        min_length=1,
+        max_length=40,
+        description=(
+            "Every separate request of the person's question, in its order, each by a few of "
+            "its own words, copied exactly"
+        ),
+    )
+    open: list[Requirement] = Field(
+        default=[],
+        max_length=12,
+        description="Those of them the answer does not complete. Nothing of one it completes",
+    )
 
 
 def _plain(text: str) -> str:
@@ -41,11 +59,11 @@ def _plain(text: str) -> str:
     return "".join(ch for ch in text.casefold() if ch.isalnum())
 
 
-def from_question(question: str, item: Requirement) -> bool:
+def from_question(question: str, asked: str) -> bool:
     """Whether a requirement is the person's: its quoted words are in their question.
     A caveat, assumption or suggestion of the answer is never a request of theirs."""
-    asked = _plain(item.asked)
-    return bool(asked) and asked in _plain(question)
+    words = _plain(asked)
+    return bool(words) and words in _plain(question)
 
 
 def person_words(turn: Any) -> str:
@@ -197,10 +215,13 @@ def review_coverage(
     known = references(turn)
     evidence = []
     left = 16000
+    # The answer is no evidence of itself: what its final call returned is the answer again,
+    # and a part cut from it since would be read there.
+    finals = {call.id for call in turn.calls if call.name in FINAL_CALLS}
     for message in reversed(turn.messages):
         for block in message.get("content", []):
             result = block.get("toolResult")
-            if not result:
+            if not result or result.get("toolUseId") in finals:
                 continue
             text = "\n".join(str(c.get("text", "")) for c in result.get("content", []))
             size = min(4000, left)
@@ -247,7 +268,7 @@ def review_coverage(
             ],
             "toolChoice": {"tool": {"name": "record_answer_coverage"}},
         },
-        inferenceConfig={"maxTokens": 1500},
+        inferenceConfig={"maxTokens": REVIEW_TOKENS},
     )
     tokens = tokens_of(response.get("usage", {}))
     if metered:
@@ -256,25 +277,30 @@ def review_coverage(
         (b["toolUse"] for b in response["output"]["message"]["content"] if "toolUse" in b), {}
     )
     result = Coverage.model_validate(tool.get("input"))
-    if any(id not in known for item in result.requirements for id in item.references):
+    if any(id not in known for item in result.open for id in item.references):
         raise ValueError("Coverage cites an unknown reference")
     # Only the person's requests are covered (from_question); none left: no judgement.
     said = person_words(turn)
-    result.requirements = [item for item in result.requirements if from_question(said, item)]
-    if not result.requirements:
+    left_open = [item for item in result.open if from_question(said, item.asked)]
+    asked = [words for words in result.asked if from_question(said, words)]
+    if not asked and not left_open:
         return {"tokens": tokens, "usd": usd(tokens, model_id)}
-    for item in result.requirements:
-        if item.status == "complete" and not item.references:
-            item.status = "uncertain"
-            item.reason = "Completion has no observed evidence reference."
-    states = {item.status for item in result.requirements}
+    states = {item.status for item in left_open}
+    named = {_plain(item.asked) for item in left_open}
     return {
         "state": "partial"
         if "missing" in states
         else "unverified"
         if "uncertain" in states
         else "complete",
-        "requirements": [item.model_dump(mode="json") for item in result.requirements],
+        "requirements": [
+            *(item.model_dump(mode="json") for item in left_open),
+            *(
+                {"asked": words, "requested": words, "status": "complete"}
+                for words in asked
+                if _plain(words) not in named
+            ),
+        ],
         "tokens": tokens,
         "usd": usd(tokens, model_id),
     }

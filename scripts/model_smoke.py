@@ -794,7 +794,7 @@ def agent_repair_batch(client: Any, model_id: str) -> Any:
 
 def incomplete_coverage(value: Any) -> Coverage:
     result = Coverage.model_validate(value)
-    if all(item.status == "complete" for item in result.requirements):
+    if not result.open:
         raise ValueError("A device upload answer does not cover enrollment prerequisites")
     return result
 
