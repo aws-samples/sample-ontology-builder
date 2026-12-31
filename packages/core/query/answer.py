@@ -41,6 +41,7 @@ from core.query import (
     other_date,
     own_limits,
     path_progress,
+    period_as_condition,
     period_coverage,
     repeated_rows,
     roster_kinds,
@@ -2593,6 +2594,24 @@ def _spec_path(
         ]
         with span("spec.validate", correction=bool(state.failed)):
             made = _compiled(state.snapshot, spec, question, today, sense_read=reading.read)
+            more = partial(
+                _more_compiled,
+                state.snapshot,
+                question=question,
+                today=today,
+                sense_read=reading.read,
+            )
+            if (
+                made.refusal is not None
+                and made.refusal.code == period_as_condition.UNUSED
+                and (days := period_as_condition.as_condition(state.snapshot, spec))
+                and (beside := more(days.of(spec), added="period_as_condition"))
+            ):
+                # A period on a date that no figure is counted by, said as the condition its writer
+                # would be told to write it as (query/period_as_condition.py).
+                spec, undefaulted, made = days.of(spec), days.of(undefaulted), beside
+                result.spec = spec
+                scoped.append(days.said)
             # A smaller answer after a partial refusal cannot vouch for the whole reading.
             may_tell_dates = made.ready is not None and not (
                 dates_told or authored.replayed or state.via_repair
@@ -2610,13 +2629,6 @@ def _spec_path(
                 result.spec = spec
                 scoped.append(left_out)
             added_keys: tuple[str, ...] = ()
-            more = partial(
-                _more_compiled,
-                state.snapshot,
-                question=question,
-                today=today,
-                sense_read=reading.read,
-            )
             if (
                 made.ready is not None
                 and (keyed := with_row_keys(state.snapshot, spec, question))
