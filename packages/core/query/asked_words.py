@@ -442,6 +442,24 @@ _SAID: dict[str, dict[str, str]] = {
         "en": "please compare the query shown with your question.",
         "ja": "表示したクエリを質問と照らし合わせてください。",
     },
+    # A column that shows other ids than its heading says, as the other answers use the word
+    # (query/whose_ids.py): those another shows by a word of their own; and by none.
+    "id_apart": {
+        "ko": "'{word}' 열의 ID는 이 대화의 다른 결과에서 '{own}'(으)로 보인 ID입니다.",
+        "en": (
+            "The IDs in the '{word}' column are those another result of this conversation "
+            "shows as '{own}'."
+        ),
+        "ja": "「{word}」列のIDは、この会話の別の結果で「{own}」として示したIDです。",
+    },
+    "id_of_another": {
+        "ko": "'{word}' 열의 ID는 이 대화의 다른 결과에 나온 '{word}'과(와) 다른 대상의 ID입니다.",
+        "en": (
+            "The IDs in the '{word}' column are of another thing than the '{word}' of another "
+            "result of this conversation."
+        ),
+        "ja": "「{word}」列のIDは、この会話の別の結果の「{word}」とは別の対象のIDです。",
+    },
     "refused_shape": {
         "ko": "이 질문의 계산 모양은 아직 표현할 수 없어 답하지 못했습니다.",
         "en": "This question's calculation cannot be expressed yet, so it was not answered.",

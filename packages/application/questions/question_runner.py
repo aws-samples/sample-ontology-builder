@@ -151,6 +151,7 @@ from core.query.spec import Condition, ConditionTree, QuerySpec
 from core.query.spec_running import hearing_plans, hearing_specs
 from core.query.table_pick_cache import TablePickCache
 from core.query.told_parts import replies_of
+from core.query.whose_ids import answers_beside
 from core.query.worked_examples import WorkedExample, showing
 from core.response_language import ResponseLanguage, ResponseLanguageClient
 from core.source_context.field_descriptions import SourceWords, with_field_descriptions
@@ -178,6 +179,10 @@ RUN_HOLDS = QUESTION_DEADLINE
 # split within this: a part has what is left of the run's time there, and a later path of
 # its own begun as late as LATER_PATHS_BY still fits in it.
 PARTS_HERE_WITHIN = timedelta(seconds=60)
+
+# How many answers of its conversation a question's ids are held to, beside those of its own
+# request's other parts (_beside): the newest.
+ANSWERS_BEFORE = 4
 
 # What a delivery of a question another run holds says: nothing run, nothing started.
 HELD = "held"
@@ -857,6 +862,37 @@ class QuestionRunner(TermLearning, NewestData):
                 ),
             )
 
+    def _beside(
+        self,
+        question: Question,
+        turns: Sequence[Question],
+        seen: Callable[[Question], Question],
+    ) -> list[Answer]:
+        """The answers shown beside a question's: those there are by now to the other parts of its
+        request, each as its person may see it now (`seen`), and the newest ANSWERS_BEFORE of its
+        conversation before it (`turns`, seen so already)."""
+
+        def shown(others: Iterable[Question]) -> list[Answer]:
+            return [
+                q.answer
+                for q in others
+                if q.id != question.id
+                and q.asked_by == question.asked_by
+                and q.status == "answered"
+                and not q.withheld
+                and q.answer is not None
+                and q.answer.status == "answered"
+                and q.answer.sql.strip()
+            ]
+
+        project, asked = question.project_id, question.asked_at
+        parent = self.questions.get(project, question.parent_id) if question.parent_id else None
+        ids = parent.parts if parent is not None else []
+        parts = [seen(q) for id in ids if (q := self.questions.get(project, id)) is not None]
+        before = [q for q in turns if q.id not in ids and q.asked_at < asked]
+        newest = sorted(before, key=lambda q: q.asked_at, reverse=True)
+        return [*shown(parts), *shown(newest)[:ANSWERS_BEFORE]]
+
     def _next_part(self, part: Question) -> None:
         """This part ended: the parts of its question that wait are started, in their order,
         while fewer than parts_at_once run. Whichever part ends first makes the room, and
@@ -1124,8 +1160,9 @@ class QuestionRunner(TermLearning, NewestData):
         # that read data their scope no longer covers says nothing to the model.
         current_sources = field_sources(snapshot)
         names = QuestionReads(self.relations(question.project_id), lambda: current_sources)
+        seen = partial(within_scope, scope=scope, names=names)
         turns = [
-            within_scope(q, scope, names)
+            seen(q)
             for q in self.questions.in_conversation(question.project_id, question.conversation_id)
         ]
         if question.term_answer and any(
@@ -1266,6 +1303,7 @@ class QuestionRunner(TermLearning, NewestData):
             with (
                 metric_reply.set(metric_reply_of(turns, question, snapshot, found)),
                 following(previous, unanswered=unanswered),
+                answers_beside(partial(self._beside, question, turns, seen)),
                 entity_reply_words(
                     None if question.agent_turn_id or question.parent_id else entity_words,
                     question=question.question,

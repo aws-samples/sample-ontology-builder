@@ -279,6 +279,7 @@ from core.query.value_probe import (
     quoted,
     resolved_by_value,
 )
+from core.query.whose_ids import Mixed, of_another
 from core.sources.athena_glue import SourceUnreachable
 from core.sqltree import UNREAD
 from core.stopping import Stopped, heeding, set_aside, unless_unwanted
@@ -5102,6 +5103,27 @@ def _doubted(engine: str, verdict: Review, sql: str) -> Fallthrough:
     )
 
 
+# A doubt that an answer shows another thing's ids than its heading says (whose_ids).
+ID_OF_ANOTHER = "answer.id_of_another"
+
+
+def _of_another(engine: str, mixed: Mixed, sql: str) -> Fallthrough:
+    """The doubt of an answer that shows another thing's ids under a word of the request
+    (whose_ids), in the reader's words: another figure than asked where the two ids go by two
+    words, else what its writer is asked of it."""
+    log.info("answer.id_of_another path=%s apart=%s", engine, bool(mixed.apart))
+    word, kind = mixed.shown.heading, "id_apart" if mixed.apart else "id_of_another"
+    return Fallthrough(
+        engine=engine,
+        kind="doubted",
+        code=ID_OF_ANOTHER,
+        reason=asked_sentence(kind, options="", word=word, own=mixed.apart),
+        sql=sql,
+        difference="figure" if mixed.apart else "other",
+        stated=word,
+    )
+
+
 def refused_by_doubt(doubt: Fallthrough | None, read: Read | None) -> Refusal | None:
     """An answer doubted in a difference no doubted answer was found right in (review.py's
     REFUSED_KINDS: a condition missing or extra, another figure) is refused with its
@@ -6108,6 +6130,8 @@ def _in_turn(
     asking = [*later]
     kept: tuple[Path, PathAnswer, list[Note]] | None = None
     kept_doubt: Fallthrough | None = None
+    # The doubt of an answer reviewed as right that its writer alone can settle (_of_another).
+    unsure: Fallthrough | None = None
     data_refusal: Refusal | None = None
     scope_refused = False
     # The first later answer whose SQL held the default and found nothing: the answer
@@ -6233,6 +6257,10 @@ def _in_turn(
             got, cut = _later_window(got)
             tokens = {k: tokens.get(k, 0) + got.tokens.get(k, 0) for k in {*tokens, *got.tokens}}
             if got.status == UNCHANGED:
+                if kept is not None and unsure is not None and kept_doubt is unsure:
+                    # Its writer says the word means what it shows: the answer, as reviewed.
+                    passed.remove(unsure)
+                    return begun.settled(by(*kept))
                 continue  # told the doubt, its writer keeps the SQL: the doubt stands
             # A fallback cannot silently replace an explicit record population.
             if got.status == "answered" and population is not None:
@@ -6378,7 +6406,11 @@ def _in_turn(
             if got.status == "answered" and _has_result_values(got):
                 mark("answer.ready", path=path.engine)
                 doubt = None
-                if check:
+                mixed = of_another(snapshot, question, got.sql, got.columns)
+                if mixed is not None and mixed.apart:
+                    # Another thing's ids under a word of the request: nothing to review yet.
+                    doubt = _of_another(path.engine, mixed, got.sql)
+                elif check:
                     step("review")
                     read = _tables_of(got.read) if got.read is not None else set()
                     scope = sql_scope(snapshot, question, read, got.sql, used)
@@ -6394,17 +6426,22 @@ def _in_turn(
                         documents=snapshot._document_rules,
                     )
                     tokens = {k: tokens.get(k, 0) + spent.get(k, 0) for k in {*tokens, *spent}}
+                if doubt is None and mixed is not None and got._again:
+                    # It may mean what it shows: its writer says which, once.
+                    doubt = unsure = _of_another(path.engine, mixed, got.sql)
                 if doubt is None:
                     if check:
                         mark("answer.checked", path=path.engine)
                     return begun.settled(by(path, got, cut))
                 passed.append(doubt)
                 # Kept for want of a better one: better than none when no path after answers.
-                if kept is None:
+                if kept is None or doubt is unsure:
                     kept, kept_doubt = (path, got, cut), doubt
-                if got._again and refused_by_doubt(doubt, got.read) is not None:
-                    # As it is it would be refused: its writer is told why, once.
-                    again = partial(got._again, doubt.reason)
+                refused_as_is = refused_by_doubt(doubt, got.read) is not None
+                if got._again and (refused_as_is or doubt is unsure):
+                    # As it is it would be refused, or it is not told: its writer is asked, once.
+                    of_ids = mixed if doubt.code == ID_OF_ANOTHER else None
+                    again = partial(got._again, of_ids.said if of_ids else doubt.reason)
                     asking.append(Path(path.engine, lambda *_, again=again: again()))
                     begun.add(asking[-1])
                 continue
