@@ -69,6 +69,7 @@ from core.query.knowledge_use import given as knowledge_given
 from core.query.lean import with_refused_fields
 from core.query.notes import Note, note, texts
 from core.query.path import UNDEFINED_FIELD, StatedPeriod, Undefined
+from core.query.prompt_aliases import Aliases, graph_aliases
 from core.query.prompt_knowledge import description_shown
 from core.query.restricting_words import RESTRICTING_FIELD, Restricting
 from core.query.rules_unheld import RULES_UNHELD_FIELD, as_listed
@@ -509,6 +510,7 @@ def to_sparql(
 
     shown = fitted or fitted_vocabulary(snapshot)
     knowledge_given("ontop", shown)
+    names = graph_aliases(snapshot)
     # What the code put beside the question: values a condition may be said by too (the
     # answer shown before it among them: a follow-up keeps its conditions unsaid).
     beside = {
@@ -555,7 +557,14 @@ def to_sparql(
             mark("path.yielded", path="ontop")
             return _failed(ANSWERED_AFTER, ANSWERED_AFTER_SAID), tokens
         written, used, cut = _write(
-            shown, system_for(snapshot), tool_spec(snapshot), client, model_id, messages, lean=lean
+            shown,
+            system_for(snapshot),
+            tool_spec(snapshot),
+            client,
+            model_id,
+            messages,
+            names,
+            lean=lean,
         )
         written._sent_back = list(sent)
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
@@ -669,10 +678,12 @@ def _write(
     client: Any,
     model_id: str,
     messages: list[dict[str, Any]],
+    names: Aliases,
     *,
     lean: bool = False,
 ) -> tuple[SparqlAnswer, dict[str, int], bool]:
-    """The model's answer, its tokens, and whether it was cut off at the output limit."""
+    """The model's answer, its tokens, and whether it was cut off at the output limit. The
+    request's IRIs are sent as `names` has them, and its answer's read back here."""
     response, tokens = one_call(
         partial(converse_within, client, "sparql"),
         {
@@ -680,9 +691,9 @@ def _write(
             "system": [
                 {"text": system},
                 BLOCK,
-                *fitted.blocks(),
+                *names.minted(fitted.blocks()),
             ],
-            "messages": messages,
+            "messages": names.minted(messages),
             # No sampling setting: the model refuses `temperature` (phase 3 measures what
             # varies).
             "inferenceConfig": {"maxTokens": READING_ANSWER_TOKENS},
@@ -699,7 +710,7 @@ def _write(
         # The model's call gave nothing: a failure of the writing, coded by how it ended,
         # never the path saying the data cannot answer.
         return _failed(f"sparql.{how.why}", "모델이 SPARQL을 쓰지 않았습니다."), tokens, False
-    return _read(call["input"]), tokens, False
+    return _read(names.unmint(call["input"])), tokens, False
 
 
 def _read(given: Any) -> SparqlAnswer:
