@@ -42,7 +42,8 @@ test_trino_conformance.py):
 - A CASE, an IF or a COALESCE gives values of one type on Trino, and a text is no other:
   `CASE WHEN x < 0 THEN '0' ELSE x END` of a number is refused before it runs (TYPE_MISMATCH).
   DuckDB reads the text as the number, so it fails here too, where what is written says which
-  each is (_kind). A column's own type is not known here: one beside a text runs.
+  each is (_kind), a column an inner query makes among them (COALESCE(r.total, '0') of a sum).
+  A table's column has a type not known here: one beside a text runs.
 - A text in exponents cast to a DECIMAL rounds as the number it writes on Trino: DuckDB 1.5
   rounds one below a tenth of the last place by its first digit ('6.5e-05' to two places is
   0.01). It is read at the most places the digits before the point leave room for, which
@@ -72,9 +73,12 @@ the conformance set too, so that reaching one fails a test, not an answer.
 """
 
 import re
+from collections.abc import Callable
 
 import sqlglot
 from sqlglot import exp
+
+from core.query.exact_numbers import NumberKinds
 
 SEQUENCE_MOST = 10_000  # Trino's (lower_calendar.SEQUENCE_MOST)
 EARTH_RADIUS_M = 6_371_010.0  # Trino's (GeoFunctions.EARTH_RADIUS_KM * 1000)
@@ -100,26 +104,49 @@ def _branches(node: exp.Expression) -> list[exp.Expression]:
     return [node.this, *node.expressions]
 
 
-def _kind(node: exp.Expression) -> str:
-    """Whether what is written is a "number" or a "text", "" where it does not say."""
+def _made(tree: exp.Expression) -> Callable[[exp.Column], exp.Expression | None]:
+    """What an inner query computes for a column read of it; None for a table's column."""
+    kinds = NumberKinds(tree, {})
+
+    def of(column: exp.Column) -> exp.Expression | None:
+        read = kinds.read(column)
+        return None if read is None or read[0] is None else kinds.projection(read[0], read[1])
+
+    return of
+
+
+def _kind(
+    node: exp.Expression, made: Callable[[exp.Column], exp.Expression | None] | None = None
+) -> str:
+    """Whether what is written is a "number" or a "text", "" where it does not say (`made`: what
+    a column reads, _made)."""
     node = node.unnest()
+    if isinstance(node, exp.Column) and made is not None:
+        read = made(node)
+        return "" if read is None else _kind(read, made)
     if isinstance(node, exp.Literal):
         return "text" if node.is_string else "number"
     if isinstance(node, (exp.Cast, exp.TryCast)):
         name = node.to.this.name
         return "number" if name in _NUMBERS else "text" if name in _TEXTS else ""
     if isinstance(node, (exp.Case, exp.If, exp.Coalesce)):
-        return next((kind for kind in map(_kind, _branches(node)) if kind), "")
+        return next((kind for b in _branches(node) if (kind := _kind(b, made))), "")
     return (
         "number" if isinstance(node, _NUMBER_OF) else "text" if isinstance(node, _TEXT_OF) else ""
     )
 
 
 def _of_one_type(tree: exp.Expression) -> None:
+    made = None
     for node in tree.find_all(exp.Case, exp.If, exp.Coalesce):
         if isinstance(node.parent, exp.Case) and isinstance(node, exp.If):
             continue  # a WHEN of its CASE
-        if {"number", "text"} <= {_kind(b) for b in _branches(node)}:
+        branches = _branches(node)
+        kinds = {_kind(b) for b in branches}
+        if "text" in kinds and "number" not in kinds and any(b.find(exp.Column) for b in branches):
+            made = made or _made(tree)
+            kinds = {_kind(b, made) for b in branches}
+        if {"number", "text"} <= kinds:
             raise TypeMismatch(f"TYPE_MISMATCH: values of one type: {node.sql('trino')[:200]}")
 
 

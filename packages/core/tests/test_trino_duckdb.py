@@ -65,6 +65,24 @@ def test_values_of_one_type_run(written):
     duckdb.connect().execute(to_duckdb(f"SELECT {written} AS v FROM {ROWS}{grouped}")).fetchall()
 
 
+@pytest.mark.parametrize(
+    ("made", "read"),
+    [
+        ("SUM(x)", "COALESCE(r.v, '0')"),
+        ("COUNT(*)", "CASE WHEN r.g = 'a' THEN r.v ELSE '0' END"),
+        ("CAST(MAX(x) AS DOUBLE)", "COALESCE(COALESCE(r.v, NULL), 'none')"),
+    ],
+)
+def test_a_figure_an_inner_query_makes_is_no_text_beside_one(made, read):
+    """What a zero for no rows was written as, over the sum itself (2026-12-31: DuckDB answered
+    it, and the warehouse never did)."""
+    inner = f"(SELECT g, {made} AS v FROM {ROWS} GROUP BY g) AS r"
+    with pytest.raises(TypeMismatch, match="TYPE_MISMATCH"):
+        to_duckdb(f"SELECT {read} AS v FROM {inner}")
+    texts = f"SELECT COALESCE(r.v, 'none') AS v FROM (SELECT MAX(g) AS v FROM {ROWS}) AS r"
+    assert duckdb.connect().execute(to_duckdb(texts)).fetchall() == [("b",)]
+
+
 def test_a_text_cast_to_a_whole_number_is_the_number_it_writes():
     """The cast of a computed figure is rounded, as Trino rounds it; a text has nothing to
     round, and DuckDB has no ROUND of one."""
