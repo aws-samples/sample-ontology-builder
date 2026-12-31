@@ -27,6 +27,15 @@ PARCELS = table(
         column("size", "string", "attribute", label="Size", values=["it", "High", "3"]),
         column("hub_id", "string", "identifier", label="Sent from"),
         column("came", "date", "time", label="Arrived on"),
+        # Two columns that hold one code, one of them told by its meaning alone.
+        column("way_out", "string", "code", label="Way out", values=["GATE1", "GATE2"]),
+        column(
+            "way_in",
+            "string",
+            "code",
+            label="Way in",
+            value_labels={"GATE1": {"meaning": "the north gate"}, "GATE3": {"meaning": "the east"}},
+        ),
         column("fee", "int", "measure", label="Fee"),
     ],
     key_columns=["id"], key_verified=True, label="Parcels",
@@ -51,9 +60,9 @@ SHARE = MetricKnowledge(
 KNOWN = snapshot([PARCELS, HUBS], [join("d.parcels", "d.hubs", ("hub_id", "hub"))], [KEPT, SHARE])
 ROWS = {
     PARCELS.id: [
-        ("1", "OK", "OWN", "High", "a", "2026-05-01", 3),
-        ("2", "OK", "HIRED", "it", "a", "2026-05-02", 4),
-        ("3", "RT", "OWN", "it", "b", "2026-05-03", 5),
+        ("1", "OK", "OWN", "High", "a", "2026-05-01", None, None, 3),
+        ("2", "OK", "HIRED", "it", "a", "2026-05-02", None, None, 4),
+        ("3", "RT", "OWN", "it", "b", "2026-05-03", None, None, 5),
     ],
     HUBS.id: [("a", "SEA"), ("b", "AIR")],
 }
@@ -122,6 +131,13 @@ def test_a_second_reading_is_not_told_of_it():
             {"table": "over", "aggregation": "sum", "column": "m0", "label": "Parcels"},
             over={"measures": [WITHOUT], "dimensions": [OF_SIZE | {"label": "Size"}]},
         ),
+        spec(
+            {"table": "over", "aggregation": "sum", "column": "m0", "label": "Parcels"},
+            over={
+                "measures": [{"metric": KEPT.id, "label": "Kept"}],
+                "dimensions": [OF_SIZE | {"label": "Size"}],
+            },
+        ),
         # Of another column, one that it was not seen to hold.
         spec({**COUNT, "filters": [OF_SIZE | {"op": "=", "value": "RT"}]}),
     ],
@@ -147,6 +163,19 @@ def test_what_is_no_code_of_a_table_it_reads_is_not_told_of(reason):
     assert unread(KNOWN, spec(reason=reason)) == []
 
 
+@pytest.mark.parametrize(
+    "words",
+    [
+        {"used_terms": ["RT"]},
+        {"chat": "RT"},
+        {"assumed_terms": [{"term": "RT", "meaning": "sent back", "refers": [STATE]}]},
+        {"period": {"start": "2026-05-01", "end": "2026-05-31", "quote": "May 2026"}},
+    ],
+)
+def test_what_it_says_of_itself_reads_nothing(words):
+    assert unread(KNOWN, spec(**words)) == [Unread("RT", (("d.parcels", "state"),))]
+
+
 @pytest.mark.parametrize("reason", ["반송(RT)은 뺌", "RT은 뺌", "not RT, nor RT.", "“RT”", "RT"])
 def test_a_code_is_seen_beside_any_letters_and_marks_and_told_of_once(reason):
     assert unread(KNOWN, spec(reason=reason)) == [Unread("RT", (("d.parcels", "state"),))]
@@ -156,6 +185,9 @@ def test_each_is_told_of_in_its_order_with_the_columns_that_hold_it():
     found = unread(KNOWN, spec(reason="LATE-2 and RT are left out, and hired vans (HIRED)."))
     assert [x.code for x in found] == ["LATE-2", "RT", "HIRED"]
     said = repair(KNOWN, found)
+    [both] = unread(KNOWN, spec(reason="by GATE1 alone"))
+    ways = "d.parcels.way_out Way out, d.parcels.way_in Way in"
+    assert f": GATE1({ways})." in repair(KNOWN, [both])
     state = "d.parcels.state State"
     assert f": LATE-2({state}); RT({state}); HIRED(d.parcels.van Van)." in said
     of_hub = {"table": HUBS.id, "column": "hub", "op": "=", "value": "a"}

@@ -58,6 +58,12 @@ def test_the_writer_s_words_head_each_column_it_has_them_for():
     }
     # A sign of what it counts in is no end of a sentence.
     assert heads(avg_r="탑승률 %")["avg_r"] == "탑승률 %"
+    assert heads(avg_r="FAQ")["avg_r"] == "FAQ"
+    # As long as a heading is; one word more is the question.
+    assert heads(avg_r="가" * LONGEST)["avg_r"] == "가" * LONGEST
+    assert "avg_r" not in heads(avg_r="가" * (LONGEST + 1))
+    # A column that has words already keeps them, though they begin as a name of code does.
+    assert "pn (%)" not in heads(columns=["pn (%)", "nm", "avg_r"], **{"pn (%)": "선착장"})
     # Of another number of columns, which is of which is not told.
     assert by_variable(COLUMNS, ["선착장", "평균"]) == {}
 
