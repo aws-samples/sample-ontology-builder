@@ -1,18 +1,23 @@
 import json
-from datetime import date
+import re
+from datetime import UTC, date, datetime
 
 import pytest
 from test_query import FakeModel
-from test_query_semantics import column, snapshot, table
+from test_query_semantics import column, on_duck, snapshot, table
 
 from core.analysis.athena import QueryResult
+from core.analysis.json_text import JsonField
+from core.knowledge.document_definitions import DocumentDefinition
+from core.knowledge.model import TermKnowledge
 from core.query.answer import answer
-from core.query.direct import fitted_catalog, write_sql
+from core.query.direct import answer_directly, fitted_catalog, write_sql
 from core.query.fallback_columns import catalog_matches, clarified_outputs
 from core.query.firewall import DataScope, visible
 from core.query.path import Path, PathAnswer
 from core.query.requested_entity import entity_reply_words
 from core.query.spec import QuerySpec
+from core.query.told_parts import told_with
 
 INVENTORY = table(
     "warehouse.stock",
@@ -110,7 +115,6 @@ def test_resolved_output_or_new_turn_does_not_change_the_request():
 
 
 def test_writer_receives_only_the_requested_pair_on_the_same_visible_record():
-    from core.analysis.json_text import JsonField
     from core.query.fallback_columns import requested_score_fields
 
     fields = [
@@ -160,9 +164,106 @@ def test_writer_receives_only_the_requested_pair_on_the_same_visible_record():
     assert requested_score_fields(question, fitted_catalog(denied)) == {}
 
 
-def test_only_current_explicit_category_labels_are_highlighted_for_direct_sql():
-    from core.query.told_parts import told_with
+GRADED = "Show each item's QC-7 score and its grade."
+BANDS = "The QC-7 score runs from 0 to 30: 0-9 low, 10-19 fair, 20-30 good."
+_READ = "JSON_EXTRACT_SCALAR(inspection, '$.audit.{}')"
+_SCORE = f"TRY_CAST({_READ.format('qc7_score')} AS DOUBLE)"
+RECORDED = (
+    f'SELECT item_id AS "Item", {_SCORE} AS "Score", {_READ.format("qc7_grade")} AS "Grade" '
+    "FROM warehouse.stock ORDER BY item_id"
+)
+COMPUTED = (
+    f'SELECT item_id AS "Item", {_SCORE} AS "Score", CASE WHEN {_SCORE} <= 9 THEN \'low\' '
+    f"WHEN {_SCORE} <= 19 THEN 'fair' ELSE 'good' END AS \"Grade\" "
+    "FROM warehouse.stock ORDER BY item_id"
+)
 
+
+def _graded(meaning: str, classes: list[str], word: str = "QC-7 score"):
+    """An inspection recorded as JSON, its score and grade side by side; what a document says."""
+    fields = [
+        JsonField(path=["audit", "qc7_score"], kind="number", seen=3),
+        JsonField(path=["audit", "qc7_grade"], kind="text", seen=3, values=classes),
+    ]
+    source = table(
+        "warehouse.stock",
+        [
+            column("item_id", "string", "identifier"),
+            column("inspection", "string", "dimension").model_copy(update={"json_fields": fields}),
+        ],
+    )
+    term = TermKnowledge(
+        term=word,
+        meaning=f"자료 기준(미승인), 문서 'guide'의 정의: {meaning}",
+        refers=[],
+        source="document:doc-1",
+        added_by="document",
+        added_at=datetime.now(UTC),
+    )
+    known = snapshot([source]).model_copy(update={"terms": [term]})
+    known._document_definitions = [
+        DocumentDefinition(word=word, meaning=meaning, document_id="doc-1")
+    ]
+    return known
+
+
+SEEN = ["Low", "Fair", "Good"]
+BOUNDS = {"0", "9", "10", "19", "20", "30"}
+QUOTED = "The QC-7 score runs from 0 to 30: 0-9 'Low', 10-19 'Fair', 20-30 'Good'."
+
+
+def _asked_of(known, sql: str, question: str = GRADED) -> set[str]:
+    """What a direct answer's SQL is sent back for: the numbers and the quoted values."""
+    writer = FakeModel({"answerable": True, "sql": sql})
+    rows = [("A", '{"audit": {"qc7_score": 12, "qc7_grade": "Good"}}')]
+    got = answer_directly(
+        question,
+        known,
+        client=writer,
+        model_id="m",
+        run_sql=on_duck(known, {"warehouse.stock": rows}),
+        today=date(2026, 12, 16),
+    )
+    assert got.status == "answered" and got.rows[0][:2] == ["A", "12.0"]
+    said = writer.calls[-1]["messages"][-1]["content"][0]["text"] if len(writer.calls) > 1 else ""
+    return {*re.findall(r"정의가 말한 (\d+):", said), *re.findall(r"말한 값 '(.+?)'", said)}
+
+
+@pytest.mark.parametrize(
+    "meaning, classes, sql, asked",
+    [
+        # What was recorded, read as its writer is told to: no bound is the SQL's to write.
+        (BANDS, SEEN, RECORDED, set()),
+        (QUOTED, SEEN, RECORDED, set()),
+        # The class computed instead, one of its bounds another.
+        (BANDS, SEEN, COMPUTED.replace("<= 19", "< 25"), BOUNDS - {"9"}),
+        # A class recorded that the document does not name, and classes not seen: nothing says
+        # that its bounds are of them.
+        (BANDS, [*SEEN, "Void"], RECORDED, BOUNDS),
+        (BANDS, [], RECORDED, BOUNDS),
+        # What else the document says puts no score in a class.
+        (f"{BANDS} It counts for items checked in the last 45 days.", SEEN, RECORDED, {"45"}),
+        (f"{QUOTED} An item over 25 is 'Prime'.", SEEN, RECORDED, {"25", "Prime"}),
+    ],
+)
+def test_the_bounds_of_a_recorded_class_are_not_asked_of_the_sql_that_reads_it(
+    meaning, classes, sql, asked
+):
+    assert _asked_of(_graded(meaning, classes), sql) == asked
+
+
+def test_the_bounds_of_another_figure_and_a_person_s_own_are_asked_as_before():
+    other = _graded(BANDS.replace("QC-7 score", "wear index"), SEEN, "wear index")
+    assert _asked_of(other, RECORDED) == BOUNDS
+    # A person who says the bounds themselves is asking for the class they give.
+    own = "A QC-7 grade is low at 0-9, fair at 10-19 and good at 20-28."
+    with told_with([{"term": "grade", "meaning": own}]):
+        assert _asked_of(_graded(BANDS, SEEN), RECORDED) == BOUNDS - {"30"} | {"28", "7"}
+    # A question that asks for the score alone is told of no recorded class.
+    assert _asked_of(_graded(BANDS, SEEN), RECORDED, "Show each item's QC-7 score.") == BOUNDS
+
+
+def test_only_current_explicit_category_labels_are_highlighted_for_direct_sql():
     model = FakeModel({"answerable": True, "sql": "SELECT item_id FROM warehouse.stock"})
     replies = [
         {"term": "previous label", "meaning": "Label those 'Old'."},

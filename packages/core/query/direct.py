@@ -1230,6 +1230,7 @@ def _answer_once(
     `explorer`: what its SQL rests on is checked through it; `looks`: whether its writer
     may look at the data through it too."""
     from core.query.data_availability import DataUnavailable, ensure_sql_available
+    from core.query.fallback_columns import without_recorded_bounds
     from core.query.record_source import (
         UNVERIFIED,
         PopulationUnverified,
@@ -1433,7 +1434,9 @@ def _answer_once(
             # What it left out of a definition in hand, and each column's values it reads
             # as numbers no one gave (told_parts: with no definition in hand too).
             held = unheld(told, written.told_parts, sql, snapshot, numbers_reader=reads_numbers)
-            missing = [u for u in held if u.kind != "declined"]
+            missing = without_recorded_bounds(
+                [u for u in held if u.kind != "declined"], question, fitted, told, sql
+            )
             # A document's formula the question names, read as a like-named column instead.
             missing += sql_misread(snapshot, question, sql, told, written.outputs)
             names = _output_names(sql)
