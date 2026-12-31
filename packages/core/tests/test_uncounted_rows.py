@@ -1035,6 +1035,81 @@ def test_what_two_tables_hold_of_one_sheet_is_of_that_sheet():
         with_left_out(known(unread), spec)
 
 
+def states(spec: QuerySpec, rule: LeftOut, view: KnowledgeSnapshot = SURVEY) -> list[tuple]:
+    """What each place of a spec that the rule touches is to it, by where it stands."""
+    return [(p.at, state) for p, _, state in _Read(known(rule, view=view), spec).touched(rule)]
+
+
+def test_rows_elsewhere_are_to_a_rule_what_those_they_are_asked_of_are():
+    done, fourth = [said("state", "=", "D")], [said("sheet_id", "=", "4")]
+    share = [count(rows_in=[MARKED]), count(), MARKED_SHARE]
+    first, second, its = ("measures", 0), ("measures", 1), ("measures", 0, "rows_in", 0)
+    for filters, state in ((done, "out"), (fourth, "named"), ([], "open")):
+        spec = asked(*share, filters=filters)
+        assert states(spec, RULE) == [(first, state), (second, state), (its, state)]
+    # Of the figure they are asked of alone: the other here leaves out no blank sheet.
+    apart = asked(count(filters=done, rows_in=[MARKED]), count())
+    assert states(apart, RULE) == [(first, "out"), (second, "open"), (its, "out")]
+    # Each of two of them by itself.
+    both = left_out(tables={SHEETS: [], MARKS: [], QUERIES: []})
+    queried = RowsIn(table=QUERIES, within="ever")
+    spec = asked(count(), filters=done, rows_in=[MARKED, queried])
+    assert [state for _, state in states(spec, both)] == ["out"] * 3
+    # Of what a ratio is divided by too: its asks are of no table told of here.
+    ratio = asked(Measure(metric="svy.sheets_per_ask", label="r"), filters=done, rows_in=[MARKED])
+    assert states(ratio, RULE) == [(first, "out"), (("rows_in", 0), "open")]
+
+
+def test_of_sheets_no_calculation_counts_the_marks_are_told_by_what_is_said_of_them():
+    # Both calculations read with the rule count marks: of the sheets it says nothing itself.
+    of_marks = left_out(tables={MARKS: []})
+    spec = asked(count(), filters=[said("state", "=", "D")], rows_in=[MARKED])
+    assert states(spec, of_marks) == [(("rows_in", 0), "out")]
+    assert with_left_out(known(of_marks), spec).spec == spec
+    assert states(asked(count(), rows_in=[MARKED]), of_marks) == [(("rows_in", 0), "open")]
+
+
+READ_AT = join(MARKS, DESKS, ("read_at", "desk_id"))
+
+
+def test_the_marks_of_a_sheet_that_are_told_of_by_another_row_are_not_left_out_with_it():
+    """The marks read at a desk of the east are in no figure, whatever desk their sheet is of: a
+    question that leaves out the sheets of those desks counts them still."""
+    view = SURVEY.model_copy(deep=True)
+    view.table(MARKS).columns.append(ident("read_at", "string"))
+    view.joins.append(READ_AT)
+    read_there = left_out(
+        EAST,
+        tables={DESKS: [], SHEETS: [TO_DESK], MARKS: [READ_AT.id]},
+        only=(),
+        statement="s6",
+    )
+    west = NORTH.model_copy(update={"op": "!=", "value": "east"})
+    spec = asked(count(), rows_in=[MARKED], filters=[west])
+    assert states(spec, read_there, view) == [
+        (("measures", 0), "out"),
+        (("rows_in", 0), "open"),
+    ]
+
+
+NOTES = "svy.notes"
+
+
+def test_the_notes_of_a_pair_are_of_the_sheet_the_pair_is_told_by():
+    """A pair is of two sheets, and the calculations tell it by its first: so are its notes."""
+    view = SURVEY.model_copy(deep=True)
+    view.tables.append(keyed(NOTES, ident("note_id"), ident("pair_id")))
+    view.joins.append(to_pair := join(NOTES, PAIRS, ("pair_id", "pair_id")))
+    of_pairs = left_out(tables={SHEETS: [], PAIRS: ["first"], NOTES: [to_pair.id, "first"]})
+    done = Condition(table=SHEETS, column="state", op="=", value="D", via=["first"])
+    spec = asked(count(PAIRS), rows_in=[RowsIn(table=NOTES, within="ever")], filters=[done])
+    assert states(spec, of_pairs, view) == [(("measures", 0), "out"), (("rows_in", 0), "out")]
+    # Told by the second, its first may be a blank one.
+    other = done.model_copy(update={"via": ["second"]})
+    spec = spec.model_copy(update={"filters": [other]})
+    assert states(spec, of_pairs, view) == [(("measures", 0), "open"), (("rows_in", 0), "open")]
+
+
 # A rule told by a column that is not among those a question is given.
 UNSEEN = left_out(Condition(table=SHEETS, column="void", op="=", value="Y"), statement="s9")
 

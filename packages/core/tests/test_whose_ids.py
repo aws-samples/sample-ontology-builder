@@ -189,6 +189,174 @@ def test_a_thing_is_the_concept_its_column_names_one_of_wherever_it_is_kept():
     assert found is not None and found.meant.whose == "Customer order"
 
 
+def read_with(*more, joins=(), concepts=()) -> KnowledgeSnapshot:
+    """The shop with these tables too, or in place of its own of that name."""
+    kept = [t for t in TABLES if t.id not in {m.id for m in more}]
+    change = {"tables": [*kept, *more], "joins": [*JOINS, *joins], "concepts": [*concepts]}
+    return KNOWN.model_copy(update=change)
+
+
+def test_what_its_writer_is_told_names_both_ids_and_the_column_to_show():
+    assert mixed(BY_DELIVERY, BOTH).said == (
+        "같은 요청의 다른 결과에서 'order ID'은(는) orders.order_no(Order)인데, "
+        "이 SQL은 그 이름으로 deliveries.delivery_no(Delivery)을(를) 보입니다. "
+        "다른 결과는 이 컬럼을 'delivery ID'(으)로 보입니다. "
+        "질문의 'order ID'이(가) 그것이면 orders.order_no을(를) 보이고, "
+        "그 말로 정한 순서와 동점 처리도 그 컬럼으로 하세요."
+    )
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        "(d.delivery_no)",
+        "TRY_CAST(d.delivery_no AS VARCHAR)",
+        "CAST((d.delivery_no) AS VARCHAR)",
+        "(SELECT x.delivery_no FROM shop.deliveries x WHERE x.delivery_no = d.delivery_no)",
+    ],
+)
+def test_an_id_is_its_column_s_through_a_cast_and_no_more(shown):
+    sql = BY_DELIVERY.replace("SELECT d.delivery_no", f"SELECT {shown}")
+    found = mixed(sql, BOTH)
+    assert (found is None) == ("SELECT x" in shown)
+    assert found is None or found.shown.column == "deliveries.delivery_no"
+
+
+def test_an_id_is_read_through_the_queries_inside():
+    sql = (
+        "WITH s AS (SELECT d.delivery_no AS n, o.order_no, SUM(d.score) AS score "
+        "FROM shop.deliveries d JOIN shop.orders o ON d.order_no = o.order_no GROUP BY 1, 2) "
+        'SELECT s.n AS "order ID", s.score, 1 AS rank FROM s'
+    )
+    found = mixed(sql, BOTH)
+    assert found is not None and found.shown.column == "deliveries.delivery_no"
+    assert found.instead == "orders.order_no"
+
+
+def test_a_column_of_another_answer_that_shows_no_id_is_passed_over():
+    """Its spec's places by the day, by ranges, of a table or a column that is no more, and one
+    that is no id say nothing of whose id a word is."""
+    asked_of = {"table": DELIVERIES, "column": "delivery_no", "label": "order ID"}
+    for unlike in (
+        asked_of | {"bins": [1, 2]},
+        asked_of | {"time_grain": "month"},
+        asked_of | {"column": "gone"},
+        asked_of | {"table": "shop.gone"},
+        asked_of | {"column": "score"},
+    ):
+        spec = BOTH.spec.model_dump() | {
+            "dimensions": [unlike, *BOTH.spec.model_dump()["dimensions"]]
+        }
+        other = Shown(spec=QuerySpec.model_validate(spec), engine="queryspec")
+        found = mixed(BY_DELIVERY, other)
+        assert found is not None and found.apart == "delivery ID", unlike
+    # Without its spec, an answer of that path is read by its SQL as any other.
+    by_order = "SELECT order_no FROM shop.orders"
+    kept = Shown(sql=by_order, columns=("order ID",), engine="queryspec")
+    assert mixed(BY_DELIVERY, kept) is not None
+
+
+CRATES, DOCKS = "yard.crates", "yard.docks"
+
+
+@pytest.mark.parametrize(
+    "name, whose",
+    [
+        # The table's own key; a column said to be an id; one that names a row of another table,
+        # by another name there, and of a table that is not told of.
+        ("crate", ("crates.crate", "crates")),
+        ("seal", ("crates.seal", "crates")),
+        ("at_dock", ("crates.at_dock", "Dock")),
+        ("made_in", None),
+        ("weight", None),
+    ],
+)
+def test_what_is_an_id_and_whose(name, whose):
+    crates = table(
+        CRATES,
+        [
+            column("crate", "varchar", "dimension"),
+            column("seal", "varchar", "identifier"),
+            column("at_dock", "varchar", "dimension"),
+            column("made_in", "varchar", "dimension"),
+            column("weight", "bigint", "measure"),
+            column("order_no", "varchar", "identifier"),
+        ],
+        key_columns=["crate"],
+        label="",
+    )
+    docks = table(DOCKS, [column("dock", "varchar", "dimension")], label="Dock")
+    known = read_with(
+        crates,
+        docks,
+        joins=[
+            join(CRATES, ORDERS, ("order_no", "order_no")),
+            join(CRATES, DOCKS, ("at_dock", "dock")),
+            join(CRATES, "yard.plants", ("made_in", "plant")),
+        ],
+    )
+    sql = f'SELECT {name} AS "order ID" FROM yard.crates'
+    found = mixed(sql, ORDER_ALONE, known=known, columns=["order ID"])
+    assert (found and (found.shown.column, found.shown.whose)) == whose
+    assert found is None or found.instead == "crates.order_no"
+
+
+def test_two_ids_of_one_table_are_of_two_things():
+    deliveries = TABLES[1].model_copy(deep=True)
+    deliveries.columns.append(column("track_no", "varchar", "identifier"))
+    known = read_with(deliveries)
+    by = {"delivery_ID": f"{DELIVERIES}.delivery_no", "track_ID": f"{DELIVERIES}.track_no"}
+    sql = "SELECT track_no, SUM(score) AS score FROM shop.deliveries GROUP BY 1"
+    question = "The score of each delivery by delivery ID"
+    found = mixed(sql, listed(**by), known=known, question=question, columns=["delivery ID", "s"])
+    assert found is not None and (found.apart, found.instead) == (
+        "track ID",
+        "deliveries.delivery_no",
+    )
+
+
+def test_ids_two_tables_hold_of_each_other_are_of_one_thing():
+    """An order has one invoice, which goes by the order's own number: each leads to the other."""
+    invoices = table(
+        "shop.invoices", [column("order_no", "varchar", "identifier")], label="Invoice"
+    )
+    both_ways = [
+        join(ORDERS, "shop.invoices", ("order_no", "order_no")),
+        join("shop.invoices", ORDERS, ("order_no", "order_no")),
+    ]
+    known = read_with(invoices, joins=both_ways)
+    by_invoice = Shown(sql="SELECT order_no FROM shop.invoices", columns=("order ID",))
+    for sql in (BY_ORDER, BY_DELIVERY.replace("SELECT d.delivery_no", "SELECT d.order_no")):
+        assert mixed(sql, by_invoice, known=known) is None
+    found = mixed(BY_DELIVERY, by_invoice, known=known)
+    assert found is not None and found.instead == "orders.order_no"
+
+
+def test_a_concept_is_of_the_columns_bound_to_it_alone():
+    order = Concept(
+        name="order",
+        label="",
+        bindings=[
+            ConceptBinding(table=ORDERS, columns=["order_no"], identity=True),
+            # Of a table elsewhere, by the name a column here has.
+            ConceptBinding(table="old.orders", columns=["delivery_no"]),
+        ],
+    )
+    delivery = Concept(
+        name="delivery",
+        label="Drop",
+        bindings=[ConceptBinding(table=DELIVERIES, columns=["delivery_no"], identity=True)],
+    )
+    known = read_with(concepts=[order])
+    found = mixed(BY_DELIVERY, BOTH, known=known)
+    assert found is not None and (found.shown.whose, found.meant.whose) == ("Delivery", "order")
+    # The buyer of an order is no order, though the same table holds both.
+    by_buyer = 'SELECT buyer_no AS "order ID" FROM shop.orders'
+    assert mixed(by_buyer, BOTH, known=known, columns=["order ID"]).shown.whose == "Buyer"
+    found = mixed(BY_DELIVERY, BOTH, known=read_with(concepts=[order, delivery]))
+    assert found is not None and found.shown.whose == "Drop"
+
+
 # As the later paths' answers are given.
 
 

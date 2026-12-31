@@ -169,26 +169,30 @@ def _thing(
     snapshot: KnowledgeSnapshot, table: TableKnowledge, column: ColumnKnowledge
 ) -> tuple[_Thing, str] | None:
     """What a column's values are the ids of, and its name; None of no id."""
-    tables, passed = {t.id: t for t in snapshot.tables}, set[str]()
+    tables, way = {t.id: t for t in snapshot.tables}, [(table, column)]
     while True:
+        table, column = way[-1]
         alone = [column.name]
         for concept in snapshot.concepts:
             if any(
                 b.table == table.id and b.columns == alone and b.aligned for b in concept.bindings
             ):
                 return ("concept", concept.name), concept.label or concept.name
-        passed.add(table.id)
-        leads = (
+        leads = [
             (parent, found)
             for join in snapshot.joins
             if join.child_table == table.id and [child for child, _ in join.pairs] == alone
-            if (parent := tables.get(join.parent_table)) is not None and parent.id not in passed
+            if (parent := tables.get(join.parent_table)) is not None
             if (found := _column(parent, join.pairs[0][1])) is not None
-        )
-        if (step := next(leads, None)) is None:
+        ]
+        passed = [t.id for t, _ in way]
+        if (step := next((x for x in leads if x[0].id not in passed), None)) is None:
             break
-        table, column = step
-    if len(passed) > 1 or table.key_columns == alone or column.role == "identifier":
+        way.append(step)
+    if leads:
+        # Tables that each hold the other's id are of one thing, whichever it was read from.
+        table, column = min(way[passed.index(leads[0][0].id) :], key=lambda x: x[0].id)
+    if len(way) > 1 or table.key_columns == alone or column.role == "identifier":
         return (table.id, column.name), table.label or table.name
     return None
 
