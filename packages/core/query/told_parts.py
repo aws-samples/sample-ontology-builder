@@ -70,7 +70,7 @@ from core.query import value_mappings
 from core.query.counted_days import counted_by, day_written, days_kept_by
 from core.query.given_numbers import Reader
 from core.query.notes import Note, note
-from core.query.spec import QuerySpec
+from core.query.spec import Condition, ConditionTree, QuerySpec
 from core.sqltree import UNREAD
 
 # A number as a definition or a SQL writes it: digits, a decimal part, thousands grouped by
@@ -1841,6 +1841,11 @@ def said(
     if spec is not None:
         by_code = _put_in_classes(snapshot, spec)
         found = [u for u in found if u.kind != "number" or u.term not in by_code]
+        found = [
+            u
+            for u in found
+            if u.kind != "value" or not _kept_out(snapshot, spec, u.missing, u.words)
+        ]
     return [*(u.note() for u in found), *assumed(definitions, sql, parts, days)]
 
 
@@ -2011,9 +2016,10 @@ def spec_quotes_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unh
     'Standard Health Status' written as the question's 'Health Crisis' and 'Normal Health
     Status'). A quote naming a word, no value, is none: a definition's word in hand, a
     document's name, or words the person's questions write ("by 'risky' I mean ..."; told_with
-    `asked`). A spec writing no labels shows none of their words as values: what its SQL
-    leaves out of them is said (said), never sent back (a quote naming a kind the conditions
-    compute, "the 'Investment Focused' type", is no value the spec writes)."""
+    `asked`). Nor is a value its rows are kept from, and said to be (_kept_out). A spec
+    writing no labels shows none of their words as values: what its SQL leaves out of them
+    is said (said), never sent back (a quote naming a kind the conditions compute, "the
+    'Investment Focused' type", is no value the spec writes)."""
     if not _labels(spec) or (held_to := _held_to(snapshot, spec)) is None:
         return []
     definitions, written, metrics = held_to
@@ -2028,10 +2034,63 @@ def spec_quotes_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unh
             forms = _forms(value)
             if forms & (texts | names) or any(_written_in(asked, f) for f in forms):
                 continue
+            piece = _piece(told.words, value)
+            if _kept_out(snapshot, spec, value, piece):
+                continue
             # One value quoted by two answers is one.
             names |= forms
-            found.append(Unheld("value", told.term, _piece(told.words, value), value))
+            found.append(Unheld("value", told.term, piece, value))
     return found
+
+
+def _kept_out(snapshot: KnowledgeSnapshot, spec: QuerySpec, value: str, piece: str) -> bool:
+    """Whether a value a person quotes (`piece`: what they said it in) is one a spec keeps its
+    rows from, and says so: a condition of all its rows keeps a column that holds the value to
+    others of its values, one of them named in the same words ("'Truck' only, not 'Van'"), and
+    its reason, which its answer is read with, names the value too. Left out so, it is applied:
+    sent back for it, a reading wrote the condition twice and turned the order it was asked for.
+    One its reason does not name may have been missed ("'Truck' and 'Van'"), and is told."""
+    from core.query.shown_values import column_labels
+
+    forms, reason, said_so = _forms(value), _flat(spec.reason), _flat(piece)
+    if not any(_written_in(reason, f) for f in forms):
+        return False
+    for c in _of_all_rows([*spec.filters, *(spec.over.filters if spec.over else ())]):
+        if c.op not in ("=", "in"):
+            continue
+        held = next(
+            (
+                x
+                for t in snapshot.tables
+                if t.id == c.table
+                for x in t.columns
+                if x.name == c.column
+            ),
+            None,
+        )
+        if held is None:
+            continue
+        labels = column_labels(snapshot, c.table, c.column)
+        values = [c.value] if isinstance(c.value, str) else c.value
+        kept = {f for v in values for f in _forms(v) | _forms(labels.get(v, ""))}
+        others = {
+            f
+            for v in (*held.values, *labels)
+            if not _forms(v) & kept
+            for f in _forms(v) | _forms(labels.get(v, ""))
+        }
+        if forms & (others - kept) and any(_written_in(said_so, f) for f in kept):
+            return True
+    return False
+
+
+def _of_all_rows(conditions: Sequence[Condition | ConditionTree]) -> Iterator[Condition]:
+    """The conditions on a column that every row has to meet."""
+    for c in conditions:
+        if isinstance(c, Condition):
+            yield c
+        else:
+            yield from _of_all_rows(c.all_of)
 
 
 def _labels(spec: QuerySpec) -> list[str]:

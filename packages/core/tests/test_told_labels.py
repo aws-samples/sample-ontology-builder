@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from core.analysis.interpret import Filter
-from core.knowledge.model import MetricKnowledge
+from core.knowledge.model import MetricKnowledge, ValueLabel
 from core.query.answer import answer
 from core.query.asked_outputs import AskedOutput
 from core.query.engines import Authored
@@ -498,6 +498,142 @@ def test_a_value_its_own_texts_write_is_held_and_its_words_hold_none():
         named = _by_size(measures=[Measure(metric="dw.sales.flagged", label="flagged")])
         assert spec_quotes_unheld(known, named) == []
         assert [u.missing for u in spec_quotes_unheld(known, _by_size())] == ["Flagged"]
+
+
+FLEET = "depot.vehicles"
+_LOAD = {"table": FLEET, "column": "load", "op": ">", "value": "10"}
+TRUCKS = {"table": FLEET, "column": "kind", "op": "=", "value": "Truck"}
+ONLY = "I mean the 'Truck' kind only, not 'Van'. One is overloaded when its load is over 10."
+
+
+def fleet(**kind: Any):
+    return snapshot(
+        [
+            table(
+                FLEET,
+                [
+                    column("vehicle_id", "string", "identifier", label="Vehicle"),
+                    column("kind", "string", "code", label="Kind", **kind),
+                    column("load", "double", "measure", label="Load"),
+                ],
+            )
+        ]
+    )
+
+
+DEPOT = fleet(values=["Truck", "Van", "Bus"])
+
+
+def overloaded(reason: str, *filters: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "answerable": True,
+        "reason": reason,
+        "dimensions": [
+            {"table": FLEET, "column": "vehicle_id", "label": "Vehicle"},
+            {
+                "table": FLEET,
+                "label": "Overloaded",
+                "labels": {"branches": [{"when": _LOAD, "label": "Yes"}], "otherwise": "No"},
+            },
+        ],
+        "measures": [{"table": FLEET, "aggregation": "max", "column": "load", "label": "Load"}],
+        "sort": {"measure": 0},
+        "filters": list(filters),
+    }
+
+
+def of_the_fleet(reason: str):
+    engine = Written(overloaded(reason, TRUCKS))
+    got = answer(
+        "Which trucks are overloaded? Mark each one Yes or No.",
+        DEPOT,
+        client=None,
+        model_id="m",
+        run_sql=on_duck(
+            DEPOT,
+            {FLEET: [("V1", "Truck", 12.0), ("V2", "Truck", 8.0), ("V3", "Van", 20.0)]},
+        ),
+        today=TODAY,
+        engine=engine,
+        later=(),
+        check=False,
+        answered=[{"term": "trucks", "meaning": ONLY}],
+    )
+    assert got.status == "answered" and shown_load(got) == [["V1", "Yes"], ["V2", "No"]]
+    return got, engine.requests
+
+
+def shown_load(got) -> list[list[str]]:
+    return [r[:2] for r in got.rows]
+
+
+def test_a_value_the_rows_are_kept_from_is_applied_where_the_answer_says_so():
+    """A person who keeps one value of a column and says which they do not mean quotes both: the
+    second is applied by the condition on the first, and is no text the spec has to write."""
+    got, requests = of_the_fleet("Trucks only (Van is left out).")
+    assert len(requests) == 1 and unwritten(got) == []
+    # Its reason naming it nowhere, it may have been missed: told once, then said.
+    got, requests = of_the_fleet("Trucks only.")
+    assert len(requests) == 2 and unwritten(got) == ["Van"]
+    assert "'trucks'의 답이 준 'Van'" in requests[1].failed[1]
+    assert "'trucks'의 답이 준 'Truck'" not in requests[1].failed[1]
+
+
+IN = TRUCKS | {"op": "in", "value": ["Truck", "Bus"]}
+BOTH = ["Truck", "Van"]
+
+
+@pytest.mark.parametrize(
+    "words, filters, left",
+    [
+        (ONLY, [TRUCKS], []),
+        (ONLY, [IN], []),
+        (ONLY, [{"all_of": [_LOAD, {"all_of": [TRUCKS]}]}], []),
+        # No condition on the kind, one on another column, one only some rows have to meet.
+        (ONLY, [], BOTH),
+        (ONLY, [_LOAD], BOTH),
+        (ONLY, [{"any_of": [TRUCKS, _LOAD]}], ["Van"]),
+        ("The 'Truck' kind, not 'Van' or 'Bus'.", [TRUCKS | {"op": "!=", "value": "Bus"}], BOTH),
+        # A value the column is not seen to hold: another word for something, never applied.
+        ("I mean the 'Truck' kind only, not 'Tram'.", [TRUCKS], ["Tram"]),
+        # Said apart from the value kept: a label for the rest, not what is left out.
+        ("I mean the 'Truck' kind. Call the light ones 'Van'.", [TRUCKS], ["Van"]),
+    ],
+)
+def test_only_a_value_of_the_column_the_rows_are_kept_by_is_left_out_by_it(words, filters, left):
+    reason = "Trucks only; Van and Tram are left out."
+    spec = QuerySpec.model_validate(overloaded(reason, *filters))
+    with told_with([{"term": "trucks", "meaning": words}], ["Which are overloaded, Yes or No?"]):
+        assert [u.missing for u in spec_quotes_unheld(DEPOT, spec)] == left
+
+
+def test_a_code_is_kept_and_left_out_by_its_name_and_an_inner_query_keeps_its_rows_too():
+    coded = fleet(
+        values=["1", "2"],
+        value_labels={
+            code: ValueLabel(meaning=name) for code, name in (("1", "Truck"), ("2", "Van"))
+        },
+    )
+    told = [{"term": "trucks", "meaning": ONLY}]
+    with told_with(told, ["Which are overloaded, Yes or No?"]):
+        one = QuerySpec.model_validate(
+            overloaded("Trucks only (Van left out).", TRUCKS | {"value": "1"})
+        )
+        assert "Van" not in [u.missing for u in spec_quotes_unheld(coded, one)]
+        other = QuerySpec.model_validate(
+            overloaded("Trucks only (Van left out).", TRUCKS | {"value": "2"})
+        )
+        assert "Truck" in [u.missing for u in spec_quotes_unheld(coded, other)]
+        inner = overloaded("How many trucks are overloaded (Van left out).", TRUCKS)
+        counted = QuerySpec.model_validate(
+            {
+                "answerable": True,
+                "reason": inner["reason"],
+                "over": {k: inner[k] for k in ("dimensions", "measures", "filters")},
+                "measures": [{"table": "over", "aggregation": "count", "label": "Vehicles"}],
+            }
+        )
+        assert spec_quotes_unheld(DEPOT, counted) == []
 
 
 def test_a_particle_of_another_script_right_after_a_quote_closes_it():

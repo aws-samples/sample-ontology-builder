@@ -2,13 +2,15 @@
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.requested_entity import _items, _person_sentences, current_display_words
 from core.query.spec import QuerySpec
+from core.query.told_parts import Told, Unheld, _flat, _written_in, column_names_read
 from core.query.trim import Fitted
 
 _clarified: ContextVar[frozenset[str]] = ContextVar("fallback_column_words", default=frozenset())
@@ -129,14 +131,30 @@ def _visible_tables(fitted: Fitted) -> list[dict]:
 _CATEGORY_WORDS = {"severity", "category", "status", "grade", "rating", "class"}
 
 
-def requested_score_fields(question: str, fitted: Fitted) -> dict:
-    """Find a recorded score and its requested classification in the visible SQL catalog."""
+@dataclass(frozen=True)
+class _Recorded:
+    """A figure and its class, as each row of a JSON column records them side by side."""
+
+    table: str
+    column: str
+    # The SQL that reads each, and the names of the two fields (the last step of each path).
+    score: str
+    classification: str
+    fields: frozenset[str]
+    # What the figure is called, as a pattern; the classes its rows are seen to record.
+    named: str
+    classes: tuple[str, ...]
+
+
+def _recorded_score(question: str, fitted: Fitted) -> _Recorded | None:
+    """The one recorded score of the visible SQL catalog the question asks for together with
+    its class; None where it asks for no such pair, or the catalog holds more than one."""
     words = set(re.findall(r"[a-z]+", question.casefold()))
     categories = words & _CATEGORY_WORDS
     if "score" not in words or not categories:
-        return {}
+        return None
     if words & {"omit", "exclude", "ignore", "without", "instead", "threshold", "thresholds"}:
-        return {}
+        return None
     matches = []
     for table in _visible_tables(fitted):
         for column in table["columns"]:
@@ -147,26 +165,39 @@ def requested_score_fields(question: str, fitted: Fitted) -> dict:
                 prefix = name.removesuffix("_score")
                 metric = prefix.rsplit(".", 1)[-1]
                 tokens = re.findall(r"[a-z]+|[0-9]+", metric.casefold())
-                if not tokens or not re.search(
-                    r"(?<!\w)" + r"[\s_-]*".join(tokens) + r"(?!\w)", question, re.I
-                ):
+                named = r"(?<!\w)" + r"[\s_-]*".join(tokens) + r"(?!\w)"
+                if not tokens or not re.search(named, question, re.I):
                     continue
                 for category in sorted(categories):
                     field = fields.get(prefix + "_" + category)
                     if field and field["type"] == "text":
                         matches.append(
-                            {
-                                "table": table["table"],
-                                "column": column["name"],
-                                "score": score["sql"],
-                                "classification": field["sql"],
-                            }
+                            _Recorded(
+                                table["table"],
+                                column["name"],
+                                score["sql"],
+                                field["sql"],
+                                frozenset(
+                                    f.rsplit(".", 1)[-1].casefold() for f in (name, field["field"])
+                                ),
+                                named,
+                                tuple(field.get("values", ())),
+                            )
                         )
-    if len(matches) != 1:
+    return matches[0] if len(matches) == 1 else None
+
+
+def requested_score_fields(question: str, fitted: Fitted) -> dict:
+    """Find a recorded score and its requested classification in the visible SQL catalog."""
+    found = _recorded_score(question, fitted)
+    if found is None:
         return {}
     return {
         "stored_score_fields": {
-            **matches[0],
+            "table": found.table,
+            "column": found.column,
+            "score": found.score,
+            "classification": found.classification,
             "usage": (
                 "These measured fields store the score and its classification on the same source "
                 "row. When reporting what was recorded, read both from that row. Apply a threshold "
@@ -174,3 +205,36 @@ def requested_score_fields(question: str, fitted: Fitted) -> dict:
             ),
         }
     }
+
+
+def without_recorded_bounds(
+    missing: Sequence[Unheld],
+    question: str,
+    fitted: Fitted,
+    definitions: Sequence[Told],
+    sql: str,
+) -> list[Unheld]:
+    """`missing` without the bounds a document puts a score in classes by, where `sql` reads
+    the score and the class its row records, as its writer was told to (requested_score_fields):
+    the class was given when the row was written, and nothing the SQL writes gives it. Told to
+    write them, it classed the scores again, by bounds the records need not keep to. They are
+    the numbers said beside a recorded class, and the classes quoted, in a document's definition
+    that names the score and every class seen of it."""
+    found = _recorded_score(question, fitted) if missing else None
+    if found is None or not found.fields <= column_names_read(sql)[0]:
+        return list(missing)
+    classes = {_flat(c) for c in found.classes}
+    defining = {
+        d.term
+        for d in definitions
+        if d.document
+        and re.search(found.named, f"{d.term}\n{d.words}", re.I)
+        and all(_written_in(_flat(d.words), c) for c in classes)
+    }
+
+    def recorded(u: Unheld) -> bool:
+        if u.kind == "value":
+            return _flat(u.missing) in classes
+        return u.kind == "number" and any(_written_in(_flat(u.words), c) for c in classes)
+
+    return [u for u in missing if u.term not in defining or not recorded(u)]
