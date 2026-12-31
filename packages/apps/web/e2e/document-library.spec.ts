@@ -309,10 +309,15 @@ for (const viewport of [
       expect(before.y + before.height).toBeLessThanOrEqual(viewport.height);
       expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       if (viewport.width > 700) {
-        // Its tabs and its quiet actions share the header's line.
-        const tabs = (await detail.locator('.collection-header .source-tabs').boundingBox())!;
-        const manage = (await detail.getByRole('button', { name: '웹사이트 관리' }).boundingBox())!;
-        expect(Math.abs(tabs.y + tabs.height / 2 - (manage.y + manage.height / 2))).toBeLessThan(6);
+        // Its tabs and its quiet actions share the header's line, both read in one moment: they
+        // rise into it with what was just loaded.
+        const manage = await detail.getByRole('button', { name: '웹사이트 관리' }).elementHandle();
+        const apart = () =>
+          detail.locator('.collection-header .source-tabs').evaluate((tabs, manage) => {
+            const [a, b] = [tabs, manage!].map((el) => el.getBoundingClientRect());
+            return Math.abs(a.y + a.height / 2 - (b.y + b.height / 2));
+          }, manage);
+        await expect.poll(apart).toBeLessThan(6);
       }
       await detail.getByRole('button', { name: '웹사이트 관리' }).click();
       await expect(detail.getByText('Overview finding 1.')).toBeVisible();
