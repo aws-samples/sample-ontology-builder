@@ -35,6 +35,24 @@ def _checked(*args, **kwargs):
 plan.compile_plan = _checked
 
 
+_ended = [0]
+
+
+def pytest_sessionfinish(session, exitstatus):
+    _ended[0] = int(exitstatus)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_unconfigure(config):
+    # A process that has loaded both aborts as the interpreter ends, or hangs, with every test
+    # passed (CPython 3.14: gilstate_tss_set, a thread of theirs after the threads are gone).
+    # It is ended here, with what the session came to.
+    if {"duckdb", "pyarrow"} <= sys.modules.keys():
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(_ended[0])
+
+
 def pytest_collection_modifyitems(items):
     # A wrong code, value or explanation is refused by the approval cases without
     # executing SQL. Mutations try those first; every other test remains selected.
