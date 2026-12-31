@@ -15,6 +15,7 @@ from application.questions.agent_loop import (
     ModelReply,
 )
 from application.questions.agent_models import AgentLimits, AgentTurn, PublishedSection, ToolCall
+from application.questions.agent_words import untrusted
 from application.questions.answer_grounding import rendered, resolve
 from application.questions.question_store import AnsweredScope
 from application.settings import QUESTION_MODELS
@@ -90,6 +91,50 @@ def test_only_final_composition_gets_the_model_supported_larger_budget(
     assert model.calls[-1][1] == "compose_answer"
     assert model.calls[-1][0] == ("stream_compose" if streamed else "complete")
     assert FORCED_COMPOSE_TOKENS == 4096 < FINAL_COMPOSE_TOKENS == 12_288 <= MAX_OUTPUT_TOKENS
+
+
+def test_the_answer_of_a_split_question_has_the_room_of_one_read_from_documents():
+    """The response after its parts writes the answer of all of them; one figure's answer is
+    short, and a part still running or failed gave nothing to write."""
+    now = datetime.now(UTC)
+
+    def turn(result, *read):
+        words = [{"toolResult": {"toolUseId": "ask-1", "content": [{"text": untrusted(result)}]}}]
+        return AgentTurn(
+            id="turn-parts",
+            project_id="project",
+            user="reader",
+            request_id="parts-request-001",
+            conversation_id="conversation",
+            question="How many orders does each store have, and which three are late most often?",
+            model_id="custom-test-model",
+            created_at=now,
+            deadline=now + timedelta(minutes=5),
+            scope=AnsweredScope(),
+            limits=AgentLimits(output_tokens=2048),
+            messages=[{"role": "user", "content": words}],
+            question_ids=["asked", *read],
+        )
+
+    def split(status):
+        parts = [{"question_id": f"part-{n}", "status": status} for n in (1, 2)]
+        return {"question_id": "asked", "status": "split", "part_results": parts}
+
+    model = CompletingRecorder()
+    service = SimpleNamespace(save=lambda *_args, **_kwargs: None)
+    loop = AgentLoop(service, model, SimpleNamespace())
+    one = {"question_id": "asked", "status": "answered", "rows": [["9"]]}
+
+    async def scenario():
+        for held in (
+            turn(split("answered"), "part-1", "part-2"),
+            turn(split("failed"), "part-1", "part-2"),
+            turn(one),
+        ):
+            await loop.response(held, [])
+
+    asyncio.run(scenario())
+    assert [call[2] for call in model.calls] == [SOURCE_RESPONSE_TOKENS, 2048, 2048]
 
 
 class LongKoreanModel(SectionModel):

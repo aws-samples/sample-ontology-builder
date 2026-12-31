@@ -63,6 +63,7 @@ from application.questions.answer_grounding import (
     BUDGET,
     AnswerSection,
     left_to_read,
+    parts_read,
     references,
     rendered,
     resolve,
@@ -198,12 +199,15 @@ def composition_tokens(turn: AgentTurn) -> int:
 
 
 def response_tokens(turn: AgentTurn, forced: str | None = None) -> int:
-    """The per-response cap, distinct from the turn's accumulated output tokens."""
+    """The per-response cap, distinct from the turn's accumulated output tokens. A response
+    after the parts of a split question is most often its answer, of every part: written
+    under the cap of a lookup, one of four parts came within 200 tokens of it in twelve
+    writings and was cut in another, and the half minute it took was spent again."""
     if forced == "compose_answer":
         return composition_tokens(turn)
     return (
         max(turn.limits.output_tokens, SOURCE_RESPONSE_TOKENS)
-        if turn.source_revisions
+        if turn.source_revisions or parts_read(turn)
         else turn.limits.output_tokens
     )
 
@@ -299,7 +303,9 @@ def with_original_question(schemas: list[dict[str, Any]]) -> list[dict[str, Any]
             "type": "boolean",
             "description": (
                 "For a standalone data request, even with multiple related parts, use true "
-                "and omit question to send the person's complete message verbatim. Call ask "
+                "and omit question to send the person's complete message verbatim. This holds "
+                "too when they ask for the definitions or basis used: the engine reads the "
+                "approved definitions itself, and its result says which it applied. Call ask "
                 "alone. For part of it or a rewrite, supply question and omit this flag."
             ),
         }
