@@ -792,9 +792,14 @@ def _of_another_row(
                 if _alone(unit, present[0], n) and any(tables[i].holding(n) for i in present):
                     yield Doubt(unit.start, unit.end, "paired", _words(unit, n), {"candidates": []})
             continue
+        # The result that names the most of what the words do, the first of those: read by one
+        # that holds a single thing of the five named, every figure was said of that one.
+        eligible.sort(key=lambda i: -len(unit.rows[i]))
         t = eligible[0]
         in_turn = {n for i in eligible for n in _in_turn(unit, i, tables[i])}
-        for row, said, same in _said_of_each(unit, eligible, tables):
+        each = _said_of_each(unit, eligible, tables)
+        together = _summed_up(unit, [said for _, said, _ in each])
+        for row, said, same in each:
             own = [n for n in said if any(r in table.holding(n) for table, r in same)]
             own += [n for n in said if n.small and any(n.value in k.places(r) for k, r in same)]
             wrong = [
@@ -807,6 +812,7 @@ def _of_another_row(
                 and not _computed(n, [other for other in said if other is not n])
                 and not _a_share(n, same)
                 and n not in in_turn
+                and n is not together
                 and not _of_its_own(unit, n, same)
             ]
             yield from _paired(unit, tables, tables[t], row, wrong)
@@ -836,17 +842,38 @@ def _said_of_each(
     unit: _Unit, among: Sequence[int], tables: Sequence[Table]
 ) -> list[tuple[int, list[Number], list[tuple[Table, int]]]]:
     """Each row named of the first of the tables `among`, the numbers said of it, and the rows
-    of that name in all of them."""
+    of that thing in all of them: those of its name, and those the same words name. One result
+    calls a case by whom it is of, another by its own number, and the words by that."""
     table = tables[among[0]]
     return [
         (
             row,
             said,
-            [(tables[i], r) for i in among for r in unit.rows[i] if tables[i].name(r) == name],
+            [
+                (tables[i], r)
+                for i in among
+                for r in unit.rows[i]
+                if tables[i].name(r) == table.name(row) or words & _called(unit, i, tables[i], r)
+            ],
         )
         for row, said in _said_of(unit, among[0], table)
-        for name in [table.name(row)]
+        for words in [_called(unit, among[0], table, row)]
     ]
+
+
+def _called(unit: _Unit, t: int, table: Table, row: int) -> set[tuple[int, int, str]]:
+    """The words that name a row by a name no other row of its result has."""
+    return {name for name in unit.names[t] if table.rows_of[name[2]] == {row}}
+
+
+def _summed_up(unit: _Unit, said: Sequence[Sequence[Number]]) -> Number | None:
+    """The last number of a line that says one of each of several rows, when it is what those
+    come to ("A 34건, B 28건, 합계 62건"): it is of none of them alone."""
+    if len(said) < 2 or not all(said) or len(said[-1]) < 2:
+        return None
+    last = said[-1][-1]
+    first = [numbers[0].value for numbers in said]
+    return last if last is unit.numbers[-1] and last.says(sum(first)) else None
 
 
 def _said_of(unit: _Unit, t: int, table: Table) -> list[tuple[int, list[Number]]]:

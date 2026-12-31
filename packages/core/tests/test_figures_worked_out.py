@@ -342,3 +342,54 @@ def test_it_may_be_said_of_the_rows_of_two_sentences_or_of_places_no_column_has(
     harvest = table(["밭", "수확량"], [row[:2] for row in FARMS.rows])
     assert left(f"{top} {by_place}", top, results=harvest) == [by_place]
     assert left(f"{top} {by_place.replace('2번째', '4번째')}", top, results=harvest) == []
+
+
+# --- One thing in two results ---------------------------------------------------------------
+
+# The heaviest crates, called by who packed them; and where crates stand by weight and by price,
+# called by their own number, which is what an answer calls them by. The answer cites both.
+HEAVIEST = table(
+    ["담은 사람", "상자 번호", "무게"],
+    [["가온", "BX-71", "58.4"], ["나온", "BX-20", "57.9"], ["다온", "BX-35", "55.2"]],
+)
+PLACES = table(
+    ["상자 번호", "값", "값 순위", "무게 순위"],
+    [
+        ["BX-71", "912.5", "1", "1"],
+        ["BX-46", "870.1", "2", "17"],
+        ["BX-13", "850.6", "3", "24"],
+        ["BX-20", "340.2", "31", "2"],
+        ["BX-35", "275.8", "44", "3"],
+    ],
+)
+
+
+@pytest.mark.parametrize("results", [(HEAVIEST, PLACES), (PLACES, HEAVIEST)])
+def test_a_figure_is_of_a_thing_when_either_result_that_the_same_words_name_holds_it(results):
+    """The four lines of the crates that both results hold were left out of an answer that
+    said "all nine": the first result calls them by another name (2026-12-31)."""
+    for line in ("BX-20: 31위 → 2위", "BX-35: 44위 → 3위", "BX-35는 값이 275.8입니다."):
+        assert said(f"- {line}", *results) == []
+    # Another crate's place or price, of neither row of it.
+    assert said("- BX-20: 44위 → 2위", *results) == ["44"]
+    assert said("- BX-35는 값이 340.2입니다.", *results) == ["340.2"]
+    # Who packed another crate of the same price has no part in it.
+    assert said("- 가온은 912.5입니다.", HEAVIEST, PLACES) == ["912.5"]
+
+
+def test_the_things_a_line_names_are_read_by_the_result_that_holds_them():
+    """Read by the result that holds one of the three named, all it says was of that one."""
+    line = "BX-71을 빼면 BX-46과 BX-13은 무게로는 17위와 24위지만 값이 850.6~870.1입니다."
+    assert said(line, HEAVIEST, PLACES) == []
+    assert said("BX-71은 912.5, BX-46은 850.6입니다.", HEAVIEST, PLACES) == ["850.6"]
+
+
+def test_what_the_figures_of_several_rows_come_to_is_not_the_last_one_s():
+    people = table(["전체"], [["219"]])
+    line = "가온매대 120명, 다온매대 64명, 나온매대 35명입니다(모두 {}명)."
+    assert said(line.format(219), STALLS, people) == []
+    # A figure of a result that they do not come to is said of the last of them.
+    other = table(["전체"], [["218"]])
+    assert said(line.format(218), STALLS, other) == ["218"]
+    # Nor is one that they come to only with the first of them left out.
+    assert said(line.format(99), STALLS, table(["전체"], [["99"]])) == ["99"]
