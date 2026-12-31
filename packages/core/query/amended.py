@@ -109,7 +109,7 @@ def _by_their_labels(before: Mapping[str, Any], call: dict[str, Any]) -> dict[st
     outputs = call.get("outputs")
     if not isinstance(outputs, list) or not all(isinstance(o, dict) for o in outputs):
         return call
-    shown = {label for name in _LABELLED for label in _labels(call, name)}
+    shown = {label for name in _LABELLED for label in _labels(call, name) if label}
     was = {o.get("asked"): o.get("column") for o in before.get("outputs") or []}
     renamed: dict[str, str] = {}
     for name in _LABELLED:

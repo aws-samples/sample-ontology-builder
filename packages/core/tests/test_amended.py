@@ -2,6 +2,7 @@
 (query/amended.py): what is kept, what a call says of itself alone, and what the writer is shown as
 its own call."""
 
+import json
 from typing import Any
 
 import pytest
@@ -11,9 +12,11 @@ from test_query_semantics import on_duck
 
 from core.query.amended import as_called, how, laid_over
 from core.query.answer import Answer, answer
-from core.query.intent import written
+from core.query.intent import _sent_back, written
 from core.query.previous_answer import PreviousAnswer, following
+from core.query.second_look import LookAgain
 from core.query.spec import QuerySpec
+from core.query.spec_attempt import AttemptState
 from core.query.spec_edit import SpecChange, SpecEdit
 
 MARCH = {"start": "2026-03-01", "end": "2026-03-31", "quote": "3월"}
@@ -67,6 +70,22 @@ def test_why_a_call_does_not_answer_is_said_by_that_call_alone():
     }
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("clarify", {"term": "busy", "question": "Which are busy?"}),
+        ("chat", "Good morning."),
+        ("unsupported", "A forecast."),
+        ("refused_for", "data"),
+        ("lacks", ["members.floor"]),
+        ("parts", ["How many orders?", "How many members?"]),
+    ],
+)
+def test_no_reason_for_not_answering_stays_for_the_call_after_it(name: str, value: Any):
+    before = {"answerable": False, name: value, "measures": [COUNT]}
+    assert laid_over(before, {"answerable": True}) == {"answerable": True, "measures": [COUNT]}
+
+
 def test_a_period_is_said_in_days_or_by_its_kind_and_the_one_written_stands():
     month = {"relative": "last_month"}
     assert laid_over(CALL, {"answerable": True, "period_relative": month}) == {
@@ -109,7 +128,8 @@ def test_a_call_is_shown_by_what_it_says_with_its_record_of_the_answer_it_edits(
         "edits_previous": True,
         "changed": [change.model_dump()],
     }
-    assert as_called(spec, SpecEdit()) == CALL
+    # Of no edit, what it lists as changed is no part of the call either.
+    assert as_called(spec, SpecEdit()) == as_called(spec, SpecEdit(changed=[change])) == CALL
     # An edit of it that says nothing of the answer before is of that answer still.
     again = laid_over(as_called(spec, edit), {"answerable": True, "period": None})
     assert again["edits_previous"] is True and again["changed"]
@@ -130,6 +150,30 @@ def test_an_asked_output_is_named_by_the_label_its_column_has():
         assert laid_over(call, {"answerable": True, "outputs": [output]})["outputs"] == [output]
     two = {"answerable": True, "measures": [rate | {"label": "a"}, rate | {"label": "b"}]}
     assert laid_over(call, two)["outputs"] == [asked]
+    # One that names a column there is means it, whatever it named before.
+    both = {**two, "outputs": [asked | {"column": "b"}]}
+    assert laid_over(call | {"outputs": [asked | {"column": "a"}]}, both) == call | both
+
+
+def test_an_asked_output_is_named_by_the_label_what_the_figures_are_of_has():
+    grade = {"table": MEMBERS, "column": "grade", "label": "grade"}
+    asked = {"asked": "by grade", "column": "grade"}
+    call = {"answerable": True, "measures": [COUNT], "dimensions": [grade], "outputs": [asked]}
+    by_level = {"answerable": True, "dimensions": [grade | {"label": "level"}]}
+    assert laid_over(call, by_level)["outputs"] == [asked | {"column": "level"}]
+
+
+def test_outputs_and_figures_of_another_shape_are_as_they_were_written():
+    """What does not read is told of with the rest: laying it over is no place to fail."""
+    asked = {"asked": "how many", "column": "orders"}
+    for outputs in (["orders", asked], "orders", None):
+        written_so = {"answerable": True, "outputs": outputs}
+        assert laid_over(CALL | {"outputs": [asked]}, written_so)["outputs"] == outputs
+    for measures in (["count"], [{"aggregation": "count", "table": ORDERS}]):
+        found = laid_over(CALL | {"outputs": [asked]}, {"answerable": True, "measures": measures})
+        assert (found["measures"], found["outputs"]) == (measures, [asked])
+    # Its first outputs, of a call that named none.
+    assert laid_over(CALL, {"answerable": True, "outputs": [asked]})["outputs"] == [asked]
 
 
 @pytest.mark.parametrize("looked", [False, True])
@@ -139,6 +183,41 @@ def test_a_writer_is_told_why_again_and_whose_value_stays_only_where_it_matters(
     edits = how({"answerable": True, "edits_previous": True}, looked=looked)
     assert asked.startswith(told) and "clarify" in asked and "clarify" not in told
     assert edits.startswith(told) and "previous_answer" in edits and "previous_answer" not in told
+
+
+def _told(turns: list[dict[str, Any]]) -> tuple[str, str]:
+    """What the writer is told of its call, and whether as an error of it."""
+    [block] = turns[-1]["content"]
+    [said] = block["toolResult"]["content"]
+    return said["text"], block["toolResult"]["status"]
+
+
+def test_a_spec_sent_back_is_told_to_write_what_changes_and_nothing_else_is():
+    spec = QuerySpec.model_validate(CALL)
+    said, status = _told(_sent_back(spec, "no such column"))
+    assert status == "error" and "no such column" in said and said.endswith(how(CALL))
+    said, status = _told(_sent_back(spec, LookAgain("Which date?")))
+    assert (said, status) == ("Which date?" + how(CALL, looked=True), "success")
+    assert how(CALL) != how(CALL, looked=True)
+    # What held no spec is no call to change: it is written whole.
+    said, status = _told(_sent_back(None, json.dumps({"measures": "all"})))
+    assert status == "error" and how(CALL).split()[0] not in said
+
+
+def test_a_reading_is_sent_back_as_its_writer_called_it():
+    """What the code made of it since is in what failed: it is shown the call where one is kept,
+    else what it wrote, else what failed."""
+    called = QuerySpec.model_validate(CALL)
+    wrote = called.model_copy(update={"reason": "As it was written."})
+    ran = called.model_copy(update={"reason": "As the code made it."})
+    state = AttemptState(SNAPSHOT, failed=(ran, "why"), written=wrote, call=called)
+    assert state.correction() == (called, "why")
+    [of_wrote, why] = AttemptState(SNAPSHOT, failed=(ran, "why"), written=wrote).correction() or []
+    assert why == "why" and QuerySpec.model_validate(CALL | {"reason": ran.reason}) == of_wrote
+    assert AttemptState(SNAPSHOT, failed=(ran, "why")).correction() == (ran, "why")
+    # Of no spec, or nothing failed, there is none to show.
+    assert AttemptState(SNAPSHOT, failed=(None, "raw"), call=called).correction() == (None, "raw")
+    assert AttemptState(SNAPSHOT, call=called).correction() is None
 
 
 class Writer(FakeModel):
