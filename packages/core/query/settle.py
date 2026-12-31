@@ -984,7 +984,8 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
     Rows listed with no figure are read as they are where that is the sense asked for
     (_listed_as_asked); any other sense of a listing the plan does not plan. A day's state asked
     where the newest row of each thing is, is that row's (day_state.of_its_day)."""
-    spec = of_its_day(snapshot, spec)
+    if (state := of_its_day(snapshot, spec)) is not spec:
+        return SenseReading(state, read=tuple(range(len((state.over or state).measures))))
     if spec.over is not None and spec.time_sense != "unstated":
         return _over_inner(snapshot, spec)
     if _listed_as_asked(snapshot, spec):

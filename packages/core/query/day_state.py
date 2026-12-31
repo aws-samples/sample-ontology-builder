@@ -13,6 +13,9 @@ conditions keep of a date of those rows ("surveys up to 30 June"), and with none
 newest row of all. A question that lists a period which nothing in it holds is left as it was, and
 so is one whose days are told otherwise: two last days, one inside an alternative, one of a single
 figure's own.
+
+Nothing else of the question is changed. Its writer is shown it again when the next question edits
+it, so it keeps the sense it states and the conditions that say its day.
 """
 
 from datetime import date
@@ -28,15 +31,7 @@ from core.query.key_days import (
     _rows_of,
     _says_a_day,
 )
-from core.query.spec import (
-    ColumnRef,
-    InnerQuery,
-    OneRow,
-    Period,
-    QuerySpec,
-    as_states,
-    one_rows,
-)
+from core.query.spec import InnerQuery, OneRow, QuerySpec, as_states, one_rows
 
 
 def of_its_day(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
@@ -49,17 +44,14 @@ def of_its_day(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
     counted = _rows_of(snapshot, level)
     if counted is None or not all(_newest(counted[0], x) for x in picked):
         return spec
-    asked = as_states(spec).model_copy(update={"time_sense": "unstated"})
-    if _asks_days(spec) or _asks_days(level):
-        return asked
-    last = _last_days(counted[0], level)
-    if last is None or len(last) > 1:
-        return spec
-    if not last:
+    if not (_asks_days(spec) or _asks_days(level)):
+        last = last_days(counted[0], level)
         listed = any(x.kind == "period" for x in spec.stated)
-        return spec if listed else asked
-    on = ColumnRef(table=counted[0].id, column=picked[0].by or "")
-    return asked.model_copy(update={"period": Period(start=last[0], end=last[0], column=on)})
+        if last is None or len(last) > 1 or (listed and not last):
+            return spec
+    asked = as_states(spec)
+    # (The sense a listing states is read of its rows: a figure reads its own, settle.by_sense.)
+    return asked if level.measures else asked.model_copy(update={"time_sense": "unstated"})
 
 
 def _newest(table: TableKnowledge, x: OneRow) -> bool:
@@ -69,7 +61,7 @@ def _newest(table: TableKnowledge, x: OneRow) -> bool:
     return own and not x.earliest and x.by in days
 
 
-def _last_days(table: TableKnowledge, level: QuerySpec | InnerQuery) -> list[date] | None:
+def last_days(table: TableKnowledge, level: QuerySpec | InnerQuery) -> list[date] | None:
     """The last days that the question's own conditions keep of the dates of the rows it counts,
     each once; None where one says a day in another way."""
     dates = {c.name: c for c in table.columns if _is_date(c)}

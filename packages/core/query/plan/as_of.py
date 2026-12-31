@@ -3,10 +3,11 @@ the question's period, where a condition asks for that (`OneRow.as_of`) and not 
 whose last row is in the period.
 
 The period is written into the condition, among which the rows are picked, and asked of nothing
-more: its first day is not read, and with no period every row can be the one. It is one period with
-one end, so every figure of the question is of rows kept so; beside one of other rows the period
-would be read in two ways. A bucket of time has an end of its own each, and is refused as an order
-read in time is everywhere else (expression.apart_from_time).
+more: its first day is not read. With no period its end is the last day that the question's own
+conditions keep of a date of those rows (day_state.last_days), and with none said every row can be
+the one. It is one period with one end, so every figure of the question is of rows kept so; beside
+one of other rows the period would be read in two ways. A bucket of time has an end of its own
+each, and is refused as an order read in time is everywhere else (expression.apart_from_time).
 
 What things are graded by may be such a row too, where they are counted by their grade
 (graded.py). The rows after the day are then not there: a ship first surveyed in July had no survey
@@ -14,9 +15,11 @@ to be graded by at the end of June, and is no ship of no grade among those that 
 """
 
 from collections.abc import Iterable, Iterator
-from datetime import timedelta
+from datetime import date, timedelta
 
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.day_state import last_days
+from core.query.key_days import _rows_of
 from core.query.plan.errors import ResolveError, Unsupported
 from core.query.plan.expression import value_kind
 from core.query.plan.resolve_tables import _table
@@ -63,9 +66,10 @@ def as_of_its_end(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
         raise Unsupported("plan.unplanned", field="one_row.as_of")
     for x in states:
         _of_days(snapshot, x, bucketed=any(d.time_grain for d in grouped))
-    if spec.period is None:
+    end = spec.period.end if spec.period is not None else _end_said(snapshot, level, states[0])
+    if end is None:
         return states_among(spec, lambda _: [])
-    after = (spec.period.end + timedelta(days=1)).isoformat()
+    after = (end + timedelta(days=1)).isoformat()
 
     def up_to_its_end(x: OneRow) -> list[Condition]:
         assert x.by is not None
@@ -79,6 +83,18 @@ def as_of_its_end(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
         return read.model_copy(update={"filters": kept})
     assert read.over is not None
     return read.model_copy(update={"over": read.over.model_copy(update={"filters": kept})})
+
+
+def _end_said(snapshot: KnowledgeSnapshot, level: QuerySpec | InnerQuery, x: OneRow) -> date | None:
+    """The last day that the conditions of a question of no period keep of a date of its rows, where
+    the state is of those rows; none where they say none. Not planned where it is told otherwise."""
+    counted = _rows_of(snapshot, level)
+    if counted is None or counted[0].id != x.table:
+        return None
+    last = last_days(counted[0], level)
+    if last is None or len(last) > 1:
+        raise Unsupported("plan.unplanned", field="one_row.as_of")
+    return last[0] if last else None
 
 
 def _of_every_row(level: QuerySpec | InnerQuery) -> bool:

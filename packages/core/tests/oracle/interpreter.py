@@ -1050,11 +1050,12 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # D83 (definition table sense.state_row) A day's state (time_sense day_state) asked of a question
 # whose rows of one of each thing (D60) are all picked as the newest by a day of the table it
 # counts, one table's own rows, is the state of that day (D60's `as_of`, as if each were named so),
-# and no figure is asked to be a state (D29). The day is the last of the question's period. With no
-# period it is the last day that its own conditions keep of a date of those rows, each condition one
-# of every row and all of them of the same last day; with none said, and no period listed as the
-# question's (`stated`), every row can be the one. Of a last day told otherwise (two of them, one
-# inside a choice, part of a day, a day of one figure's own) the question is as it was.
+# and no figure is asked to be a state (D29). So where which day it is can be told: the last of the
+# question's period (of days its conditions say as one too, D4b), or with no period the last day
+# that its own conditions keep of a date of those rows, each condition one of every row and all of
+# them of the same last day; or none said, where the question lists no period (`stated`), and every
+# row can be the one. Of a last day told otherwise (two of them, one inside a choice, part of a day,
+# a day of one figure's own) the question is as it was, and a state that is named is not covered.
 # What things are graded by (D81) may be asked so alone, the same row in every label. The rows of
 # after that day, and of no day, are then not there: a thing none of whose rows is of a day up to it
 # is not counted, and one that has some, none of which can be the one, is with those of no label.
@@ -3052,23 +3053,30 @@ def _state_by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
     state = named(spec).model_copy(update={"time_sense": "unstated"})
     if _says_days_apart(spec) or _says_days_apart(asked):
         return state
+    last = _last_said(t, asked)
+    if last is None or len(last) > 1 or (not last and any(x.kind == "period" for x in spec.stated)):
+        return spec
+    return state
+
+
+def _last_said(t: TableKnowledge, asked: QuerySpec | contract.InnerQuery) -> set[date] | None:
+    """D83: the last days that a question's own conditions keep of the dates of its rows; None where
+    one says a day in another way."""
     timed = _timed(t)
     every = list(_every_held(asked.filters))
     said = [c for c in _own_leaves(every) if _says_a_day_of(t, timed, c)]
     apart = [c for m in asked.measures for c in _own_leaves(m.filters)]
     if any(c not in every for c in said) or any(_says_a_day_of(t, timed, c) for c in apart):
-        return spec
+        return None
     ends = [_first_and_last(t, timed[c.column], c) for c in said]
     if None in ends:
-        return spec
-    last = {day_ for _, day_ in ends} - {date.max}
-    if len(last) > 1 or (not last and any(x.kind == "period" for x in spec.stated)):
-        return spec
-    period = Period(start=min(last), end=min(last)) if last else None
-    return state.model_copy(update={"period": period})
+        return None
+    return {last for _, last in ends} - {date.max}
 
 
-def _state_asked(spec: QuerySpec) -> tuple[QuerySpec, date | None, bool]:
+def _state_asked(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec
+) -> tuple[QuerySpec, date | None, bool]:
     """D60: a question of the state of a day, as one of no period, and that day. And whether it is
     what things are graded by (D83), whose rows after that day are not there."""
     asked = spec.over if spec.over is not None else spec
@@ -3100,6 +3108,12 @@ def _state_asked(spec: QuerySpec) -> tuple[QuerySpec, date | None, bool]:
     if any(others):
         raise uncovered("plan.unplanned", "the period of a state read by more than it")
     last = spec.period.end if spec.period else None
+    t, _ = _rows_counted(snapshot, asked)
+    if last is None and t is not None and t.id == states[0].table:
+        told = _last_said(t, asked)
+        if told is None or len(told) > 1:
+            raise uncovered("plan.unplanned", "the last day of a state told otherwise")
+        last = next(iter(told), None)
     if by_grade and last is not None:
         x, after = states[0], (last + timedelta(days=1)).isoformat()
         there = Condition(table=x.table, column=x.by, op="<", value=after)
@@ -7597,7 +7611,8 @@ def _answer_placed(
     if any(x.as_of for x in _one_rows(spec)) and not any(r.startswith(STATE_OF) for r in readings):
         _read_sense(snapshot, spec)  # D29: of the period as written, before the state takes it
         spec = _with_days_said(snapshot, spec)
-        spec, last, by_grade = _state_asked(spec.model_copy(update={"time_sense": "unstated"}))
+        spec = spec.model_copy(update={"time_sense": "unstated"})
+        spec, last, by_grade = _state_asked(snapshot, spec)
         readings |= {f"{STATE_OF}{last}"} | ({GRADES_THINGS} if by_grade else set())
     if any(True for _ in _one_rows(spec)) and not any(
         r.startswith(ONE_ROW_TAKEN) for r in readings

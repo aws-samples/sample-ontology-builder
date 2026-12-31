@@ -11,6 +11,7 @@ from test_query_semantics import column, snapshot, table
 from core.knowledge.model import MetricKnowledge
 from core.query.day_state import of_its_day
 from core.query.plan.as_of import as_of_its_end, graded_by_its_state
+from core.query.plan.errors import Unsupported
 from core.query.settle import by_sense
 from core.query.spec import (
     Case,
@@ -242,18 +243,26 @@ def test_a_question_of_no_such_state_is_as_it_was(spec):
 def test_which_rows_are_the_state_s_is_told_by_the_table_that_is_counted():
     state = graded(period=LAST_OF_JUNE)
     read = of_its_day(FLEET, state)
-    assert read.time_sense == "unstated" and read.period == LAST_OF_JUNE
+    # Its writer is shown it again by the next question: only which row is meant is told.
     assert [x.as_of for x in one_rows(read)] == [True, True]
-    assert by_sense(FLEET, state).spec == read
+    assert (read.time_sense, read.period, read.filters) == ("day_state", LAST_OF_JUNE, [])
+    reading = by_sense(FLEET, state)
+    assert (reading.spec, reading.read, reading.notes) == (read, (0,), ())
+    assert by_sense(FLEET, read).spec == read
     # Then by another column of its own, still the newest by a day first.
     then = [RowOrder(column="round", earliest=True)]
     assert all(x.as_of for x in one_rows(of_its_day(FLEET, graded(by=newest(then=then)))))
     # The moment it was seen is of a day too.
-    assert of_its_day(FLEET, graded(by=newest(by="seen_at"))).time_sense == "unstated"
-    # The day a condition says is that of the rows, by the day they are put in order by.
-    said = of_its_day(FLEET, graded(filters=[where("planned_on", "<=", "2026-06-30")]))
-    on = ColumnRef(table=SURVEYS, column="done_on")
-    assert said.period == Period(start=D(2026, 6, 30), end=D(2026, 6, 30), column=on)
+    assert all(x.as_of for x in one_rows(of_its_day(FLEET, graded(by=newest(by="seen_at")))))
+    # The day a condition says stays its condition.
+    asked = graded(filters=[where("planned_on", "<=", "2026-06-30")])
+    said = of_its_day(FLEET, asked)
+    assert (said.period, said.filters) == (None, asked.filters)
+    # Rows listed with no figure have no sense of their own to be read in.
+    ship = Dimension(table=SURVEYS, column="ship", label="ship")
+    listed = kept(POOR, measures=[], dimensions=[ship], period=LAST_OF_JUNE)
+    assert of_its_day(FLEET, listed).time_sense == "unstated"
+    assert differ(FLEET, listed, ROWS).actual == [("e",)]  # (what a listing is, no table defines)
     # Rows of another table, or reached by a join, are no rows of the table counted.
     fleet = snapshot(
         [
@@ -306,6 +315,9 @@ def test_the_rows_after_the_day_are_left_out_only_of_what_things_are_graded_by()
     read = as_of_its_end(FLEET, asked)
     assert read.period is None and read.filters == [GOOD, up_to]
     assert [(x.as_of, x.among) for x in one_rows(read)] == [(False, [up_to])] * 2
+    planned = where("planned_on", "<=", "2026-06-30")
+    said = as_of_its_end(FLEET, asked.model_copy(update={"period": None, "filters": [planned]}))
+    assert said.filters == [planned, up_to] and next(one_rows(said)).among == [up_to]
     now = as_of_its_end(FLEET, asked.model_copy(update={"period": None}))
     assert now.filters == [GOOD] and [x.among for x in one_rows(now)] == [[]] * 2
     # In an inner question it is the inner one's rows.
@@ -321,6 +333,13 @@ def test_the_rows_after_the_day_are_left_out_only_of_what_things_are_graded_by()
     assert as_of_its_end(FLEET, whole).filters == [newest(among=[up_to]), GOOD]
     # Two such rows in the labels are what no thing is graded by.
     [grade] = asked.dimensions
+    for told in (
+        [planned, where("done_on", "<", "2026-05-01")],
+        [where("done_on", "!=", "2026-06-30")],
+    ):
+        with pytest.raises(Unsupported) as refused:
+            as_of_its_end(FLEET, asked.model_copy(update={"period": None, "filters": told}))
+        assert refused.value.params == {"field": "one_row.as_of"}
     other = graded(by=newest(each=["port"], as_of=True)).dimensions
     assert not graded_by_its_state(asked.model_copy(update={"dimensions": [grade, *other]}))
     assert not graded_by_its_state(graded())
