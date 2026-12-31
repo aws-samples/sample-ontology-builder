@@ -16,6 +16,8 @@ from application.questions.agent_figures import (
     UNSAID,
     earlier_results,
     hold,
+    in_doubt,
+    put_right,
     results_read,
     shown_so_far,
     stored_table,
@@ -616,3 +618,68 @@ def test_a_fractional_gap_is_given_to_the_writer_in_points():
     assert answer_view("p", incomplete)["rows"] == rows
     assert rows[0][1] == "-0.233"
     assert read(transcript(view)).doubts("The gap was -23.3 pp.") == []
+
+
+# Made-up farms and their places this year and last: 가람밭 was 11th and 나래밭 13th.
+LAST_YEAR = {
+    "가람밭": 11, "나래밭": 13, "다솜밭": 1, "라온밭": 4, "마루밭": 2, "바다밭": 3, "새봄밭": 5,
+    "아라밭": 6, "자람밭": 7, "차담밭": 8, "하늘밭": 9, "해솔밭": 10, "이슬밭": 12, "단비밭": 14,
+}  # fmt: skip
+FARMS = dict(
+    columns=["밭", "수확량", "올해 순위", "지난해 순위"],
+    rows=[
+        [name, f"{90.35 - 3.7 * n:.2f}", str(n), str(last)]
+        for n, (name, last) in enumerate(LAST_YEAR.items(), 1)
+    ],
+)
+NAMED = "가람밭은 {}를, 나래밭은 82.95를 거뒀습니다."
+OF_THEM = "올해는 1위와 2위지만 지난해에는 11위와 13위였습니다."
+
+
+@pytest.mark.parametrize(
+    ("back", "shown"),
+    [
+        # Left out: what follows would be said of whoever stands before it.
+        (None, "- 밭마다 다릅니다.\n- 비가 잦았습니다."),
+        # Said again rightly, it keeps what follows it.
+        (
+            [(NAMED.format("86.65"), "")],
+            f"- 밭마다 다릅니다.\n- {NAMED} {OF_THEM} 비가 잦았습니다.",
+        ),
+    ],
+)
+def test_what_is_said_of_the_rows_a_sentence_named_goes_with_it(back, shown):
+    messages = transcript(answer_view("p", question(**FARMS)))
+    words = f"- 밭마다 다릅니다.\n- {NAMED.format('79.25')} {OF_THEM} 비가 잦았습니다."
+    said = turn(words, messages)
+    held(said, back)
+    assert said.text == shown.format("86.65")
+    # As it is written, neither is seen until it is settled.
+    seen = shown_so_far(words, read(messages))
+    assert "79.25" not in seen and "11위" not in seen and seen.endswith("- 비가 잦았습니다.")
+
+
+def test_each_line_loses_what_was_said_of_its_own_rows_and_all_are_counted():
+    results = read(transcript(answer_view("p", question(**FARMS))))
+    other = "이슬밭은 42.25를, 단비밭은 79.25를 거뒀습니다. 지난해에는 12위와 14위였습니다."
+    words = f"- {NAMED.format('79.25')} {OF_THEM}\n- 비가 잦았습니다.\n- {other}"
+    sentences = in_doubt(words, results.doubts(words))
+    assert len(sentences) == 2
+    assert put_right(words, sentences, None, results) == ("- 비가 잦았습니다.\n", 4)
+
+
+def test_a_right_sentence_after_one_left_out_stays():
+    messages = transcript(answer_view("p", question(**FARMS)))
+    wrong = NAMED.format("79.25")
+    for stays in (
+        "전체는 14곳입니다.",
+        "단비밭은 38.55로 가장 적습니다.",
+        "가장 적게 거둔 곳은 38.55입니다.",
+    ):
+        said = turn(f"{wrong} {stays}", messages)
+        held(said)
+        assert said.text == stays
+    # On a line of its own it does not follow from the one before.
+    said = turn(f"{wrong}\n\n{OF_THEM}", messages)
+    held(said)
+    assert said.text == OF_THEM
