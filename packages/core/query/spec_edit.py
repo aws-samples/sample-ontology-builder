@@ -50,6 +50,10 @@ the rows are broken down by under the same label; and where the edit asks someth
 shown, all of them, a change of what they were, or of what they showed, says they are not shown
 one by one.
 
+A condition on a column that the edit holds by another value is changed too, whatever part its
+writer files that under, and what a figure was broken down by goes with it where the edit lists
+things and no figure (2026-12-31: 5 of 17 told of a part, none of which it had lost).
+
 A period it lists as changed and left as it was is told as well (`unmoved`): "and July?" of an
 answer of August, written of August again. (2026-12-28: 33 of the 626 edits stored from three full
 runs and six business ones list a period, and none of them left it as it was.)
@@ -632,6 +636,8 @@ class _Lost:
     called: Sequence[str | None]
     kinds: Sequence[str]
     what: Keeps | None = None
+    # A condition whose column the edit holds by another value.
+    by_another: bool = False
 
 
 @dataclass(frozen=True)
@@ -663,7 +669,11 @@ class _Listed:
         tell of more, in its writer's own."""
         lost = list(parts)
         called = [_names(p.called) for p in lost]
-        named = [any(spoken(name, self.words) for name in own) for own in called]
+        # (One the edit holds by another value is changed, whatever figure its writer says it of.)
+        named = [
+            (p.by_another and self.of_its_parts) or any(spoken(name, self.words) for name in own)
+            for p, own in zip(lost, called, strict=True)
+        ]
         if not any(named):
             return [p.said for p in lost if self.kinds.isdisjoint(p.kinds)]
         if not each:
@@ -795,6 +805,8 @@ class _Edit:
         dated = "period" in self.listed.kinds
         singles = [c for r in now for forms in r.filters for c in forms if isinstance(c, Condition)]
         kept, held_by = {canonical(c) for c in singles}, {(c.table, c.column) for c in singles}
+        held = {canonical(c) for r in was for forms in r.filters for c in forms}
+        others = {(c.table, c.column) for c in singles if canonical(c) not in held}
         were, are = _days(was), _days(now)
         for forms in rows.filters:
             told, c = forms.said, forms.meant
@@ -811,7 +823,9 @@ class _Edit:
             if dated and of_these and _dated(self.snapshot, c):
                 continue
             called, what = _names_within(self.snapshot, told), Keeps(told, (c,))
-            yield _Lost(f"condition {_said_condition(told)}", called, ("subject",), what)
+            by_another = (c.table, c.column) in others
+            said = f"condition {_said_condition(told)}"
+            yield _Lost(said, called, ("subject",), what, by_another=by_another)
         again = [k for r in now for k in _kept(r, self.snapshot, self.terms, dates=not dated)]
         # One that still is, of the same columns or rows by other values, is changed, which its
         # writer says in words of its own ("load greater than 50"), and is not left out.
@@ -883,6 +897,8 @@ class _Edit:
 
     def breakdowns(self) -> Iterator[_Lost]:
         """What its rows, and those they are of, are broken down by no more."""
+        if "measures" in self.listed.kinds and not self.after[0].forms.written.measures:
+            return  # its figures left out for a list of things: what they were by went with them
         # A definition it says was changed: what is called so is by the new one.
         changed = "definition" in self.listed.kinds
         redefined = {d.label for q in self.after for d in q.meant.dimensions} if changed else set()
@@ -1016,6 +1032,34 @@ def unmoved(
     return _times(edit.before) == _times(edit.after)
 
 
+def dated_as_before(
+    previous: QuerySpec,
+    spec: QuerySpec,
+    in_days: QuerySpec,
+    changed: Sequence[SpecChange],
+    snapshot: KnowledgeSnapshot,
+) -> QuerySpec:
+    """`spec`, an edit of `previous` that counts its rows over the same days (`in_days`: `spec`,
+    its period as days) and names no date for them, by the date `previous` counted them by:
+    "and in May?", asked again of May, is May by the date it was. Told that it no longer held the
+    period, its writer wrote all of it again to name that date (2026-12-31: 5 of 17 follow-ups told
+    of a part). As it is where it names one, says other days, lists the period as `changed`, or
+    counts rows of another table."""
+    before, now = previous.period, in_days.period
+    if before is None or before.column is None or now is None or now.column is not None:
+        return spec
+    if any(c.part == "period" for c in changed):
+        return spec
+    if (before.start, before.end, before.calendar) != (now.start, now.end, now.calendar):
+        return spec
+    edit = between(previous, spec, _Listed([]), {}, (), snapshot)
+    if not edit.counted(edit.after) <= edit.counted(edit.before):
+        return spec
+    said = "period" if spec.period is not None else "period_relative"
+    period = getattr(spec, said).model_copy(update={"column": before.column})
+    return spec.model_copy(update={said: period})
+
+
 def redefined(
     previous: QuerySpec, spec: QuerySpec, held: Mapping[str, HeldDefinition]
 ) -> list[str]:
@@ -1038,8 +1082,8 @@ def unkept_message(lost: Sequence[str]) -> str:
         "[edit.unkept] 이 spec은 previous_answer의 spec을 고친다고 했지만 그 spec의 다음을 "
         "더는 담지 않고, changed에도 적지 않았습니다: "
         + "; ".join(lost)
-        + '. 질문이 바꾸지 않은 것은 previous_answer의 spec 그대로 두고({"definition": id}도 '
-        "그대로), 질문이 빼거나 바꾼 것만 changed에 적으세요."
+        + '. 질문이 바꾸지 않은 것은 previous_answer의 spec에 있는 그대로({"definition": id}도 '
+        "그대로) 이번 호출에 적고, 질문이 빼거나 바꾼 것만 changed에 적으세요."
     )
 
 

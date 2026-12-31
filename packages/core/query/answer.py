@@ -1400,6 +1400,25 @@ def _as_shown(snapshot: KnowledgeSnapshot, authored: Authored) -> QuerySpec | No
     return without_placed(snapshot, uncounted_rows.as_written(snapshot, edited))
 
 
+def _dated_as_before(
+    snapshot: KnowledgeSnapshot,
+    authored: Authored,
+    spec: QuerySpec,
+    question: str,
+    today: date,
+    chosen: Sequence[str] = (),
+) -> QuerySpec:
+    """`spec`, an edit of the answer shown before the question over the days that one counted, by
+    the date it counted them by (spec_edit.dated_as_before)."""
+    from core.query.relative_days import in_days
+
+    edited = _as_shown(snapshot, authored)
+    if edited is None or authored.edit is None or authored.replayed or not spec.answerable:
+        return spec
+    days = in_days(snapshot, spec, today, question, chosen)
+    return spec_edit.dated_as_before(edited, spec, days, authored.edit.changed, snapshot)
+
+
 def _spec_edited(authored: Authored) -> QuerySpec | None:
     """The spec of the answer shown before this question, where its writer edits it."""
     from core.query.previous_answer import previous_answer
@@ -1805,6 +1824,7 @@ def _spec_path(
                     if asking is not None:
                         result.spec = spec
                         return _asked_back(result, state.snapshot, asking)
+        spec = _dated_as_before(state.snapshot, authored, spec, question, today, chosen)
         # Asked of a definition (own_asked, formulas_told), or of a period's other end
         # (asked_ends), and written the same again: the first left out nothing.
         asked_of = bool(own_asked or formulas_told or asked_ends)

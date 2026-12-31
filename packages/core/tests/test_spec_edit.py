@@ -22,6 +22,7 @@ from core.query.spec import QuerySpec
 from core.query.spec_edit import (
     SpecChange,
     SpecEdit,
+    dated_as_before,
     edit_of,
     redefined,
     unkept,
@@ -293,6 +294,35 @@ def test_conditions_listed_by_their_kind_alone_are_all_listed():
     for named in ("", "조건들", "the conditions", "条件"):
         assert left(before, shown(), ("subject", named)) == []
         assert len(left(before, shown(), ("grain", named))) == 2
+
+
+def test_a_condition_the_edit_holds_by_another_value_is_changed_whatever_figure_it_is_said_of():
+    """ "And the quiet ones?": the figure is another in its writer's words, the condition in the
+    spec. What else the edit left out is told of still."""
+    high, few = where("load_band", "High"), where("kwh", "250", "<")
+    before, quiet = shown(filters=[high, few]), where("load_band", "Low")
+    of_the_figure = ("measures", "Energy of the busy meters")
+    assert left(before, shown(filters=[quiet, few]), of_the_figure) == []
+    assert left(before, shown(filters=[quiet]), of_the_figure) == ["condition kwh < 250"]
+    # Said by nothing it lists, or held by no other value, it is told of.
+    assert left(before, shown(filters=[quiet, few]), ("order", "")) == [
+        "condition load_band = High"
+    ]
+    assert left(before, shown(filters=[few]), of_the_figure) == ["condition load_band = High"]
+    # Another condition the answer before held on the same column is no other value of this one.
+    both = shown(filters=[few, where("kwh", "10", ">")])
+    assert left(both, shown(filters=[few]), of_the_figure) == ["condition kwh > 10"]
+
+
+def test_what_a_figure_was_broken_down_by_goes_with_it_where_the_edit_lists_things():
+    """ "Just the names of the busy ones": the count of each band is asked no more."""
+    counted = spec(measures=[USED], dimensions=[by("load_band", "Load band")])
+    listed = spec(dimensions=[METER], records_from={"table": "grid.meters"})
+    assert left(counted, listed, ("measures", "Energy used"), ("order", "by band")) == []
+    # Its figure still asked for, or not said to be left out, the breakdown is told of.
+    figure = spec(measures=[USED], dimensions=[METER])
+    assert left(counted, figure, ("measures", "Energy used")) == ["dimension load_band"]
+    assert left(counted, listed, ("order", "by band"))[0] == "dimension load_band"
 
 
 SITES = table(
@@ -598,6 +628,7 @@ OTHER_DAYS = {
         "measures": [USED, avg_of({"elapsed": AGE}, "Age") | {"table": "grid.meters"}],
     },
     "the period before": {"measures": [USED | {"period_shift": "previous"}]},
+    "the day it opens with": {"measures": [USED | {"opening": True}]},
 }
 
 
@@ -609,6 +640,43 @@ def test_other_days_beside_the_period_are_a_period_changed(name):
     assert not stays(shown(period=AUG), more, "period")
     assert not stays(more, shown(period=AUG), "period")
     assert stays(more, more, "period")
+
+
+@pytest.mark.parametrize(
+    ("said", "more", "changed", "taken"),
+    [
+        ({"period": AUG}, {}, (), True),
+        ({"period_relative": {"relative": "named", "month": 8}}, {}, (), True),
+        # Other days, a date of its own, one it says it changed, or rows of another table.
+        ({"period": JUL}, {}, (), False),
+        ({"period": AUG | {"column": {"table": "grid.meters", "column": "kwh"}}}, {}, (), False),
+        ({"period": AUG}, {}, ("period",), False),
+        (
+            {"period": AUG},
+            {"measures": [{"table": "grid.sites", "aggregation": "count", "label": "n"}]},
+            (),
+            False,
+        ),
+    ],
+)
+def test_the_days_of_the_answer_before_are_by_the_date_it_counted_them_by(
+    said, more, changed, taken
+):
+    """ "And only the busy ones in August?": the edit names no date for the days it keeps."""
+    before = shown(period=AUG | {"column": SINCE})
+    edit = shown(**said, **more, filters=[where("load_band", "High")])
+    in_days = shown(period=said.get("period", AUG), **more, filters=edit.filters)
+    listed = [SpecChange(part=part) for part in ("subject", *changed)]
+    found = dated_as_before(before, edit, in_days, listed, PLACES)
+    if not taken:
+        assert found == edit
+        return
+    [kept] = [p for p in (found.period, found.period_relative) if p is not None]
+    assert kept.column == before.period.column
+    assert found.filters == edit.filters and left(before, found, ("subject", "all meters")) in (
+        [],
+        left(before, edit, ("subject", "all meters")),
+    )
 
 
 def test_a_period_moved_to_the_rows_counted_within_is_changed():
