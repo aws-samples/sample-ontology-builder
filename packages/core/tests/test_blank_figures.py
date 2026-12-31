@@ -8,7 +8,15 @@ from pathlib import Path as FilePath
 import pytest
 
 from core.analysis.athena import QueryResult
-from core.query.blank_figures import BLANK_SAID, of_spec, of_sql, said, sent_back
+from core.query.blank_figures import (
+    BLANK_SAID,
+    none_sent_back,
+    of_spec,
+    of_sql,
+    rates_of_none,
+    said,
+    sent_back,
+)
 from core.query.spec import Derived, Measure, QuerySpec
 
 sys.path.insert(0, str(FilePath(__file__).parent))
@@ -54,6 +62,33 @@ def spec(*measures: Measure) -> QuerySpec:
 )
 def test_the_measures_of_a_spec_with_no_value_in_any_row(rows, measures, blank):
     assert of_spec(rows, spec(*measures)) == blank
+
+
+PER_JOB = Measure(table="yard.jobs", aggregation="sum", column="paint", divide_by="m1", label="per")
+
+
+@pytest.mark.parametrize(
+    "rows, measures, of_none",
+    [
+        # One of two rates, made of figures beside it or by a metric; in each row it has a value in.
+        ([["8", "0", "0.5", "0.0"]], [HOURS, RIGGING, share(0, 1, "a"), share(1, 0, "b")], ["b"]),
+        ([["hull", "0", "0.5"], ["sail", None, "1"]], [PER_JOB, share(0, 0, "a")], ["per"]),
+        ([["0", "0.5", "0"]], [PER_JOB, share(0, 0, "a"), share(0, 0, "b")], ["per", "b"]),
+        # A row in which it is some number; both of them 0; a rate with no value, told of as that.
+        ([["0", "0.5"], ["0.1", "0.5"]], [PER_JOB, share(0, 0, "a")], []),
+        ([["0", "0.0"]], [PER_JOB, share(0, 0, "a")], []),
+        ([[None, "0.5"]], [PER_JOB, share(0, 0, "a")], []),
+        # A rate alone, and a figure that is none: 0 is what is asked.
+        ([["8", "0"]], [HOURS, PER_JOB], []),
+        ([["0", "0.5"]], [HOURS, PER_JOB], []),
+        # No row, no figure, rows of another shape.
+        ([], [PER_JOB, share(0, 0, "a")], []),
+        ([["hull"]], [], []),
+        ([["0"]], [PER_JOB, share(0, 0, "a")], []),
+    ],
+)
+def test_a_rate_that_is_0_in_every_row_beside_one_that_is_not(rows, measures, of_none):
+    assert rates_of_none(rows, spec(*measures)) == of_none
 
 
 NOWHERE = "FILTER (WHERE paint > 1000)"
@@ -110,5 +145,6 @@ def test_what_is_said_of_them():
     told = sent_back(["rigging", "tow"])
     assert told.startswith(f"{BLANK_SAID} rigging, tow\n") and "같은 스펙을" in told
     assert "같은 SQL을" in sent_back(["rigging"], sql=True)
+    assert none_sent_back([]) == "" and "0입니다: per, b\n" in none_sent_back(["per", "b"])
     [note] = said(["rigging", "tow"])
     assert (note.code, note.params) == ("answer.blank_figure_kept", {"measures": "rigging, tow"})

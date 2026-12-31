@@ -723,6 +723,8 @@ export default {
       'The first result left out rows where one of the values added or subtracted is empty, so the question was read again.',
     retried_figure_blank:
       'One figure of the first result was empty in every row, so the question was read again.',
+    retried_rate_zero:
+      'One of the rates compared in the first result was 0 in every row, so the question was read again.',
     retried_name_unheld:
       'The first result was filtered by a value the data does not hold, so no row matched and the question was read again.',
     retried_partial:

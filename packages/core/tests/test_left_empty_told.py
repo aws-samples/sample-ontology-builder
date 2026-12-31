@@ -8,6 +8,7 @@ import sys
 from dataclasses import replace
 from datetime import date
 from pathlib import Path as FilePath
+from typing import Any
 
 import pytest
 
@@ -357,6 +358,35 @@ def test_both_are_told_in_one_turn():
     [told] = engine.told
     assert empty_items.LOST_SAID in told and blank_figures.BLANK_SAID in told
     assert codes(found) == ["answer.retried_items_empty", "answer.blank_figure_kept"]
+
+
+def rates(limit: str) -> dict[str, Any]:
+    """Of all the jobs, how many are of some paint and how many of more than `limit`."""
+
+    def jobs_of(label: str, *over: str) -> dict[str, Any]:
+        filters = [{"table": "yard.jobs", "column": "paint", "op": ">", "value": v} for v in over]
+        return {"table": "yard.jobs", "aggregation": "count", "label": label, "filters": filters}
+
+    def share(of: int, label: str) -> dict[str, Any]:
+        return {"derive": {"op": "ratio", "of": of, "other": 0}, "label": label}
+
+    counts = [jobs_of("jobs"), jobs_of("painted", "0"), jobs_of("much", limit)]
+    shares = [share(1, "painted (%)"), share(2, "much paint (%)")]
+    return cost(measures=[*counts, *shares], dimensions=[])
+
+
+def test_a_rate_of_no_row_beside_another_is_told_of_once_and_read_again():
+    engine = Writes(rates("1000"), rates("55"))
+    found = by_spec(engine)
+    assert found.status == "answered" and codes(found) == ["answer.retried_rate_zero"]
+    assert 0 < float(found.rows[0][4]) < float(found.rows[0][3])
+    [told] = engine.told
+    assert "모든 행에서 0입니다: much paint (%)\n" in told
+    # Written so again, 0 is what it is.
+    engine = Writes(rates("1000"))
+    kept = by_spec(engine)
+    assert (kept.status, len(engine.asked)) == ("answered", 2)
+    assert float(kept.rows[0][4]) == 0 and codes(kept) == ["answer.retried_rate_zero"]
 
 
 SIX = changed(jobs(kind={"values": [f"k{n}" for n in range(6)]}), BOATS)

@@ -3020,6 +3020,7 @@ def _spec_path(
                 continue
             return refused_unshown, fell_unshown
         blank = blank_figures.of_spec(rows.rows, spec) if not unavailable else []
+        of_none = blank_figures.rates_of_none(rows.rows, spec) if not unavailable else []
         left_empty = [
             *empty_items.said(state.snapshot, lost),
             *blank_figures.said(blank),
@@ -3029,10 +3030,12 @@ def _spec_path(
             found = found.model_copy(update={"notes": [*found.notes, *left_empty]})
         rendered = found.rows
         nothing = bool(rendered) and not unavailable and _all_empty(rendered, len(spec.measures))
-        told_of = (lacking, unnamed_told, blank_figures.sent_back(blank))
+        no_value = blank_figures.sent_back(blank), blank_figures.none_sent_back(of_none)
+        told_of = (lacking, unnamed_told, *no_value)
         told_empty = [t for t in told_of if t] if may_tell and (unnamed_told or not nothing) else []
         if told_empty:
-            why = "items_empty" if lacking else _NAME_UNHELD if unnamed_told else "figure_blank"
+            why = "figure_blank" if blank else "rate_zero"
+            why = "items_empty" if lacking else _NAME_UNHELD if unnamed_told else why
             again = replace(
                 state.mend(attempt, spec, "\n\n".join(told_empty), why),
                 readings=state.readings + 1,
