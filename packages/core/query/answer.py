@@ -1330,6 +1330,8 @@ def _edit_unkept(
     authored: Authored,
     spec: QuerySpec,
     question: str,
+    today: date,
+    chosen: Sequence[str] = (),
     said: Sequence[Condition | ConditionTree] = (),
 ) -> list[str]:
     """What of the spec shown before the question `spec`, written as its edit, no longer
@@ -1340,14 +1342,18 @@ def _edit_unkept(
     edit dropping every part, a question back was sent back to keep them and never asked
     (BIRD-Interact, 2026-12-06/07: 16 follow-ups over five full runs, 15 of them questions
     back, ended "records.source_required", one task's in every run). `said`: the conditions
-    it says of the whole question, read as a definition's own (HeldReading.conditions)."""
+    it says of the whole question, read as a definition's own (HeldReading.conditions). Its days
+    are compared, however each says them: the answer before is kept with its days, and a
+    follow-up that says "in May" again was told that it had dropped 1 to 31 May (2026-12-31)."""
     from core.query.held import held_in
+    from core.query.relative_days import in_days
 
     edit, edited = authored.edit, _spec_edited(authored)
     if edit is None or edited is None or authored.replayed or not spec.answerable:
         return []
     behind = {term.term for term, _ in left_behind(snapshot, edited, spec, question)}
     before = without_placed(snapshot, uncounted_rows.as_written(snapshot, edited), behind)
+    before, spec = (in_days(snapshot, s, today, question, chosen) for s in (before, spec))
     return spec_edit.unkept(before, spec, edit.changed, held_in(snapshot), said, snapshot)
 
 
@@ -1995,7 +2001,9 @@ def _spec_path(
             # A follow-up's edit of the spec shown before it that no longer holds a part of
             # it and does not list it as changed (spec_edit).
             edit_lost = (
-                _edit_unkept(state.snapshot, authored, spec, question, held.conditions)
+                _edit_unkept(
+                    state.snapshot, authored, spec, question, today, chosen, held.conditions
+                )
                 if checked
                 else []
             )

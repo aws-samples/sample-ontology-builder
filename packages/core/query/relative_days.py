@@ -990,6 +990,24 @@ def resolved(
     return spec.model_copy(update={"period": period, "period_relative": None}), said
 
 
+def in_days(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    today: date,
+    question: str,
+    chosen: Sequence[str] = (),
+) -> QuerySpec:
+    """`spec`, a follow-up's edit, with the period it says relative to now, or without its year,
+    as the days it is counted by (resolved): what says the same days is of one period, however its
+    writer said them. As it was where its days are the person's to say, or are none."""
+    if spec.period_relative is None:
+        return spec
+    try:
+        return resolved(snapshot, spec, today, question, chosen, edits=True)[0]
+    except PeriodAsked, ResolveError:
+        return spec
+
+
 def told_lengths(notes: Sequence[Note]) -> list[str]:
     """The words of the person's replies an answer's period was read from (resolved)."""
     return [
