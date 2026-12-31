@@ -460,7 +460,9 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # no counted row is of holds what a group of no row of a figure does (D6), or, asked to be
 # left empty, a value in none of its figures (one that some figure counts a row of holds what
 # D6 says in every other); a row of the table of no value in any breakdown is no thing, and a
-# group of no registered thing stays. A row of the table whose own column holds a kind the
+# group of no registered thing stays, but one of no value (or an empty text) in every breakdown
+# whose counted figures have none: it is no row, of what is made of the groups either. A row of
+# the table whose own column holds a kind the
 # breakdown leaves unlisted is no thing either; it says nothing of the counted rows.
 # Over an inner query (D20) the outer breakdown is the inner one it takes, the inner
 # conditions the question's; an inner query asked every one has a row of each, which the outer
@@ -9534,6 +9536,7 @@ def aggregated_answer(ctx: Context) -> Answer:
             for key in [k for k in keys if k[i] is None]:
                 del keys[key]
     left_empty: set[tuple] = set()  # D45: the things of no row whose figures are asked blank
+    registered_ones: set[tuple] | None = None
     if every:
         things = ctx.things
         if things is None:
@@ -9545,6 +9548,7 @@ def aggregated_answer(ctx: Context) -> Answer:
         if any(d.blank for d in spec.dimensions):
             left_empty = {thing for thing in things if thing not in keys}
         keys.update(dict.fromkeys(things, True))
+        registered_ones = set(things)
     first = (  # with no period, the calendar's first bucket: the first of the answer's rows
         min((k[t_i] for k, r in keys.items() if r and k[t_i] is not None), default=None)
         or min((k[t_i] for k in keys if k[t_i] is not None), default=None)
@@ -9647,6 +9651,15 @@ def aggregated_answer(ctx: Context) -> Answer:
         values[key] = [None] * len(resolved)
         for f in base if key not in left_empty else ():
             values[key][f.index] = overall_cell(f, key) if f.index in keeps else cell(f, key)
+    if registered_ones is not None:
+        for key in [k for k in keys if k not in registered_ones]:
+            held = [v for v in values[key] if v is not None]
+            if any(v not in (None, "") for v in key):
+                continue
+            if not held:
+                del keys[key], values[key]  # D45: no name and no figure
+            elif all(isinstance(v, Loose) and None in v.options for v in held):
+                keys[key] = False
 
     def series(at: int, key: tuple, b: date) -> Any:
         """What the figure at `at` comes to in the group's bucket `b` (D58: one computed, of

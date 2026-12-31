@@ -77,6 +77,7 @@ from core.query.asked_outputs import (
 )
 from core.query.asked_outputs import said as unshown_said
 from core.query.asked_words import asked as asked_sentence
+from core.query.cache_blocks import said_once
 from core.query.call_ended import (
     CONTEXT_FULL,
     CUT_OFF,
@@ -780,6 +781,7 @@ def write_sql(
     messages.append(
         {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
     )
+    messages = said_once(messages)
     if failed:
         sql, error = failed
         if pair := payload.get("stored_score_fields"):

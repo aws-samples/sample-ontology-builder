@@ -23,6 +23,7 @@ from core.knowledge.semantics import (
 from core.knowledge.sql import is_time, row_rules
 from core.prompts import text, without
 from core.query import kept_units
+from core.query.cache_blocks import said_once
 from core.query.call_ended import CUT_OFF, ended, stopped
 from core.query.catalog_blocks import compact_catalog_blocks
 from core.query.context import converse_within
@@ -1079,6 +1080,7 @@ def written(
         knowledge=tuple(b["text"] for b in knowledge if "text" in b),
         said=tuple(b["text"] for m in messages for b in m["content"]),
     )
+    messages = said_once(messages)
     if failed:
         spec, why = failed
         # As it wrote it: what the code placed by a document's rule is no fault of its own.

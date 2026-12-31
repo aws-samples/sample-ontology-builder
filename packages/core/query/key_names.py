@@ -16,10 +16,14 @@ is shown with none. Nothing is computed again: the figures are the path's own.
 When the path's writer recorded what the question asked to be shown (asked_outputs), a
 name goes only beside a column showing an asked thing by its key: never beside an id or
 code the person asked for as such (the audio's id asked, its maker's name asked beside
-it), nor beside a column nothing asked for.
+it), nor beside a column nothing asked for. That an id was asked as such is taken from the
+record only where the person's words say the key, by a name the knowledge has for it and not
+for the thing: "by store" recorded as its code, because a code is what the query shows, was
+answered by codes alone (2026-12-31). The plan names what it groups by whatever is recorded.
 """
 
-from collections.abc import Callable, Sequence
+import re
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 import sqlglot
@@ -27,12 +31,14 @@ from sqlglot import exp
 from sqlglot.optimizer.scope import build_scope
 
 from core.analysis.profile import ident, literal
-from core.knowledge.model import KnowledgeSnapshot
-from core.query.asked_outputs import labelled, requests_entity
+from core.knowledge.definition_structure import catalog_names
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.query.asked_outputs import AskedOutput, labelled, recorded_at, requests_entity
 from core.query.column_schema import ColumnRole, ColumnSchema, read_schema
 from core.query.notes import note
 from core.query.requested_entity import document_name_permitted
 from core.query.sql_reads import _origin
+from core.query.words import is_word_of
 
 # The keys an answer's names are read for, at most: an answer shows no more rows.
 KEYS_NAMED = 1000
@@ -117,17 +123,18 @@ def named_keys(snapshot: KnowledgeSnapshot, answer: Any, run_sql: Callable[..., 
     # From the last column back, so each name goes beside its own key.
     for index in reversed(range(len(origins))):
         origin = origins[index]
-        if beside is not None and index not in beside:
-            continue
         named = name_of(snapshot, *origin) if origin is not None else None
-        if named is not None:
-            owner = next(t for t in snapshot.tables if t.id == named[0])
-            if named[2] in owner._name_declarations and (
-                not requests_entity(outputs, answer.columns, index)
-                or not document_name_permitted(owner, named[2], answer.question, answer.columns)
-            ):
+        if origin is None or named is None or (named[0], named[2]) in shown:
+            continue
+        if beside is not None and index not in beside:
+            recorded = recorded_at(outputs, answer.columns, index)
+            if not _by_the_thing(snapshot, recorded, origin, named):
                 continue
-        if named is None or (named[0], named[2]) in shown:
+        owner = next(t for t in snapshot.tables if t.id == named[0])
+        if named[2] in owner._name_declarations and (
+            not requests_entity(outputs, answer.columns, index)
+            or not document_name_permitted(owner, named[2], answer.question, answer.columns)
+        ):
             continue
         keys = sorted({str(r[index]) for r in rows if index < len(r) and r[index] is not None})
         if not keys or len(keys) > KEYS_NAMED:
@@ -175,6 +182,42 @@ def named_keys(snapshot: KnowledgeSnapshot, answer: Any, run_sql: Callable[..., 
             "rows": rows,
             "notes": [*answer.notes, *reversed(said)],
         }
+    )
+
+
+def _called(items: Iterable[ColumnKnowledge | TableKnowledge]) -> set[str]:
+    """What the knowledge calls some columns or tables: every name, and their own as words."""
+    return {
+        name
+        for item in items
+        for name in (*catalog_names(item), " ".join(re.findall(r"[^\W_]+", item.name)))
+    }
+
+
+def _by_the_thing(
+    snapshot: KnowledgeSnapshot,
+    recorded: Sequence[AskedOutput],
+    origin: tuple[str, str],
+    named: tuple[str, str, str],
+) -> bool:
+    """Whether a key recorded as an id or code asked for itself is asked by the thing it is of:
+    the person's words for it hold no name the knowledge has for the key and not for the thing
+    ("store code"), nor are they a part of one ("code")."""
+    table, key, name = named
+    of, read = snapshot.table(table), snapshot.table(origin[0])
+    keys = [c for t, k in ((read, origin[1]), (of, key)) for c in t.columns if c.name == k]
+    thing = _called([of, *(c for c in of.columns if c.name == name)])
+
+    def within(words: str, names: Iterable[str]) -> bool:
+        return any(is_word_of(words, n) for n in names)
+
+    own = {n for n in _called(keys) if not within(n, thing)}
+    said = [o.asked.strip() for o in recorded]
+    return bool(said) and not any(
+        not words
+        or any(is_word_of(n, words) for n in own)
+        or (within(words, own) and not within(words, thing))
+        for words in said
     )
 
 

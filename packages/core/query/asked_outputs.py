@@ -37,7 +37,8 @@ says so (answer.asked_unshown) and a path with another after it passes the quest
 The steps that add columns of their own (a key's name: key_names, a code's labels:
 shown_values) add one only beside a column that shows an asked thing by its code
 (`labelled`): never beside an id or code asked as such, nor beside a column nothing
-asked for.
+asked for. A key's name goes too beside one recorded so whose words say the thing and not
+the key (key_names).
 """
 
 import json
@@ -372,6 +373,13 @@ def labelled(outputs: Sequence[AskedOutput], columns: Sequence[str]) -> set[int]
     return {at for o in outputs if not o.identifier and (at := _at(columns, o.column)) is not None}
 
 
+def recorded_at(
+    outputs: Sequence[AskedOutput], columns: Sequence[str], index: int
+) -> list[AskedOutput]:
+    """The outputs recorded as shown at this column."""
+    return [output for output in outputs if _at(columns, output.column) == index]
+
+
 def asked_at(outputs: Sequence[AskedOutput], columns: Sequence[str]) -> list[int]:
     """The positions of the columns that show what was asked, in the order it was asked. The
     others are beside them to read them by: what tells the rows apart, what a rate is of. Empty
@@ -387,7 +395,7 @@ def asked_at(outputs: Sequence[AskedOutput], columns: Sequence[str]) -> list[int
 
 def requests_entity(outputs: Sequence[AskedOutput], columns: Sequence[str], index: int) -> bool:
     """A single unambiguous output asks for the entity shown at this column."""
-    matches = [output for output in outputs if _at(columns, output.column) == index]
+    matches = recorded_at(outputs, columns, index)
     return (
         len(matches) == 1
         and bool(matches[0].asked.strip())

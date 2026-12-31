@@ -1125,7 +1125,8 @@ def _rostered(ctx: _Lowering, node: Roster) -> _Rel:
     """The figures' groups FULL OUTER JOINed with every one of the things they are by, on
     every key not distinct (same_keys), as two parts meet (_met): a thing of no group gives
     each figure what §2.3 reads there, a group of no thing registered keeps its own. A row
-    of the things of no value in any key names none."""
+    of the things of no value in any key names none; a group of no value in any key and in
+    any figure is left out, whatever is counted, ranked or cut of the rows after."""
     groups = _extended(ctx, _relation(ctx, node.input), [(PRESENT, number(1))])
     every = _part(ctx, node.every)
     mine, theirs = ctx.names("p"), ctx.names("p")
@@ -1144,8 +1145,13 @@ def _rostered(ctx: _Lowering, node: Roster) -> _Rel:
         empty = number(0) if f.adds and f.covered else exp.Null()
         value = exp.Case(ifs=[exp.If(this=absent.copy(), true=empty)], default=col(mine, f.name))
         items.append(aliased(value, f.name))
-    valued = [exp.not_(exp.Is(this=col(theirs, k), expression=exp.Null())) for k in node.on]
-    shown = exp.or_(exp.not_(absent.copy()), *valued)
+    # An empty text names nothing either: a group is shown by it as by no value.
+    named = [
+        exp.func("NULLIF", col(mine, k), string("")) if types[k] == "VARCHAR" else col(mine, k)
+        for k in node.on
+    ]
+    told = [*named, *(col(mine, f.name) for f in node.figures), *(col(theirs, k) for k in node.on)]
+    shown = exp.or_(*(exp.not_(exp.Is(this=x, expression=exp.Null())) for x in told))
     return _Rel(source.select(*items).where(shown), (*node.on, *(f.name for f in node.figures)))
 
 
