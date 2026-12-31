@@ -16,6 +16,7 @@ from sqlglot import exp
 from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.path import Path, PathAnswer, StatedPeriod
+from core.sqltree import UNREAD
 
 if TYPE_CHECKING:
     from core.query.spec import QuerySpec
@@ -282,7 +283,7 @@ def verify_population(
         raise _refuse("A required record source is outside the visible catalog")
     try:
         statements = sqlglot.parse(sql, dialect="trino")
-    except (sqlglot.errors.ParseError, sqlglot.errors.TokenError) as error:
+    except UNREAD as error:
         raise _refuse("The SQL structure could not be read") from error
     if len(statements) != 1 or statements[0] is None:
         raise _refuse("Expected one SELECT statement")

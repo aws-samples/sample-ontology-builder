@@ -52,6 +52,7 @@ from core.query.default_reading import (
 from core.query.default_reading import meanings as default_meanings
 from core.query.notes import Note, note
 from core.query.spec import Clarification, Option, OutsideAsk, QuerySpec
+from core.sqltree import UNREAD
 
 # Why an answer was asked back instead (its fall-through's kind).
 OUTSIDE = "scope.default_filter_outside"
@@ -145,7 +146,7 @@ def read_values(sql: str) -> set[str]:
     """The text values SQL compares a column with (=, IN, LIKE without its %)."""
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return set()
     return {
         literal.this.strip("%")
@@ -300,7 +301,7 @@ def sql_lookup(snapshot: KnowledgeSnapshot, sql: str, tables: set[str], question
         columns[name.lower()] = columns.get(name.lower(), False) or identifier
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return ""
     for predicate in tree.find_all(exp.EQ, exp.In, exp.Like, exp.ILike):
         read = [c.name.lower() for c in predicate.find_all(exp.Column) if c.name.lower() in columns]
@@ -320,7 +321,7 @@ def moved_sql(sql: str, old: str, new: str) -> str | None:
         return None
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return None
     database, name = new.split(".", 1)
     moved = False
@@ -336,7 +337,7 @@ def one_figure(sql: str) -> bool:
     """Whether `sql` returns one row of figures: a SELECT aggregating with no GROUP BY."""
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return False
     if not isinstance(tree, exp.Select) or tree.args.get("group") is not None:
         return False

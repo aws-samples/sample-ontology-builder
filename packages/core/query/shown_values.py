@@ -16,6 +16,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.query.asked_words import READER
 from core.query.column_schema import ColumnRole, ColumnSchema, read_schema
 from core.query.notes import Note, note
+from core.sqltree import UNREAD
 
 # What a group of no value is shown as (group.no_value says it; the screen localises).
 NO_VALUE = "(값 없음)"
@@ -101,7 +102,7 @@ def _groups(sql: str, snapshot: KnowledgeSnapshot) -> dict[int, tuple[str, str] 
     the SQL is not one grouped SELECT."""
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return {}
     if not isinstance(tree, exp.Select) or not tree.args.get("group"):
         return {}

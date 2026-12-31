@@ -4,10 +4,11 @@ import re
 
 import sqlglot
 from sqlglot import exp
-from sqlglot.errors import OptimizeError, ParseError
+from sqlglot.errors import OptimizeError
 from sqlglot.optimizer.scope import Scope, build_scope
 
 from core.knowledge.model import KnowledgeSnapshot
+from core.sqltree import UNREAD
 
 _REQUEST = re.compile(r"\bIDs?\b.*\b(?:as|into) a single comma-separated string[.!?]?\s*$", re.I)
 _CHAR = re.compile(r"char(?:acter)?\(\d+\)", re.I)
@@ -84,5 +85,5 @@ def displayed(sql: str, question: str, snapshot: KnowledgeSnapshot) -> str:
         )
         join.set("expression", exp.Literal.string(", "))
         return tree.sql("trino")
-    except ParseError, OptimizeError:
+    except (*UNREAD, OptimizeError):
         return sql

@@ -21,6 +21,7 @@ from sqlglot.errors import SqlglotError
 
 from core.analysis.athena import QueryResult
 from core.query.exact_numbers import at_double_digits, double_digits
+from core.sqltree import UNREAD
 
 # Hyphenated only: an 8-digit number is more often an amount than a date.
 _DAY = re.compile(r"(\d{4})-(\d{2})-(\d{2})(?:[ T]00:00:00(?:\.0+)?)?")
@@ -85,7 +86,7 @@ def read_only_tables(sql: str) -> set[str]:
     """Tables a gold query reads (database.table); refuses anything but one SELECT."""
     try:
         statements = sqlglot.parse(sql, dialect="trino")
-    except sqlglot.errors.ParseError as error:
+    except UNREAD as error:
         raise NotReadOnly(f"unparsable: {error}") from error
     if len(statements) != 1 or not isinstance(statements[0], exp.Query):
         raise NotReadOnly("a gold query must be exactly one SELECT")

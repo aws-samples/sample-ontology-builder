@@ -71,6 +71,7 @@ from core.query.counted_days import counted_by, day_written, days_kept_by
 from core.query.given_numbers import Reader
 from core.query.notes import Note, note
 from core.query.spec import QuerySpec
+from core.sqltree import UNREAD
 
 # A number as a definition or a SQL writes it: digits, a decimal part, thousands grouped by
 # commas ("1,000"), never part of a word or a name (t0, m2, x2). Its sign is not read: a
@@ -991,7 +992,7 @@ def _tokens(sql: str) -> tuple[tuple[str, str], ...]:
 def _read(sql: str) -> _Read:
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         quoted_texts = frozenset(t.replace("''", "'") for t in _SQL_TEXT.findall(sql))
         return _Read(frozenset(numbers(sql)), quoted_texts, frozenset(), frozenset())
     found: set[float] = set()

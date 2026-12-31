@@ -51,7 +51,7 @@ from core.query.row_values import (
 )
 from core.query.sql_reads import Condition, Range, conditions_of, joins_of, ranges_of
 from core.query.withheld_defaults import withheld
-from core.sqltree import made_by_with
+from core.sqltree import UNREAD, made_by_with
 
 # Statements that change something, wherever they appear in the tree.
 _WRITES = (
@@ -159,7 +159,7 @@ DOCUMENT_LINKS = "document-links"
 def _parse(sql: str) -> exp.Query:
     try:
         statements = [s for s in sqlglot.parse(sql, dialect="trino") if s is not None]
-    except sqlglot.errors.ParseError as error:
+    except UNREAD as error:
         raise Refused(f"SQL을 해석하지 못했습니다: {error}") from error
     if len(statements) != 1:
         raise Refused("SQL은 한 문장이어야 합니다.")

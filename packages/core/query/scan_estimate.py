@@ -24,7 +24,7 @@ from sqlglot import exp
 
 from core.knowledge.days import day_of, earliest_day, newest_day
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from core.sqltree import DIALECT
+from core.sqltree import DIALECT, UNREAD
 
 # The bytes a question's query may scan: the answer path refuses a query whose estimate is
 # surely more before it runs, and Athena stops one scanning more while it runs
@@ -279,7 +279,7 @@ def estimate(snapshot: KnowledgeSnapshot, sql: str) -> Estimate:
     by_name = {(t.database.lower(), t.name.lower()): t for t in snapshot.tables}
     try:
         tree = sqlglot.parse_one(sql, dialect=DIALECT)
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return Estimate((), unparsed=True)
     found = []
     for t in tree.find_all(exp.Table):
@@ -329,7 +329,7 @@ def upper_bound(snapshot: KnowledgeSnapshot, sql: str) -> int | None:
     by_name = {(t.database.lower(), t.name.lower()): t for t in snapshot.tables}
     try:
         tree = sqlglot.parse_one(sql, dialect=DIALECT)
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return None
     named = {c.alias_or_name for c in tree.find_all(exp.CTE)}
     total = 0

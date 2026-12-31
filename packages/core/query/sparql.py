@@ -78,6 +78,7 @@ from core.query.said import SAID_FIELD, Said
 from core.query.tooluse import decoded
 from core.query.trim import TRIM_ORDER, Fitted, fit
 from core.query.untold_values import Given, given
+from core.sqltree import UNREAD
 from core.stopping import answered_after
 from core.untrusted import BLOCK
 
@@ -980,7 +981,7 @@ def dropped_projection(sparql: str, sql: str) -> bool:
     projected = _algebra(sparql).get("PV") or []
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return False
     if not isinstance(tree, exp.Select) or any(isinstance(e, exp.Star) for e in tree.expressions):
         return False

@@ -14,6 +14,8 @@ from sqlglot import exp
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
+from core.sqltree import UNREAD
+
 _COMPARED = (exp.GT, exp.GTE, exp.LT, exp.LTE, exp.EQ, exp.Between)
 
 
@@ -109,7 +111,7 @@ def period_columns(
         if tables:
             tree = _qualified(tree, tables)
         scopes = traverse_scope(tree)
-    except sqlglot.errors.ParseError, sqlglot.errors.OptimizeError:
+    except (*UNREAD, sqlglot.errors.OptimizeError):
         return set()
     days = {start, end, end + timedelta(days=1)} if end < date.max else {start, end}
     found: set[tuple[str, str]] = set()

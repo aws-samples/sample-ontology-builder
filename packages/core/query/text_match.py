@@ -8,6 +8,7 @@ import sqlglot
 from sqlglot import exp
 
 from core.query.words import by_pattern, contained_term, word_pattern
+from core.sqltree import UNREAD
 
 
 def _bare(node: exp.Expr) -> exp.Expr:
@@ -56,7 +57,7 @@ def insensitive_like(sql: str) -> str:
     as it was when it does not parse or holds none."""
     try:
         tree = sqlglot.parse_one(sql, read="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return sql
     changed = False
     for node in list(tree.find_all(exp.Like, exp.StrPosition)):

@@ -48,6 +48,7 @@ from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
 from core.query.asked_outputs import AskedOutput
 from core.query.spec import InnerQuery, QuerySpec
 from core.query.told_parts import Told, Unheld, column_names_read, in_hand
+from core.sqltree import UNREAD
 
 # Tokens of the figure's word the question says, at least (all of a shorter form's).
 _SHARED = 2
@@ -149,7 +150,7 @@ def _direct_attributes(
         return set()
     try:
         root = sqlglot.parse_one(sql, read="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return set()
     scope = build_scope(root)
     if not isinstance(root, exp.Select) or scope is None:
@@ -430,7 +431,7 @@ def _units(sql: str, column: str) -> list[set[str]]:
     reading it alone ({column}) shows the stored value, no term of a formula."""
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return []
     found = []
     for node in tree.find_all(exp.Column):
@@ -448,7 +449,7 @@ def _containers(sql: str) -> set[str]:
     names casefolded: what holds the values it reads, no value itself."""
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return set()
     whole: set[str] = set()
     fields: set[str] = set()
