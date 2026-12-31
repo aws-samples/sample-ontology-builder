@@ -9,6 +9,7 @@ import pytest
 
 from application.questions import agent_loop
 from application.questions.agent_loop import ModelReply
+from application.questions.agent_models import AgentLimits
 from core.analysis.athena import QueryResult
 from packages.apps.answerer.tests.test_agent import (
     SALES,
@@ -100,6 +101,25 @@ def test_the_words_shown_are_the_right_ones_and_the_wrong_ones_never_are(answere
     assert [t["toolSpec"]["name"] for t in review["tools"]] == ["record_sentences"]
     (message,) = review["messages"]
     assert WRONG in message["content"][0]["text"] and '"highest_row": "U12"' in str(message)
+
+
+def test_an_answer_written_by_the_last_call_of_a_turn_is_asked_about_once_all_the_same(
+    app, client, as_user, connected, by_user, enabled, monkeypatch
+):
+    """Left out unasked, the right lines of an answer went with the doubted ones and it said
+    "all nine" of five (2026-12-31)."""
+    monkeypatch.setattr(enabled, "limits", AgentLimits(model_calls=2))
+    receipt = create(client, as_user, connected, question="사용자별 결제 건수")
+    model = Model(
+        tool("ask", {"question": "사용자별 결제 건수"}),
+        ModelReply([{"text": f"사용자는 6명입니다.\n\n- {WRONG}"}]),
+        mended(RIGHT),
+    )
+    run(app, model, connected, receipt["turn"]["id"])
+    turn = enabled.get(connected, receipt["turn"]["id"], "alice")
+    assert turn.status == "completed", turn.error
+    assert (turn.model_calls, len(model.requests)) == (3, 3)
+    assert turn.text == f"사용자는 6명입니다.\n\n- {RIGHT}"
 
 
 def test_a_wrong_sentence_is_not_seen_while_it_is_written_and_the_rest_is(
