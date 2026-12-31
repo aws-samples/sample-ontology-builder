@@ -22,39 +22,31 @@ def turn(question="How do I register a reseller?", read=("policy",)):
 
 
 class Client:
-    def __init__(self, status="missing", refs=None, items=None):
+    """Reviews an answer: every request of `items` is asked, and those it completes are said
+    nothing more of."""
+
+    def __init__(self, refs=None, items=None):
         self.calls = []
-        self.status = status
-        self.refs = ["policy"] if refs is None else refs
-        self.items = items
+        self.items = items or [
+            {
+                "asked": "register a reseller",
+                "requested": "Register the reseller",
+                "kind": "procedure",
+                "status": "missing",
+                "references": ["policy"] if refs is None else refs,
+                "reason": "Uploading a device is a different action.",
+            }
+        ]
 
     def converse(self, **request):
         self.calls.append(request)
+        found = {
+            "asked": [item["asked"] for item in self.items],
+            "open": [item for item in self.items if item["status"] != "complete"],
+        }
         return {
             "usage": {"inputTokens": 10, "outputTokens": 10},
-            "output": {
-                "message": {
-                    "content": [
-                        {
-                            "toolUse": {
-                                "input": {
-                                    "requirements": self.items
-                                    or [
-                                        {
-                                            "asked": "register a reseller",
-                                            "requested": "Register the reseller",
-                                            "kind": "procedure",
-                                            "status": self.status,
-                                            "references": self.refs,
-                                            "reason": "Uploading a device is a different action.",
-                                        }
-                                    ]
-                                }
-                            }
-                        }
-                    ]
-                }
-            },
+            "output": {"message": {"content": [{"toolUse": {"input": found}}]}},
         }
 
 
@@ -169,18 +161,14 @@ def test_a_failed_second_request_is_still_unfinished_without_a_created_question_
     assert needed(asked)
 
 
-def test_related_procedures_are_not_complete_and_uncited_claims_remain_unverified():
+def test_related_procedures_are_not_complete_and_an_unknown_reference_is_refused():
     client = Client()
     result = review_coverage(client, "model", turn(), metered=False)
     assert result["state"] == "partial"
     assert "ORIGINAL question" in str(client.calls[0]["system"])
     assert "gold" not in client.calls[0]["messages"][0]["content"][0]["text"]
-    assert (
-        review_coverage(Client("complete", []), "model", turn(), metered=False)["state"]
-        == "unverified"
-    )
     with pytest.raises(ValueError, match="unknown reference"):
-        review_coverage(Client("complete", ["not-read"]), "model", turn(), metered=False)
+        review_coverage(Client(["not-read"]), "model", turn(), metered=False)
 
 
 def item(asked, status, requested=None):
@@ -214,6 +202,55 @@ def test_only_the_persons_requests_are_covered_never_the_answers_own_caveats():
     invented = Client(items=[caveat])
     assert "state" not in review_coverage(invented, "model", asked, metered=False)
     assert "never requirements" in str(client.calls[0]["system"])
+
+
+def test_a_request_the_answer_completes_is_said_by_its_words_alone():
+    """Each request took a hundred tokens, complete or not: a question of ten was cut off at
+    the review's limit each time, and its answer ended without what it lacked."""
+    requests = ["the count", "its share", "the reason", "the source"]
+    asked = turn("Give me " + ", ".join(requests) + ".")
+    client = Client(
+        items=[*(item(words, "complete") for words in requests[:3]), item("the source", "missing")]
+    )
+    result = review_coverage(client, "model", asked, metered=False)
+    assert result["state"] == "partial"
+    assert [(r["asked"], r["status"]) for r in result["requirements"]] == [
+        ("the source", "missing"),
+        ("the count", "complete"),
+        ("its share", "complete"),
+        ("the reason", "complete"),
+    ]
+    whole = Client(items=[item(words, "complete") for words in requests])
+    assert review_coverage(whole, "model", asked, metered=False)["state"] == "complete"
+    unsure = Client(items=[item("the count", "uncertain")])
+    assert review_coverage(unsure, "model", asked, metered=False)["state"] == "unverified"
+
+
+def test_the_answer_is_no_evidence_of_itself():
+    """What the final call returned is the answer again: a part taken out of it since was
+    read there, and said to be answered."""
+    import json
+
+    asked = finished(turn("Give me the count and the reason."), False, "compose_answer")
+    asked.calls.append(_asked("q-count", {"status": "answered"}))
+    asked.text = "12 were sold."
+
+    def returned(call, text):
+        content = [{"text": untrusted({"message": text})}]
+        return {
+            "role": "user",
+            "content": [{"toolResult": {"toolUseId": call, "content": content}}],
+        }
+
+    asked.messages = [
+        returned("q-count", "sold: 12"),
+        returned("compose_answer", "12 were sold. They were cheap."),
+    ]
+    client = Client(items=[item("the reason", "missing")])
+    review_coverage(client, "model", asked, metered=False)
+    sent = json.loads(client.calls[0]["messages"][0]["content"][0]["text"])
+    assert ["sold: 12" in read["result"] for read in sent["evidence"]] == [True]
+    assert "cheap" not in json.dumps(sent)
 
 
 def test_a_reply_to_an_ask_back_is_the_persons_words_too():

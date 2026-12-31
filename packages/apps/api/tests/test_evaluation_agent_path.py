@@ -187,18 +187,7 @@ def test_a_case_needing_a_document_is_answered_from_its_evidence(
         app.state.evaluation_model_client(),
         tool("get_document_evidence", {"document_id": document.id, "segment_index": 0}),
         text("The license comes first: it must be issued before enrollment."),
-        coverage={
-            "requirements": [
-                {
-                    "asked": "the precondition for enrollment",
-                    "requested": "Enrollment prerequisite",
-                    "kind": "procedure",
-                    "status": "complete",
-                    "references": [document.id],
-                    "reason": "The cited policy requires a license first.",
-                }
-            ]
-        },
+        coverage={"asked": ["the precondition for enrollment"], "open": []},
     )
     app.state.evaluation_model_client = lambda: routed
     run = start(
@@ -447,18 +436,7 @@ def test_the_evaluation_worker_answers_an_agent_path_run_with_its_agent(
         app.state.evaluation_model_client(),
         tool("get_document_evidence", {"document_id": document.id, "segment_index": 0}),
         text("The license comes first."),
-        coverage={
-            "requirements": [
-                {
-                    "asked": "the precondition for enrollment",
-                    "requested": "Enrollment prerequisite",
-                    "kind": "procedure",
-                    "status": "complete",
-                    "references": [document.id],
-                    "reason": "The cited policy requires a license first.",
-                }
-            ]
-        },
+        coverage={"asked": ["the precondition for enrollment"], "open": []},
     )
     app.state.evaluation_model_client = lambda: routed
     app.state.evaluation_start = lambda *_: None
