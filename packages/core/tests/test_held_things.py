@@ -459,6 +459,7 @@ def test_one_computed_of_it_stands_beside_it_and_no_other_figure_does():
     [
         (asked(of(MEAN_HOURS, label="x", when_missing="unknown")), "measures[0].when_missing"),
         (asked(of(MEAN_HOURS, label="x", period_shift="previous")), "measures[0].period_shift"),
+        (asked(of(MEAN_HOURS, label="x", opening=True)), "measures[0].opening"),
         (asked(of(MEAN_HOURS, label="x"), filters=[{"any_of": [NORTH, STRONG]}]), "filters[0]"),
         (asked(of(MEAN_HOURS, label="x"), filters=[NORTH, of(SMALL)]), "filters[1]"),
         (asked(of(MEAN_HOURS, label="x"), dimensions=[BY_MONTH | {"fill": True}]), "dimensions[0]"),

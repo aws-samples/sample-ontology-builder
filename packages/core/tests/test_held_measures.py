@@ -710,6 +710,12 @@ def test_the_writer_is_told_which_reference_and_which_fields():
         "그 계산을 쓰세요. 셀 행을 좁히는 filters·rows_in·used_terms·excluded_terms·window·"
         "period_shift는 id와 함께 써도 됩니다."
     )
+    # And where one stands, of an id that is no definition's.
+    unknown = TOH.model_copy(update={"id": "document.nowhere"})
+    assert (
+        " measures는 측정값(measures)의 자리에 그 id와 label을 쓰고, 그 계산이 셀 행을 좁힐 때만 "
+        "filters·rows_in·used_terms·excluded_terms·window·period_shift를 함께 쓰세요."
+    ) in placed(of_all(told(unknown, "x")), HELD).repair(HELD)
 
 
 def test_what_the_definition_says_already_may_be_written_again():
