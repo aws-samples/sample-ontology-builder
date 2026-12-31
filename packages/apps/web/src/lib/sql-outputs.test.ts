@@ -48,6 +48,16 @@ test.each<[string, string, ReturnType<typeof sqlOutputs>]>([
     [stored('orders', 'paid'), null, null, COUNTED, COUNTED],
   ],
   [
+    'a query that stands for one value is what its one column is',
+    `WITH kept AS (SELECT COALESCE(SUM(b.trips), 0) AS n FROM best b),
+       whole AS (SELECT (SELECT COUNT(*) FROM trips) AS n, (SELECT MAX(id) FROM trips) AS latest)
+     SELECT w.n - k.n AS dropped, w.latest, (SELECT n FROM kept) AS again,
+       COALESCE((SELECT SUM(paid) FROM trips), 0) AS paid, (SELECT o.id) AS own,
+       (SELECT id, paid FROM trips) AS two, (SELECT * FROM trips) AS every, (SELECT 1) AS one
+     FROM kept k CROSS JOIN whole w CROSS JOIN trips o`,
+    [COUNTED, stored('trips', 'id'), COUNTED, COUNTED, null, null, null, null],
+  ],
+  [
     'words between quotes and in comments are not the query',
     `SELECT '(, from' AS note, -- ) from nowhere
        COUNT(*) /* , AVG(x) */ AS "a, b" FROM orders`,

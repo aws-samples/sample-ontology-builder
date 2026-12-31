@@ -9,7 +9,8 @@ export type SqlOutput = 'amount' | { table: string; column: string } | null;
 /** A word or a sign, or all that stands between two parentheses. */
 type Part = string | Part[];
 type Source = { alias: string; table?: string; query?: Query | null };
-type Query = { items: { name: string; parts: Part[] }[]; sources: Source[] };
+type Query = { items: { name: string; parts: Part[] }[]; sources: Source[]; named: Named };
+/** The queries a name stands for where one is read (WITH). */
 type Named = ReadonlyMap<string, Query | null>;
 /** `number`: one written in the SQL, which says nothing of what it stands beside. */
 type Said = SqlOutput | 'number';
@@ -133,16 +134,20 @@ function queryOf(all: Part[], outer: Named): Query | null {
   if (parts.length === 1 && Array.isArray(parts[0])) return queryOf(parts[0], named);
   if (word(parts[0]) !== 'select' || parts.some((part) => UNIONS.has(word(part)))) return null;
   const from = parts.findIndex((part) => word(part) === 'from');
-  if (from < 0) return null;
-  const items = listed(parts.slice(word(parts[1]) === 'distinct' ? 2 : 1, from));
+  const ahead = (some: Part[]) => {
+    const end = some.findIndex((part) => CLAUSES.has(word(part)));
+    return end < 0 ? some : some.slice(0, end);
+  };
+  // One that reads no table gives what is written in it: "SELECT (SELECT count(*) FROM t) AS n".
+  const given = from < 0 ? ahead(parts) : parts.slice(0, from);
+  const items = listed(given.slice(word(parts[1]) === 'distinct' ? 2 : 1));
   // "q.* AS (n, code)" names columns it does not list.
   if (items.some((item) => word(item.at(-2)) === 'as' && Array.isArray(item.at(-1)))) return null;
-  const rest = parts.slice(from + 1);
-  const end = rest.findIndex((part) => CLAUSES.has(word(part)));
   return {
+    named,
     items: items.map(itemOf),
     sources: split(
-      end < 0 ? rest : rest.slice(0, end),
+      from < 0 ? [] : ahead(parts.slice(from + 1)),
       (part) => part === ',' || JOINS.has(word(part)),
     ).map((one) => {
       const on = one.findIndex((part) => ['on', 'using'].includes(word(part)));
@@ -208,6 +213,11 @@ function outputOf(query: Query, all: Part[], depth: number): Said {
   }
   const [head, second, third] = sides[0] ?? [];
   if (second === undefined) {
+    if (Array.isArray(head) && ['select', 'with'].includes(word(head[0]))) {
+      // A query that stands for its one value, and reads the names given before it.
+      const inner = queryOf(head, query.named);
+      return inner?.items.length === 1 ? outputOf(inner, inner.items[0].parts, depth + 1) : null;
+    }
     if (Array.isArray(head)) return read(head);
     if (/^\d/.test(word(head)) || word(head) === 'null') return 'number';
     return isName(head) ? columnOf(query, nameOf(head), null, depth) : null;
