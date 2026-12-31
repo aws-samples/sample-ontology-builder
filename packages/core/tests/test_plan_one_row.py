@@ -924,6 +924,8 @@ def test_what_things_are_graded_by_one_row_of_each_counts_each_once(spec, of_eac
             graded({"good": [LAST, OK], "bad": [one(LOANS, "no", by="nights"), OFF]}),
             [("good", 1), ("bad", 2), (None, 2)],
         ),
+        # Any row of a number is as good as another, and its label is that row's: the least key's.
+        (graded({"one": [one(LOANS, "no")]}), [("one", 3), (None, 3)]),
         # Of a number and its state: each has two last rows, one of either.
         (
             graded({"good": [one(LOANS, "no", "state", by="version"), OK]}),
