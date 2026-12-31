@@ -85,6 +85,8 @@ def test_a_property_with_a_default_is_required_in_the_order_named():
         # (core.query.restricting_words; 2026-12-05).
         "restricting",
         "sparql",
+        # What the reader calls each column of it, once it is written (core.query.headings).
+        "headings",
         "undefined",
         "time_axis",
         # What the reason claims, quoted (core/query/said.py): last, after the verdict.
