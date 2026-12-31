@@ -614,6 +614,16 @@ def test_a_figure_moved_from_a_period_said_without_its_year_holds_the_one_it_is_
     assert (found.rows, len(given), _refused(found)) == ([], 2, ["period.unheld"])
 
 
+def test_the_day_a_period_opens_with_is_held_by_the_figure_of_it():
+    """Written as what April opened with, the last day of March is in no date it writes."""
+    april, day = "April 2026", "March 31, 2026"
+    asked = f"How many requests came in {april}, and on {day}?"
+    for first, lost in (({"opening": True}, ()), ({}, (day,)), ({"period_shift": "previous"}, ())):
+        counted = [_count(), _count("at first", **first)]
+        spec = _spec(_period(APRIL, april), april, day, measures=counted)
+        assert unheld(DESK, asked, QuerySpec.model_validate(spec)).periods == lost, first
+
+
 @pytest.mark.parametrize("march", ["2025년 3월", "March 2025", "2025年3月"], ids=IN_THREE)
 def test_a_month_of_a_year_is_not_the_one_code_finds_in_another(march):
     """Written without the year it is said with, a period is of the latest March: its writer is

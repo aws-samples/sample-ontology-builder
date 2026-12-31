@@ -65,6 +65,7 @@ def test_the_measures_of_a_spec_with_no_value_in_any_row(rows, measures, blank):
 
 
 PER_JOB = Measure(table="yard.jobs", aggregation="sum", column="paint", divide_by="m1", label="per")
+LEFT = Measure(derive=Derived(op="difference", of=0, other=0), label="left")
 
 
 @pytest.mark.parametrize(
@@ -81,10 +82,12 @@ PER_JOB = Measure(table="yard.jobs", aggregation="sum", column="paint", divide_b
         # A rate alone, and a figure that is none: 0 is what is asked.
         ([["8", "0"]], [HOURS, PER_JOB], []),
         ([["0", "0.5"]], [HOURS, PER_JOB], []),
+        ([["5", "0", "0.5"]], [HOURS, LEFT, share(0, 1, "a")], []),
         # No row, no figure, rows of another shape.
         ([], [PER_JOB, share(0, 0, "a")], []),
         ([["hull"]], [], []),
         ([["0"]], [PER_JOB, share(0, 0, "a")], []),
+        ([["0", "0.5"], ["0"]], [PER_JOB, share(0, 0, "a")], []),
     ],
 )
 def test_a_rate_that_is_0_in_every_row_beside_one_that_is_not(rows, measures, of_none):

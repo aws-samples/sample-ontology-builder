@@ -57,7 +57,15 @@ SHARE = MetricKnowledge(
     id="metric_share", name="share", label="Share kept", table=PARCELS.id, aggregation="count",
     target_column=None, time_column="came", divide_by=KEPT.id,
 )  # fmt: skip
-KNOWN = snapshot([PARCELS, HUBS], [join("d.parcels", "d.hubs", ("hub_id", "hub"))], [KEPT, SHARE])
+STATES_SEEN = MetricKnowledge(
+    id="metric_states", name="states", label="States seen", table=PARCELS.id,
+    aggregation="count_distinct", target_column="state", time_column="came",
+)  # fmt: skip
+KNOWN = snapshot(
+    [PARCELS, HUBS],
+    [join("d.parcels", "d.hubs", ("hub_id", "hub"))],
+    [KEPT, SHARE, STATES_SEEN],
+)
 ROWS = {
     PARCELS.id: [
         ("1", "OK", "OWN", "High", "a", "2026-05-01", None, None, 3),
@@ -124,6 +132,7 @@ def test_a_second_reading_is_not_told_of_it():
         spec({**COUNT, "aggregation": "count_distinct", "column": "state"}),
         # By what its metric is defined to count, or what that one is divided by.
         spec({"metric": KEPT.id, "label": "Kept"}),
+        spec({"metric": STATES_SEEN.id, "label": "States"}),
         spec({"metric": SHARE.id, "label": "Share"}),
         spec({**COUNT, "divide_by": KEPT.id}),
         # By the inner question's rows.
@@ -168,6 +177,9 @@ def test_what_is_no_code_of_a_table_it_reads_is_not_told_of(reason):
     [
         {"used_terms": ["RT"]},
         {"chat": "RT"},
+        {"said": [{"kind": "not_filtered", "value": "RT", "quote": "no condition does it"}]},
+        {"clarify": {"term": "RT", "question": "Which parcels are these?"}},
+        {"parts": ["RT"]},
         {"assumed_terms": [{"term": "RT", "meaning": "sent back", "refers": [STATE]}]},
         {"period": {"start": "2026-05-01", "end": "2026-05-31", "quote": "May 2026"}},
     ],

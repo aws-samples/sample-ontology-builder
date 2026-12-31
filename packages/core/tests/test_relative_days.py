@@ -19,6 +19,7 @@ from core.query.path import PathAnswer, StatedPeriod
 from core.query.plan.periods import relative_days
 from core.query.previous_answer import PreviousAnswer, following
 from core.query.relative_days import (
+    _months_alone,
     as_carried,
     as_named,
     carried,
@@ -792,6 +793,13 @@ def test_every_period_a_spec_counts_by_is_held():
         (None, None, False),
     ):
         assert days_not_stated(asked, _averaged(within, period=own)) is sent, (own, within)
+    # One of no number is held by a figure of the rows within that is counted in it.
+    listed = [Stated(kind="period", quote="그 전달")]
+    against = _averaged(said, stated=listed)
+    assert days_not_stated("2026년 6월과 그 전달의 국가 평균 매출", against)
+    before = against.over.measures[0].model_copy(update={"period_shift": "previous"})
+    against.over.measures.append(before)
+    assert not days_not_stated("2026년 6월과 그 전달의 국가 평균 매출", against)
     # A period said relative to now is its kind, which code finds: nothing of it is held here.
     relative = _averaged(unsaid, period_relative=rel("last_month"))
     assert not days_not_stated(asked, relative)
@@ -1526,7 +1534,19 @@ def test_ranges_that_map_onto_no_week_pair_keep_the_spec_as_written():
         ("2026-09-24", "2026-09-30"), ("2026-09-17", "2026-09-23"), ("2026-09-10", "2026-09-16")
     )
     two = _weekly(("2026-09-24", "2026-09-30"), ("2026-09-17", "2026-09-23"), before=False)
+
+    def also(place: int, **moved) -> QuerySpec:
+        """Two weeks of two figures, the one at `place` counted in a period moved so too."""
+        spec = _weekly(("2026-09-24", "2026-09-30"), ("2026-09-17", "2026-09-23"))
+        measures = [m.model_copy(update=moved if i == place else {})
+                    for i, m in enumerate(spec.measures)]  # fmt: skip
+        return spec.model_copy(update={"measures": measures})
+
     for spec, asked in (
+        # The day a week opens with, or a year before: no week of the pair is its period.
+        (also(0, opening=True), "9월 마지막 주와 그 전주 매출"),
+        (also(1, opening=True), "9월 마지막 주와 그 전주 매출"),
+        (also(1, period_shift="year_ago"), "9월 마지막 주와 그 전주 매출"),
         (three, "9월 마지막 주와 그 전주 매출"),  # three weeks: two to move them onto
         (two, "9월 마지막 주 매출"),  # two weeks, the week before not said
         (
@@ -1537,6 +1557,13 @@ def test_ranges_that_map_onto_no_week_pair_keep_the_spec_as_written():
         read, said = resolved(SNAPSHOT, spec, D(2026, 10, 8), asked)
         # The writer's own ranges as it wrote them: the week is never laid over them.
         assert read == spec.model_copy(update={"period_relative": None}) and said == [], asked
+    # Said to be of the week before beside the days of it: once is enough.
+    for place, shift in ((1, "previous"), (0, None), (0, "year_ago")):
+        spec = also(place, period_shift=shift)
+        read, _ = resolved(SNAPSHOT, spec, D(2026, 10, 8), "9월 마지막 주와 그 전주 매출")
+        assert [m.filters for m in read.measures] == [[], []]
+        first = shift if place == 0 else None
+        assert [m.period_shift for m in read.measures] == [first, "previous"]
 
 
 def test_a_later_path_is_told_a_month_s_last_week_and_the_week_before():
@@ -2132,7 +2159,7 @@ def named_months(first: int, last: int | None = None) -> RelativePeriod:
 
 
 Q1, Q2 = (D(2026, 1, 1), D(2026, 3, 31)), (D(2026, 4, 1), D(2026, 6, 30))
-MAY_JUNE = (D(2026, 5, 1), D(2026, 6, 30))
+Q4, MAY_JUNE = (D(2025, 10, 1), D(2025, 12, 31)), (D(2026, 5, 1), D(2026, 6, 30))
 
 
 def _of_months(days: tuple[date, date], quote: str | None, listed: list[str]) -> QuerySpec:
@@ -2151,6 +2178,8 @@ def _of_months(days: tuple[date, date], quote: str | None, listed: list[str]) ->
         # A quarter of the year.
         (Q1, "the first quarter", [], "In the first quarter?", (1, 3)),
         (Q2, "Q2", ["Q2"], "Sales in Q2", (4, 6)),
+        (Q2, "the second quarter", [], "Sales in the second quarter", (4, 6)),
+        (Q4, "the fourth quarter", [], "Sales in the fourth quarter", (10, 12)),
         (Q1, "1분기", [], "1분기 국가별 매출", (1, 3)),
         (Q1, "第1四半期", [], "第1四半期の国別売上", (1, 3)),
         # Beside a month in it, which is a figure's own to hold (period_coverage).
@@ -2185,6 +2214,42 @@ def test_months_side_by_side_and_a_quarter_are_read_so_too(days, quote, listed, 
 def test_days_of_other_months_than_are_said_are_sent_back_as_before(days, quote, listed, question):
     spec = _of_months(days, quote, listed)
     assert as_named(SNAPSHOT, question, spec, D(2026, 7, 29)) == spec
+
+
+@pytest.mark.parametrize(
+    ("words", "months"),
+    [
+        ("first quarter", {1, 2, 3}),
+        ("In the second quarter", {4, 5, 6}),
+        ("the THIRD quarter", {7, 8, 9}),
+        (" Q3 ", {7, 8, 9}),
+        ("fourth quarter", {10, 11, 12}),
+        ("during May", {5}),
+        # Of more than its months, or of no quarter of a year.
+        ("the first quarter of sales", set()),
+        ("Q2 target", set()),
+        ("the fifth quarter", set()),
+        ("the first week of May", set()),
+        ("", set()),
+    ],
+)
+def test_the_months_some_words_are_and_say_nothing_else_of(words, months):
+    assert _months_alone(words) == months
+
+
+def test_days_of_two_periods_or_of_none_are_read_as_no_month():
+    question = "What does a country sell on average in June?"
+    june, may = Period(**IN_JUNE), _of(MAY, "May")
+    for spec in (
+        by_country(),
+        _averaged(june, period=may),
+        # Named already: its days are said once by said_once, or are its writer's to take away.
+        _averaged(june, period_relative=named_months(6)),
+    ):
+        assert as_named(SNAPSHOT, question, spec, D(2026, 7, 29)) == spec
+    # Of the inner query's rows alone they are that month, and are left there no more.
+    read = as_named(SNAPSHOT, question, _averaged(june), D(2026, 7, 29))
+    assert read == _averaged(None, period_relative=named_months(6))
 
 
 def test_a_quarter_of_a_calendar_the_data_defines_is_that_definition_s():
@@ -2225,6 +2290,10 @@ def test_a_period_the_inner_query_says_again_is_said_once():
     assert once.over.period is None and once.period == own.model_copy(
         update={"column": said.column}
     )
+    # By the date the question's names, where the inner one names none.
+    dated = own.model_copy(update={"column": said.column})
+    once = said_once(_averaged(Period(**IN_JUNE), period=dated))
+    assert (once.period, once.over.period) == (dated, None)
     # By another date, of other days, or said by one of them alone: as it is.
     other = said.model_copy(update={"end": D(2026, 6, 29)})
     elsewhere = own.model_copy(update={"column": said.column.model_copy(update={"column": "sold"})})
