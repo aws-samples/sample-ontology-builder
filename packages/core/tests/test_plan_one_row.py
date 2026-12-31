@@ -4,6 +4,7 @@ of it. Both the compiled SQL (on DuckDB) and the interpreter answer, and every n
 counted by hand. Synthetic data."""
 
 import json
+import re
 from dataclasses import replace
 from datetime import date, datetime
 
@@ -13,10 +14,12 @@ from pydantic import ValidationError
 from sqlglot import exp, parse_one
 from test_query_semantics import column, join, snapshot, table
 
+from core.knowledge.model import MetricKnowledge
 from core.knowledge.sql import row_rules, with_row_rules
 from core.query.parent_figures import parent_over_child
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.as_of import as_of_its_end
+from core.query.plan.bound import BoundOneRow
 from core.query.plan.errors import Unsupported
 from core.query.spec import (
     ColumnRef,
@@ -24,6 +27,7 @@ from core.query.spec import (
     ConditionTree,
     Derived,
     Dimension,
+    Expression,
     Gap,
     InnerQuery,
     LabelBranch,
@@ -37,6 +41,7 @@ from core.query.spec import (
     RowOrder,
     RowsHaving,
     RowsIn,
+    Window,
     condition_columns,
     condition_leaves,
 )
@@ -908,6 +913,11 @@ def test_what_things_are_graded_by_one_row_of_each_counts_each_once(spec, of_eac
             graded(KEPT, NUMBERS.model_copy(update={"column": "state"})),
             [("good", 1), ("bad", 1), (None, 2)],
         ),
+        # How many rows say a number is no number of them.
+        (
+            graded(KEPT, NUMBERS.model_copy(update={"aggregation": "count"})),
+            [("good", 1), ("bad", 1), (None, 4)],
+        ),
         # A row need not be the last one, or each grade is told by a row of its own.
         (graded({"good": [ConditionTree(any_of=[LAST, OK])]}), [("good", 3), (None, 1)]),
         (
@@ -923,6 +933,73 @@ def test_what_things_are_graded_by_one_row_of_each_counts_each_once(spec, of_eac
 )
 def test_what_rows_are_graded_by_leaves_the_others_as_they_are(spec, of_each):
     assert answered(spec) == of_each
+
+
+def test_a_number_of_the_things_over_another_number_of_them_is_graded_so_too():
+    """The numbers whose last is ok, of all of a grade; of the loans of a grade, it is of rows."""
+    said = {"table": LOANS, "time_column": None}
+    metrics = [
+        MetricKnowledge(id=f"m.{name}", name=name, label=name, target_column=of, **said, **how)
+        for name, of, how in (
+            ("numbers", "no", {"aggregation": "count_distinct"}),
+            ("loans", None, {"aggregation": "count"}),
+        )
+    ]
+    known_loans = KEYED.model_copy(update={"metrics": metrics})
+    ok = NUMBERS.model_copy(update={"filters": [OK], "divide_by": "m.numbers"})
+    of_each = [("good", 1.0), ("bad", 0.0), (None, 0.0)]
+    assert answered(graded(KEPT, ok), known_loans) == of_each
+    a_loan = NUMBERS.model_copy(update={"divide_by": "m.loans"})
+    of_each = [("good", 1.0), ("bad", 1.0), (None, 3 / 5)]
+    assert answered(graded(KEPT, a_loan), known_loans) == of_each
+
+
+def test_the_things_of_some_of_their_rows_are_of_rows_when_graded():
+    """The numbers checked again within a week: of the checks that were, whichever is graded."""
+    longest = one(CHECKS, "no", by="nights")
+    off = CHECKED.model_copy(update={"value": "off"})
+    branches = [
+        LabelBranch(when=ConditionTree(all_of=[longest, state]), label=name)
+        for name, state in (("good", CHECKED), ("bad", off))
+    ]
+    grade = Dimension(table=CHECKS, label="grade", labels=Labels(branches=branches))
+    numbers = Measure(table=CHECKS, aggregation="count_distinct", column="no", label="numbers")
+    asked_of = QuerySpec(answerable=True, measures=[numbers], dimensions=[grade])
+    assert answered(asked_of) == [("good", 1), ("bad", 1)]
+    week = Window(
+        column=ColumnRef(table=CHECKS, column="sent_on"),
+        anchor=ColumnRef(table=CHECKS, column="on_day"),
+        end_days=7,
+    )
+    soon = numbers.model_copy(update={"window": week})
+    asked_of = asked_of.model_copy(update={"measures": [soon]})
+    assert answered(asked_of) == [("good", 0), ("bad", 0), (None, 2)]
+
+
+def test_rows_listed_by_their_grade_are_all_listed():
+    listed = graded(KEPT)
+    number = Dimension(table=LOANS, column="no", label="number")
+    listed = listed.model_copy(update={"measures": [], "dimensions": [number, *listed.dimensions]})
+    # (What a listing is, no table defines: these are the loans' own numbers and grades.)
+    rows = differ(KEYED, listed, ROWS).actual
+    said = [("a", "bad"), ("a", None), ("b", "good"), ("b", None), ("c", None), (None, None)]
+    assert rows is not None and sorted(map(tuple, rows), key=str) == said
+
+
+def test_what_is_reached_from_the_rows_is_not_graded_by_a_row_of_theirs():
+    """The sheds of the tools lent, by what the newest tool of each is: a loan of an older tool is
+    a loan from the shed all the same."""
+    light = Condition(table=TOOLS, column="weight", op="<", value="6")
+    heavy = light.model_copy(update={"op": ">="})
+    branches = [
+        LabelBranch(when=ConditionTree(all_of=[NEWEST, weight]), label=name)
+        for name, weight in (("light", light), ("heavy", heavy))
+    ]
+    grade = Dimension(table=LENT, label="grade", labels=Labels(branches=branches))
+    shed = Expression(column=ColumnRef(table=TOOLS, column="shed"))
+    sheds = Measure(table=LENT, aggregation="count_distinct", expression=shed, label="sheds")
+    spec = QuerySpec(answerable=True, measures=[sheds], dimensions=[grade])
+    assert answered(spec, YARD, YARD_ROWS) == [("light", 1), ("heavy", 1), (None, 1)]
 
 
 def test_a_grade_told_by_no_row_kept_is_the_rows_own():
@@ -943,7 +1020,12 @@ def test_the_answer_says_that_each_thing_is_counted_once_and_by_which_row():
     assert told.params["each"] == "number"
     assert told.params["condition"].text == f"{row} loan book의 revision"
     assert "filter.tree" not in [n.code for n in plan.notes]
-    assert ", or any where there is none" in json.dumps(plan.explain)
+    none = "or any where there is none"
+    assert set(re.findall(rf"{none}\w*", plan.explain)) == {none}
+    # It is asked of the question's rows by the plan alone: no place of the spec says it.
+    [(place, row)] = plan.bound.filters
+    assert isinstance(row, BoundOneRow) and row.or_has_none
+    assert (place, row.source) == ("", "")
     whole = compile_plan(LOAN_BOOK, asked(LOANS, LAST_OFF), today_is=T)
     assert "or any where there is none" not in json.dumps(whole.explain)
     assert "one_row.graded" not in [n.code for n in whole.notes]

@@ -1059,7 +1059,9 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # What things are graded by (D81) may be asked so alone, the same row in every label. The rows of
 # after that day, and of no day, are then not there: a thing none of whose rows is of a day up to it
 # is not counted, and one that has some, none of which can be the one, is with those of no label.
-# Not covered where D81 grades nothing (what is counted is not the things).
+# Not covered where D81 grades nothing (what is counted is not the things), nor where the rows are
+# an inner question's that has a period of its own, one its conditions say from one day to another
+# (D4b) too.
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -3105,6 +3107,8 @@ def _state_asked(
     others = [spec.rows_in, spec.windows, spec.during, spec.near, spec.funnel, spec.parts]
     others += [x for m in asked.measures for x in (m.rows_in, m.window, m.between, m.gap)]
     others += [m.period_shift or m.opening for m in asked.measures] + [d.rows_in for d in groups]
+    if spec.over is not None:  # days of its own, said as a period or as from one to another (D4b)
+        others += [spec.over.period, spec.over.windows, spec.over.rows_in]
     if any(others):
         raise uncovered("plan.unplanned", "the period of a state read by more than it")
     last = spec.period.end if spec.period else None
@@ -9595,10 +9599,10 @@ def aggregated_answer(ctx: Context) -> Answer:
             own, whose = rows_belonging(data, spec, f.table)  # D57, D80
             tables = frozenset(g.table for g in everything)
             graded = _graded(own, f.table, [g for g in everything if g.table == f.table])
-            if graded is None and GRADES_THINGS in data.readings:
+            if graded is None and GRADES_THINGS in data.readings and f.table != "over":
                 raise uncovered(
                     "plan.unplanned", "the state of a day of what is not counted"
-                )  # D83
+                )  # D83 (of an inner question's rows, not of what the outer one makes of them)
             here = Context(
                 data,
                 own,

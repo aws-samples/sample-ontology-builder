@@ -6,10 +6,10 @@ from datetime import date
 
 import pytest
 from oracle.engine import differ
-from test_query_semantics import column, snapshot, table
+from test_query_semantics import column, join, snapshot, table
 
 from core.knowledge.model import MetricKnowledge
-from core.query.day_state import of_its_day
+from core.query.day_state import last_days, of_its_day
 from core.query.plan.as_of import as_of_its_end, graded_by_its_state
 from core.query.plan.errors import Unsupported
 from core.query.settle import by_sense
@@ -35,7 +35,7 @@ from core.query.spec import (
 )
 
 D = date
-SURVEYS, SHIPS = "d.surveys", "d.ships"
+SURVEYS, SHIPS, VISITS = "d.surveys", "d.ships", "d.visits"
 COLUMNS = [
     column("id", "bigint", "identifier"),
     column("ship", "string", "code"),
@@ -75,6 +75,8 @@ def where(name: str, op: str, value) -> Condition:
 GOOD, POOR = where("score", ">=", "5"), where("score", "<", "5")
 THINGS = Measure(table=SURVEYS, aggregation="count_distinct", column="ship", label="ships")
 COUNT = Measure(table=SURVEYS, aggregation="count", label="surveys")
+MOST = Measure(table="over", aggregation="max", column="m0", label="most")
+SHIP = Dimension(table=SURVEYS, column="ship", label="ship")
 LAST_OF_JUNE = Period(start=D(2026, 6, 30), end=D(2026, 6, 30))
 JUNE = Period(start=D(2026, 6, 1), end=D(2026, 6, 30))
 LISTED = [Stated(kind="period", quote="the end of June")]
@@ -172,9 +174,17 @@ def test_the_rows_a_question_keeps_are_read_as_of_the_day_asked():
     scored = Measure(
         table=SURVEYS, aggregation="max", label="score", expression=Expression(case=case)
     )
-    ship = Dimension(table=SURVEYS, column="ship", label="ship")
-    listed = kept(POOR, measures=[scored], dimensions=[ship], period=LAST_OF_JUNE)
+    listed = kept(POOR, measures=[scored], dimensions=[SHIP], period=LAST_OF_JUNE)
     assert answered(listed) == [("e", 3)]
+
+
+def test_one_grade_alone_is_read_as_of_the_day_asked():
+    [grade] = graded(by=newest()).dimensions
+    assert grade.labels is not None
+    alone = Labels(branches=grade.labels.branches[:1], otherwise="others")
+    asked = graded(period=LAST_OF_JUNE)
+    asked = asked.model_copy(update={"dimensions": [grade.model_copy(update={"labels": alone})]})
+    assert answered(asked) == [("good", 2), ("others", 1)]
 
 
 def test_a_metric_of_the_things_is_graded_as_of_the_day_too():
@@ -203,14 +213,39 @@ def test_a_state_of_an_inner_question_is_of_the_day_the_outer_one_asks():
         dimensions=[Dimension(table=SURVEYS, column="port", label="port")],
         filters=[newest()],
     )
-    most = Measure(table="over", aggregation="max", column="m0", label="most")
     spec = QuerySpec(
-        answerable=True, measures=[most], over=inner, period=LAST_OF_JUNE, time_sense="day_state"
+        answerable=True, measures=[MOST], over=inner, period=LAST_OF_JUNE, time_sense="day_state"
     )
     assert answered(spec) == [(2,)]  # a and b in x, e in y
+    # Every figure of the inner one is read in it, however many the outer one has.
+    two = spec.model_copy(
+        update={"over": inner.model_copy(update={"measures": [COUNT, THINGS]}), "stated": LISTED}
+    )
+    assert by_sense(FLEET, two).read == (0, 1)
+    assert answered(two) == [(2,)]
     dated = inner.model_copy(update={"filters": [newest(), where("done_on", "<=", "2026-05-31")]})
     spec = spec.model_copy(update={"over": dated, "period": None})
     assert answered(spec) == [(1,)]  # a in x, b in y
+
+
+def test_the_grades_of_an_inner_question_are_of_the_day_the_outer_one_asks():
+    """How many ships the grade of the most has: two are good, one is poor."""
+    inner = InnerQuery(measures=[THINGS], dimensions=graded().dimensions)
+    spec = QuerySpec(
+        answerable=True,
+        measures=[MOST],
+        over=inner,
+        period=LAST_OF_JUNE,
+        stated=LISTED,
+        time_sense="day_state",
+    )
+    assert answered(spec) == [(2,)]
+    # Days of the inner one's own are asked for as a state too, and left to another path.
+    own = inner.model_copy(update={"period": LAST_OF_JUNE})
+    spec = spec.model_copy(update={"over": own, "period": None})
+    assert all(x.as_of for x in one_rows(of_its_day(FLEET, spec)))
+    out = differ(FLEET, spec, ROWS)
+    assert (out.kind, out.detail) == ("unplanned", "one_row.as_of")
 
 
 @pytest.mark.parametrize(
@@ -234,6 +269,9 @@ def test_a_state_of_an_inner_question_is_of_the_day_the_outer_one_asks():
         graded(period=JUNE, time_sense="period"),
         graded(period=JUNE, time_sense="unstated"),
         QuerySpec(answerable=True, measures=[COUNT], period=LAST_OF_JUNE, time_sense="day_state"),
+        QuerySpec(answerable=True, dimensions=[SHIP], period=LAST_OF_JUNE, time_sense="day_state"),
+        # The newest of each beside the first of each.
+        kept(newest(earliest=True), period=LAST_OF_JUNE),
     ],
 )
 def test_a_question_of_no_such_state_is_as_it_was(spec):
@@ -252,15 +290,18 @@ def test_which_rows_are_the_state_s_is_told_by_the_table_that_is_counted():
     # Then by another column of its own, still the newest by a day first.
     then = [RowOrder(column="round", earliest=True)]
     assert all(x.as_of for x in one_rows(of_its_day(FLEET, graded(by=newest(then=then)))))
-    # The moment it was seen is of a day too.
-    assert all(x.as_of for x in one_rows(of_its_day(FLEET, graded(by=newest(by="seen_at")))))
+    # The moment it was seen is of a day too, however fine.
+    fine = [
+        column("seen_at", "timestamp(3)", "time") if c.name == "seen_at" else c for c in COLUMNS
+    ]
+    for known in (FLEET, snapshot([table(SURVEYS, fine, role="event", **KEY)])):
+        assert all(x.as_of for x in one_rows(of_its_day(known, graded(by=newest(by="seen_at")))))
     # The day a condition says stays its condition.
     asked = graded(filters=[where("planned_on", "<=", "2026-06-30")])
     said = of_its_day(FLEET, asked)
     assert (said.period, said.filters) == (None, asked.filters)
     # Rows listed with no figure have no sense of their own to be read in.
-    ship = Dimension(table=SURVEYS, column="ship", label="ship")
-    listed = kept(POOR, measures=[], dimensions=[ship], period=LAST_OF_JUNE)
+    listed = kept(POOR, measures=[], dimensions=[SHIP], period=LAST_OF_JUNE)
     assert of_its_day(FLEET, listed).time_sense == "unstated"
     assert differ(FLEET, listed, ROWS).actual == [("e",)]  # (what a listing is, no table defines)
     # Rows of another table, or reached by a join, are no rows of the table counted.
@@ -278,6 +319,41 @@ def test_which_rows_are_the_state_s_is_told_by_the_table_that_is_counted():
     # A table kept by the day tells a day's state itself.
     daily = table(SURVEYS, COLUMNS, role="snapshot", temporal_partition_keys=["done_on"], **KEY)
     assert of_its_day(snapshot([daily]), state) is state
+
+
+def test_the_day_is_told_by_a_date_of_the_rows_and_by_what_the_question_says_itself():
+    [surveys] = FLEET.tables
+    assert last_days(surveys, kept(where("done_on", "<=", "2026-06-30"))) == [D(2026, 6, 30)]
+    # A code that reads like a day is none.
+    assert last_days(surveys, kept(where("port", "<=", "2026-06-30"))) == []
+    # Nor is a day of a definition's own the day of the question, whatever it is asked of.
+    season = ConditionTree(all_of=[where("done_on", "<=", "2026-06-30")], held="season@1")
+    assert last_days(surveys, kept(season)) == []
+    of_season = COUNT.model_copy(update={"filters": [season]})
+    assert last_days(surveys, kept(measures=[of_season])) == []
+
+
+def test_the_days_of_the_rows_counted_are_not_those_of_another_table_s_state():
+    """Visits, each at a survey: what was visited by the end of June, says nothing of the day the
+    newest survey is asked as of."""
+    visits = [
+        column("id", "bigint", "identifier"),
+        column("survey", "bigint", "identifier"),
+        column("done_on", "date", "time"),
+    ]
+    fleet = snapshot(
+        [table(SURVEYS, COLUMNS, role="event", **KEY), table(VISITS, visits, "event", **KEY)],
+        [join(VISITS, SURVEYS, ("survey", "id"))],
+    )
+    made = Measure(table=VISITS, aggregation="count", label="visits")
+    asked = kept(measures=[made], period=LAST_OF_JUNE)
+    assert of_its_day(fleet, asked) is asked
+    by_june = Condition(table=VISITS, column="done_on", op="<=", value="2026-06-30")
+    named = QuerySpec(answerable=True, measures=[made], filters=[newest(as_of=True), by_june])
+    assert as_of_its_end(fleet, named).filters == [newest(), by_june]
+    # Of the figures of two tables no one's days are the question's.
+    both = named.model_copy(update={"measures": [made, COUNT], "filters": [newest(as_of=True)]})
+    assert as_of_its_end(fleet, both).filters == [newest()]
 
 
 def test_a_state_beside_what_else_reads_the_period_is_another_path_s():
@@ -322,8 +398,7 @@ def test_the_rows_after_the_day_are_left_out_only_of_what_things_are_graded_by()
     assert now.filters == [GOOD] and [x.among for x in one_rows(now)] == [[]] * 2
     # In an inner question it is the inner one's rows.
     inner = InnerQuery(measures=[THINGS], dimensions=asked.dimensions, filters=[GOOD])
-    most = Measure(table="over", aggregation="max", column="m0", label="most")
-    over = QuerySpec(answerable=True, measures=[most], over=inner, period=LAST_OF_JUNE)
+    over = QuerySpec(answerable=True, measures=[MOST], over=inner, period=LAST_OF_JUNE)
     read = as_of_its_end(FLEET, over)
     assert read.filters == [] and read.over is not None and read.over.filters == [GOOD, up_to]
     assert graded_by_its_state(asked) and graded_by_its_state(over)
@@ -341,5 +416,28 @@ def test_the_rows_after_the_day_are_left_out_only_of_what_things_are_graded_by()
             as_of_its_end(FLEET, asked.model_copy(update={"period": None, "filters": told}))
         assert refused.value.params == {"field": "one_row.as_of"}
     other = graded(by=newest(each=["port"], as_of=True)).dimensions
-    assert not graded_by_its_state(asked.model_copy(update={"dimensions": [grade, *other]}))
+    two = asked.model_copy(update={"dimensions": [grade, *other]})
+    assert not graded_by_its_state(two)
+    with pytest.raises(Unsupported):  # no less where nothing is counted
+        as_of_its_end(FLEET, two.model_copy(update={"measures": []}))
     assert not graded_by_its_state(graded())
+
+
+def test_a_row_of_no_day_beside_the_state_leaves_it_what_things_are_graded_by():
+    """The state is named by hand here, and the other row is the newest of all time."""
+    beside = graded(COUNT, by=newest(as_of=True), filters=[newest()], period=LAST_OF_JUNE)
+    beside = beside.model_copy(update={"time_sense": "unstated"})
+    assert graded_by_its_state(beside)
+    # The surveys of a grade are rows, whichever of them are kept.
+    out = differ(FLEET, beside, ROWS)
+    assert (out.kind, out.detail) == ("unplanned", "one_row.as_of")
+    [grade] = beside.dimensions
+    assert grade.labels is not None
+    first = LabelBranch(
+        when=ConditionTree(all_of=[GOOD, newest(as_of=True), newest(earliest=True)]), label="good"
+    )
+    labels = grade.labels.model_copy(update={"branches": [first]})
+    beside = beside.model_copy(
+        update={"dimensions": [grade.model_copy(update={"labels": labels})], "filters": []}
+    )
+    assert graded_by_its_state(beside)

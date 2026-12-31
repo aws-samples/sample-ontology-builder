@@ -10027,6 +10027,13 @@ def one_row_example(c: Chooser, kind: str | None = None) -> Example:
             labels = _labels(c, lambda: c.pick([_one_row(c), leaf]))
             dims = [Dimension(table=PAY, label="구분", labels=labels)]
         filters = [_one_row(c)] if c.chance(0.3) else []
+    if kind in ("graded", "state") and c.chance(0.15):
+        # The grades are what is asked about, each by how many are of it: an inner question.
+        more["over"] = InnerQuery(measures=measures, dimensions=dims, filters=filters)
+        agg = c.pick(["max", "avg", "sum"])
+        of_grades = Measure(table="over", aggregation="count", label="등급 수")
+        value = Measure(table="over", aggregation=agg, column="m0", label="값")
+        measures, dims, filters = [of_grades, value], [], []
     spec = QuerySpec(answerable=True, measures=measures, dimensions=dims, filters=filters, **more)
     return Example(w, spec, feats)
 

@@ -272,6 +272,24 @@ def test_the_rows_read_are_those_their_table_counts():
     assert there.rules == gifts.rules_of(GIFTS)
 
 
+def test_the_rows_counted_keep_the_rules_of_their_own_table():
+    """A donor who asked to be forgotten is no donor, whatever they gave."""
+    forgotten = column("forgotten", "varchar", "code", excludes_rows_when="Y")
+    known = snapshot(
+        [
+            t.model_copy(update={"columns": [*t.columns, forgotten]}) if t.id == DONORS else t
+            for t in TABLES
+        ],
+        JOINS,
+    )
+    rows = ROWS | {DONORS: [(*r, "Y" if r[0] == 2 else "N") for r in ROWS[DONORS]]}
+    books = [where(GIFTS, "kind", "book")]
+    # Three gave a book, and the second is forgotten: a gift of theirs is not counted either (D3).
+    assert answered(spec(*THREE[:2], filters=books), known, rows) == [(2, 2)]
+    donors, _ = resolve(known, spec(*THREE[:2], filters=books), today=DAY).parts
+    assert donors.rules_of(DONORS) and donors.rules_of(GIFTS)
+
+
 def test_a_question_of_the_donors_alone_is_left_to_say_what_it_asks():
     assert refused(spec(THREE[0], filters=[COIN])) == "path.none"
 

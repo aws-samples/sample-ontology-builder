@@ -369,6 +369,19 @@ def test_values_alike_in_two_groups_are_never_added_up():
         assert code == "derive.not_additive"
     # Each session is one, as its own key says.
     assert answered(spec(distinct(col("session_id")), share, dimensions=by_vpn))[1]
+    # A column named as that key is, of the row a session belongs to, is no key of the sessions.
+    key = {"role": "dimension", "key_columns": ["session_id"], "key_verified": True}
+    kept = [column("session_id", "string", "identifier")]
+    named = snapshot(
+        [
+            SESSIONS.model_copy(update={"key_columns": ["session_id"], "key_verified": True}),
+            table("net.devices", kept, **key),
+        ],
+        [join("net.sessions", "net.devices", ("device_id", "session_id"))],
+    )
+    of = col("session_id", "net.devices")
+    assert refusal_of(spec(distinct(of), share, dimensions=by_vpn), named)[0] == code
+    assert compile_plan(named, spec(distinct(of), dimensions=by_vpn), today_is=T).sql
 
 
 def test_who_a_row_is_is_read_where_the_column_holds_no_one():
@@ -467,6 +480,8 @@ def test_a_column_reached_two_ways_is_refused_at_its_place_in_the_expression():
     }
     code, params = refusal_of(spec(figure(op("-", vpn, num(1)), "sum")), known)
     assert (code, params["field"]) == ("path.ambiguous", "measures[0].expression.left")
+    code, params = refusal_of(spec(distinct(col("owner_id", "net.devices"))), known)
+    assert (code, params["field"]) == ("path.ambiguous", "measures[0].expression")
     # The join named (via) is the one read, for a column and for a mapped one.
     graded = DEVICES.model_copy(
         update={"columns": [*DEVICES.columns, column("grade", "string", "code", values=["A"])]}
