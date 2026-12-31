@@ -916,9 +916,12 @@ def _tables_of(part: Any, metrics: Mapping[str, str]) -> list[str]:
     return [*([named] if isinstance(named, str) else []), *_tables_of(inner, metrics)]
 
 
-def _sent_back(spec: QuerySpec | None, error: str | InvalidSpec) -> list[dict[str, Any]]:
-    """The turns a previous answer is sent back with: its record_query call as made, and
-    the call's result, an error saying why it did not answer. Told as a tool call and its
+def _sent_back(
+    spec: QuerySpec | None, error: str | InvalidSpec, edit: SpecEdit | None = None
+) -> list[dict[str, Any]]:
+    """The turns a previous answer is sent back with: its record_query call as made (`edit`: with
+    its record of the answer it edits), and the call's result, an error saying why it did not
+    answer, to be mended by what changes in it alone (query/amended.py). Told as a tool call and its
     result, never as text: echoed as a text turn, the model answered the forced call with
     the call's bare template ({"$PARAMETER_NAME": "answerable"}) in about one send-back
     in six, whichever chat rule it was told; told as a call, in none."""
@@ -943,13 +946,11 @@ def _sent_back(spec: QuerySpec | None, error: str | InvalidSpec) -> list[dict[st
                 {"role": "user", "content": [{"text": retry}]},
             ]
     else:
-        from core.query.plan.held import collapsed
-        from core.query.whole_list import as_written
+        from core.query.amended import as_called, how
 
-        # A held definition the code placed is sent back as the reference it was written as.
-        given = json.loads(as_written(collapsed(spec)).model_dump_json())
+        given = as_called(spec, edit)
         if isinstance(error, LookAgain):
-            return _called(given, error, "success")
+            return _called(given, f"{error}{how(given, looked=True)}", "success")
         retry = (
             f"이 spec으로는 답하지 못했습니다: {error}\n"
             "카탈로그에 있는 지표 id와 컬럼만 써서 다시 답하세요."
@@ -970,6 +971,10 @@ def _sent_back(spec: QuerySpec | None, error: str | InvalidSpec) -> list[dict[st
             " 기록 목록의 기준 테이블을 records_from.table에 명시하세요. "
             "출력 컬럼 순서로 추측하지 마세요."
         )
+    if spec is not None:
+        from core.query.amended import how
+
+        retry += how(given)
     return _called(given, retry, "error")
 
 
@@ -1027,8 +1032,10 @@ def written(
     chosen: tuple[str, ...] = (),
     *,
     membership: bool = False,
+    failed_edit: SpecEdit | None = None,
 ) -> tuple[QuerySpec, dict[str, int], SpecEdit | None, Given]:
-    """`failed`: a previous spec for this question and why it could not run.
+    """`failed`: a previous spec for this question and why it could not run (`failed_edit`: what
+    its writer said of the answer it edits).
     `answered`: the user's answers to what was asked back about it. `fitted`: the
     catalog, fitted already (fitted_catalog), else fitted here. With the spec and its
     tokens, a follow-up's record of how it edits the spec shown before it (spec_edit), none
@@ -1084,10 +1091,14 @@ def written(
         said=tuple(b["text"] for m in messages for b in m["content"]),
     )
     messages = said_once(messages)
+    before: dict[str, Any] | None = None
     if failed:
         spec, why = failed
         # As it wrote it: what the code placed by a document's rule is no fault of its own.
-        messages.extend(_sent_back(spec and rows_as_written(snapshot, spec), why))
+        sent = _sent_back(spec and rows_as_written(snapshot, spec), why, failed_edit)
+        if spec is not None:
+            before = sent[0]["content"][0]["toolUse"]["input"]
+        messages.extend(sent)
     from core.query.prompt_aliases import aliases
 
     tool_given = with_edit_fields(
@@ -1135,6 +1146,12 @@ def written(
         raise IntentError("모델이 질문을 해석하지 못했습니다.")
     tool = {**tool, "input": names.unmint(tool["input"])}
     answer = _unwrapped(tool["input"])
+    if before is not None and isinstance(answer, dict):
+        from core.query.amended import laid_over
+
+        # What it changed of the call shown it, the rest as that said it.
+        answer = laid_over(before, answer)
+        tool["input"] = answer
     # Whether it edits the previous answer: a record of the follow-up, never the spec's.
     edits = answer.pop("edits_previous", None) if isinstance(answer, dict) else None
     changed = (

@@ -1,0 +1,1 @@
+How to write it: this call is an edit laid over the spec above. Write only the fields that change. A field you leave out keeps its value above, so never repeat a value that stays. If only the period changes, {"answerable": true, "period": {…}} is all of it. A list you change is written whole; write null or [] to empty a field.

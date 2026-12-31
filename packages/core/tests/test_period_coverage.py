@@ -3,6 +3,7 @@ answered with other rows' counts; where each figure's period is its own, the ans
 it counted and which figure is of every date (query/period_coverage.py)."""
 
 import calendar
+import json
 import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
@@ -135,16 +136,14 @@ def _asked(
 ) -> tuple[Answer, list[str]]:
     """The answer to `question` by a writer that writes each spec in turn (one given as it is may
     be none), and the last of them from then on; and what it was given each time."""
-    written = [
-        s if isinstance(s, dict) else s.model_dump(mode="json", exclude_defaults=True)
-        for s in specs
-    ]
+    # Every field written, one that says nothing too: what is left out stays as it was.
+    written = [s if isinstance(s, dict) else s.model_dump(mode="json") for s in specs]
     given: list[str] = []
 
     class Turns(FakeModel):
         def converse(self, **request):
             self.spec = written[min(len(given), len(written) - 1)] | {"answerable": True}
-            given.append(str(request["messages"]))
+            given.append(json.dumps(request["messages"], ensure_ascii=False))
             return super().converse(**request)
 
     model = Turns(written[0])

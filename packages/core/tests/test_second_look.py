@@ -17,6 +17,7 @@ from test_requested_service import known
 from trino_duckdb import to_duckdb
 
 from core.analysis.athena import QueryResult
+from core.prompts import text as prompt
 from core.query.answer import answer
 from core.query.assumed_words import READ_AS, READ_BY
 from core.query.computed_terms import as_asked
@@ -30,6 +31,7 @@ from core.stopping import Cancelled
 
 QUESTION = "How many visits did the busy branches have, sorted?"
 TODAY = date(2026, 4, 2)
+ONLY_CHANGES = prompt("query/intent/only-changes")
 
 
 def _asks(question, *also, term="busy branches", reads_as="condition", **more):
@@ -105,7 +107,9 @@ def test_the_writer_reads_its_question_back_once_more_and_the_person_is_asked_th
     assert len(model.calls) == 2
     text, status, given = model.told()
     # Its own call, and the call's result: no error of it.
-    assert text == str(look_again()) and status == "success"
+    # Told to say what changes in it, and why it does not answer each time it does not.
+    assert text.startswith(f"{look_again()}\n\n{ONLY_CHANGES} Where it still does not answer")
+    assert status == "success"
     assert given["clarify"]["question"] == ALONE and given["answerable"] is False
     # The person waits on one reading: no retry is said, nothing is noted, both are counted.
     assert steps == ["interpret"] and found.notes == []
@@ -277,7 +281,8 @@ def test_the_code_s_question_is_asked_as_its_writer_asks_it_once_it_has_seen_it(
     text, status, given = model.told()
     # Its own answer, and what the person would have been asked of it.
     assert CODE_S in text and "{question}" not in text and "{{" not in text
-    assert text == str(guessed_back(Clarification(term="busy branches", question=CODE_S)))
+    asked = guessed_back(Clarification(term="busy branches", question=CODE_S))
+    assert text == f"{asked}\n\n{ONLY_CHANGES}"  # it answered: no word of why it does not
     assert status == "success" and given["answerable"] is True and given["assumed_terms"]
     assert steps == ["interpret"] and found.notes == [] and len(model.calls) == 2
 

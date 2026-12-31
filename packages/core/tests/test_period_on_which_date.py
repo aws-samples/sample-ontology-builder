@@ -430,7 +430,8 @@ def test_the_dates_of_the_rows_elsewhere_are_told_where_the_period_is_written_of
     period = {"start": "2026-03-01", "end": "2026-03-31", "quote": words}
     if on is not None:
         period["column"] = {"table": "crm.orders", "column": "ordered_on"}
-    first, second = _who(words, _of_orders(), period=period), _who(words, _of_orders(IN_MARCH))
+    first = _who(words, _of_orders(), period=period)
+    second = _who(words, _of_orders(IN_MARCH), period=None)
     result, given = _counted(question, first, second)
     assert (result.rows, len(given)) == ([["2"]], 2)
     own = given[1].index("- crm.members.joined_on (Joining day): 세는 행의 날짜")
@@ -487,10 +488,17 @@ def test_the_rows_a_figure_or_a_group_looks_to_are_told_and_read_too():
         return _who("March 2026", **more) | {"measures": [each], "over": inner}
 
     for written, counted in ((of_figure, {"2"}), (by_group, {"2", "3"}), (over, {"2.0"})):
-        first, second = written(_of_orders(), period=period), written(_of_orders(IN_MARCH))
+        first = written(_of_orders(), period=period)
+        second = written(_of_orders(IN_MARCH), period=None)
         result, given = _counted(question, first, second)
         assert len(given) == 2 and "(Orders.Order day): rows_in의 행의 날짜" in given[1]
         assert result.status == "answered" and {row[-1] for row in result.rows} == counted
+    # The writer is shown the call it made, not the inner question that was refused by itself: it
+    # says what changes in it, and the figure over the inner one stands.
+    first = over(_of_orders(), period=period)
+    edit = {"answerable": True, "period": None, "over": over(_of_orders(IN_MARCH))["over"]}
+    result, _ = _counted(question, first, edit)
+    assert (result.status, result.columns, result.rows) == ("answered", ["of a club"], [["2.0"]])
 
 
 def test_a_period_no_day_of_the_rows_elsewhere_holds_is_still_asked_about():

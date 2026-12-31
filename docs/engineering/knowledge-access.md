@@ -17,6 +17,10 @@ A service explicitly named by the person narrows candidate table roles while all
 
 When an agent reformulates a request, pass the person's original wording so the writer can recover explicit dates, numbers and names. If guides for different products describe different procedures, a clarification can establish which guide applies. The shared evidence must still be visible to the requesting user.
 
+## A reading sent back
+
+A spec that a check sends back is edited, not written again ([amended.py](../../packages/core/query/amended.py)). The writer is shown the call it made, without the fields that say nothing, with what is wrong and the words that its next call is laid over that one. A field it leaves out stays as it was, a list it changes is written whole, and `null` or `[]` empties a field. Everything after that reads the whole spec, so no check, note or stored answer differs. Two things are not kept. Why a call does not answer (`clarify`, `lacks` and the like) is said by each call that does not, and a period in days and one by its kind take each other's place. A call that was no spec at all is written whole.
+
 ## Measuring selection
 
 `scripts/knowledge_access_gold.py` extracts the tables and columns used by a reference SQL query. `scripts/knowledge_access_recall.py --pick` measures their presence in the final rendered prompt and reports token use. Partitioned families verified by analysis can use a representative member. Also measure final answer accuracy. A prompt containing every required column can still lack the context to clarify the intended service or definition.

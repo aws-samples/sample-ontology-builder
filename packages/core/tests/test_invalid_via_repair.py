@@ -104,7 +104,7 @@ def test_a_route_the_spec_cannot_write_with_none_to_ask_goes_on_to_the_later_pat
 
 def test_one_model_rewrite_preserves_its_original_input_and_returns_the_known_values(caplog):
     known, invalid, fixed, rows = unique()
-    original = invalid.model_dump(mode="json")
+    original = invalid.model_dump(mode="json", exclude_defaults=True)
     fixed = fixed.model_copy(update={"reason": "질문이 지정한 출발 관계를 사용합니다."})
     model = Model(invalid, fixed)
     with caplog.at_level("INFO"):
@@ -119,7 +119,7 @@ def test_one_model_rewrite_preserves_its_original_input_and_returns_the_known_va
         baseline.rows,
         baseline.column_schema,
     )
-    assert invalid.model_dump(mode="json") == original
+    assert invalid.model_dump(mode="json", exclude_defaults=True) == original
     retry = model.calls[1]["messages"]
     assert retry[-2]["content"][0]["toolUse"]["input"] == original
     diagnostic = retry[-1]["content"][0]["toolResult"]["content"][0]["text"]

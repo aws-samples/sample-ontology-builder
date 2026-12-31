@@ -695,7 +695,7 @@ def test_a_spec_sent_back_says_its_relative_period_as_written_not_the_days_found
     assert result.status == "answered"
     assert len(model.calls) == 2
     [call] = model.calls[1]["messages"][-2]["content"]
-    assert call["toolUse"]["input"]["period"] is None
+    assert "period" not in call["toolUse"]["input"]
     assert call["toolUse"]["input"]["period_relative"]["relative"] == "last_week"
     assert result.spec.period is not None and result.spec.period_relative is None
 

@@ -64,6 +64,7 @@ from core.query.scope_choice import every_reading, picked, picked_all_notes, sco
 from core.query.service_choice import person_words
 from core.query.settle import SenseReading, by_sense, settle
 from core.query.spec import Clarification, Condition, ConditionTree, QuerySpec
+from core.query.spec_edit import SpecEdit
 from core.query.stated_scopes import read_as
 from core.query.stated_sum import stated_sum
 from core.query.told_parts import in_hand
@@ -100,6 +101,10 @@ class AttemptState:
     failed: SpecFailure | None = None
     # Keep the model's reading before dates/defaults are resolved, for its correction.
     written: QuerySpec | None = None
+    # The reading as its writer called it (Authored), before the code reads anything into it: what
+    # it is shown when it is sent back, and what its edit of that is laid over (query/amended.py).
+    call: QuerySpec | None = None
+    edit: SpecEdit | None = None
     last_refusal: Refusal | None = None
     last_said: str = ""
     why: str = ""
@@ -203,7 +208,15 @@ class AttemptState:
         return all_kept(relationship(again, self.snapshot), mine)
 
     def correction(self) -> SpecFailure | None:
-        if self.failed is not None and self.failed[0] is not None and self.written is not None:
+        """What is sent back: the reading as its writer called it, and why. What the code has made
+        of it since is no call of the writer's: its period as days, a question with a figure of it
+        left out, an inner question by itself. Shown that inner one as its own call, a writer told
+        to say what changes would have had the outer one's figures put beside the inner one's."""
+        if self.failed is None or self.failed[0] is None:
+            return self.failed
+        if self.call is not None:
+            return self.call, self.failed[1]
+        if self.written is not None:
             return as_written(self.failed[0], self.written), self.failed[1]
         return self.failed
 
@@ -249,7 +262,7 @@ def author_reading(
     sent = state.correction()
     with span("intent", correction=bool(sent)):
         authored = engine.author(
-            SpecRequest(question, hinted, today, history, answered, sent, tuple(chosen))
+            SpecRequest(question, hinted, today, history, answered, sent, tuple(chosen), state.edit)
         )
     # What the question says of whole kinds (every customer, a service left out) is the
     # intent's reading, for every path answering it (query/stated_scopes.py).

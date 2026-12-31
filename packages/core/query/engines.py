@@ -39,6 +39,8 @@ class SpecRequest:
     failed: SpecFailure | None = None
     # Service/table choices the person already made, oldest first.
     chosen: tuple[str, ...] = ()
+    # What the writer of `failed` recorded of the answer it edits: its call is shown with it.
+    failed_edit: SpecEdit | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,7 @@ class ModelSpecEngine:
             answered=request.answered,
             fitted=fitted,
             chosen=request.chosen,
+            failed_edit=request.failed_edit,
             **({"membership": True} if self.membership else {}),
         )
         return Authored(spec, tokens, fitted.dropped, fitted.linked, edit=edit, given=given)

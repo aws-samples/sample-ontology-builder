@@ -341,7 +341,7 @@ def ask(
 
 
 def sent(request: dict) -> str:
-    return str(request["messages"])
+    return json.dumps(request["messages"], ensure_ascii=False)
 
 
 def by_label(found: Answer, label: str) -> list[str | None]:
