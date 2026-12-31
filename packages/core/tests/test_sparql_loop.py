@@ -347,6 +347,7 @@ def test_the_reason_is_asked_before_the_verdict():
         "outputs",
         "restricting",
         "sparql",
+        "headings",
         # What a document says of the figure that the SPARQL does not hold: once written.
         "rules_unheld",
         "undefined",

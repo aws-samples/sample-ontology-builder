@@ -65,6 +65,7 @@ from core.query.data_availability import shown_availability
 from core.query.document_pairs import how_counted
 from core.query.execution_trace import mark
 from core.query.grounding import catalog_context
+from core.query.headings import HEADINGS_FIELD
 from core.query.knowledge_use import given as knowledge_given
 from core.query.lean import with_refused_fields
 from core.query.notes import Note, note, texts
@@ -141,6 +142,8 @@ class SparqlAnswer(BaseModel):
     # What a document says of the figure asked that the SPARQL does not hold (rules_unheld),
     # after it is written: in the tool's schema only where a document's statements are given.
     sparql: str = Field(default="", description="SPARQL 1.1 SELECT 하나")
+    # After it is written: what a person reads over each column (headings.py).
+    headings: list[str] = Field(default=[], description=HEADINGS_FIELD)
     rules_unheld: list[str] = Field(default=[], description=RULES_UNHELD_FIELD)
     undefined: list[Undefined] = Field(default=[], description=UNDEFINED_FIELD)
     time_axis: str | None = Field(

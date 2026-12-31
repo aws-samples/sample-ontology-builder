@@ -4331,6 +4331,13 @@ export interface components {
              */
             asked_columns: number[];
             /**
+             * Headings
+             * @default {}
+             */
+            headings: {
+                [key: string]: string;
+            };
+            /**
              * Rows
              * @default []
              */

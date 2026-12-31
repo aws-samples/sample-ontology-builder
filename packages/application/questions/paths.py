@@ -36,6 +36,7 @@ from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.exact_numbers import column_types, exact_numbers
 from core.query.execution_trace import mark, span
 from core.query.grounding import check as grounding_check
+from core.query.headings import by_variable
 from core.query.lean import Lean
 from core.query.like_named import sql_misread
 from core.query.notes import note, plain, texts
@@ -733,6 +734,7 @@ def sparql_path(
                 knowledge_version=snapshot.version,
             ):
                 pass
+            headings = by_variable(found.columns, written.headings)
             # Its groups of no value and the code labels shown beside codes.
             found, values, shown_schema = shown_with_schema(
                 snapshot,
@@ -784,6 +786,7 @@ def sparql_path(
             ],
             outputs=written.outputs,
             unshown=unshown_said(missed),
+            headings=headings,
             said=written.said,
             tokens=tokens,
             scanned_bytes=found.scanned_bytes,

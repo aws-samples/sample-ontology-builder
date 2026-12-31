@@ -111,6 +111,7 @@ from core.query.execution_trace import mark, span
 from core.query.explored import Explored
 from core.query.grounding import MissingEvidence
 from core.query.grounding import check as grounding_check
+from core.query.headings import headed
 from core.query.in_force import rows_before
 from core.query.intent import IntentError
 from core.query.key_names import named_keys
@@ -380,6 +381,10 @@ class Answer(BaseModel):
     # it asks for them (asked_outputs.asked_at); the others are beside them to read them by. Empty:
     # every column as it stands, or not known (an answer stored before this was kept).
     asked_columns: list[int] = Field(default=[], exclude_if=lambda value: not value)
+    # What a person reads over a column its query named for itself alone (a SPARQL's variable), by
+    # its name in `columns` (headings.headed), which stays the one its SQL returns it by. Empty:
+    # each is read by its name, or none was kept (an answer stored before this was).
+    headings: dict[str, str] = Field(default={}, exclude_if=lambda value: not value)
     rows: list[list[str | None]] = []
     # Of rows cut at those shown (answer.truncated): how many its SQL returns in all, as
     # counted (_row_total). None: rows not cut (all shown are all there are), or cut and
@@ -461,6 +466,8 @@ class Answer(BaseModel):
     # What the question asked the result to show, as the later path's writer recorded it
     # (asked_outputs.py): the columns a key's name may go beside (key_names); not stored.
     _outputs: tuple[AskedOutput, ...] = PrivateAttr(default=())
+    # What that writer says a person reads over its columns (headings.by_variable); not stored.
+    _headings: dict[str, str] = PrivateAttr(default_factory=dict)
     # Of rows cut at those shown: the count of all of them its SQL returns (_row_total),
     # run once on the answer kept (_rows_said), never on a reading set aside.
     _count_rows: Callable[[], int | None] | None = PrivateAttr(default=None)
@@ -6216,6 +6223,7 @@ def _in_turn(
         answered._count_rows = _later_counter(run_sql, got) if cut else None
         answered._count_outside = _later_outside(seen, question, got, used, run_sql)
         answered._outputs = tuple(got.outputs)
+        answered._headings = got.headings
         return answered
 
     # A later path reads the newest data as measured (fresh), as the QuerySpec compiled.
@@ -7514,7 +7522,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             allowed = {j.id for j in snapshot.joins if join_values_kept(snapshot._row_view, j)}
             found = found.model_copy(update={"read": found.read.with_join_ids(allowed)})
         if found.spec is None or not found.spec.outputs:
-            return _with_asked_columns(found)
+            return _with_asked_columns(snapshot, found)
         words = [
             *(str(t.get("question", "")) for t in options.get("history") or ()),
             person_words() or found.question,
@@ -7522,7 +7530,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         words.extend(
             told_parts.reply_of(str(a.get("meaning", ""))) for a in options.get("answered") or ()
         )
-        return _with_asked_columns(requested(found, words))
+        return _with_asked_columns(snapshot, requested(found, words))
 
     if given.clarification is not None:
         update["clarification"] = _clarification_checked(given.clarification, checked)
@@ -7663,13 +7671,18 @@ def _read_as(snapshot: KnowledgeSnapshot, found: Answer) -> Answer:
     )
 
 
-def _with_asked_columns(found: Answer) -> Answer:
+def _with_asked_columns(snapshot: KnowledgeSnapshot, found: Answer) -> Answer:
     """The answer with which of its columns the question asks for, as its writer recorded it: the
-    spec's, or that of the later path that answered."""
+    spec's, or that of the later path that answered. And with what heads those a SPARQL named."""
+    if found.status != "answered":
+        return found.model_copy(update={"asked_columns": []})
     own = found.spec.outputs if found.spec is not None else []
     outputs = own if found.engine == "queryspec" else found._outputs
-    asked_for = asked_outputs.asked_at(outputs, found.columns) if found.status == "answered" else []
-    return found.model_copy(update={"asked_columns": asked_for})
+    headings: dict[str, str] = {}
+    if found.engine == "ontop":
+        headings = headed(snapshot, found.sql, found.columns, outputs, found._headings)
+    asked_for = asked_outputs.asked_at(outputs, found.columns)
+    return found.model_copy(update={"asked_columns": asked_for, "headings": headings})
 
 
 def _clarification_checked(asked: Clarification, checked: Callable[[str], str]) -> Clarification:

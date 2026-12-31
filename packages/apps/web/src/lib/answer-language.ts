@@ -42,12 +42,22 @@ export function answerKnowledgeLanguage(
   };
 }
 
+/** The answer with its columns as a person reads them, where its query named one for itself
+ * alone (a SPARQL's variable). The stored answer keeps the names its SQL returns. */
+function headed(answer: Answer): Answer {
+  const { headings } = answer;
+  return headings
+    ? { ...answer, columns: answer.columns.map((name) => headings[name] ?? name) }
+    : answer;
+}
+
 /** Resolve names only against the exact knowledge version which produced the answer. */
 export function answerLanguage(
-  answer: Answer,
+  stored: Answer,
   snapshot: KnowledgeSnapshot | undefined,
   language = locale(),
 ): Answer {
+  const answer = headed(stored);
   if (
     !snapshot ||
     snapshot.version !== answer.knowledge_version ||

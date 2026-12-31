@@ -184,6 +184,8 @@ export type Answer = {
    * whole, 'percentage_points' a gap of fractions, 'usd' a dollar amount, 'number' or ''.
    */
   column_readings?: string[];
+  /** What a person reads over a column its query named for itself alone, by that name. */
+  headings?: Record<string, string>;
   rows: (string | null)[][];
   /** How many rows there are, where only the first of them are in `rows` and they were counted. */
   total_rows?: number | null;

@@ -220,3 +220,23 @@ test('the card, completed filters and source diagram follow language changes', a
   expect(container.querySelector('.current-calculation')).toHaveTextContent('請求日 ≥ 2013-11-01');
   expect(container.querySelector('.answer-availability')).toHaveTextContent('請求日');
 });
+
+test('a column its query named for itself alone is read by what was kept to head it', () => {
+  const stored = {
+    ...answer,
+    engine: 'ontop',
+    spec: null,
+    columns: ['inv', 'cnt', '청구서 수'],
+    headings: { inv: '청구서', cnt: '건수' },
+  } as unknown as Answer;
+  // Whatever knowledge is in hand: that of its version, of another, or none yet.
+  for (const known of [snapshot, { ...snapshot, version: 5 }, undefined]) {
+    const read = answerLanguage(stored, known, 'ko');
+    expect(read.columns).toEqual(['청구서', '건수', '청구서 수']);
+    expect(answerLanguage(read, known, 'ko').columns).toEqual(read.columns);
+  }
+  expect(stored.columns).toEqual(['inv', 'cnt', '청구서 수']);
+  expect(answerLanguage({ ...stored, headings: undefined }, undefined).columns).toEqual(
+    stored.columns,
+  );
+});

@@ -154,6 +154,23 @@ def _traced(bound: _Bound, level: Scope, column: exp.Column) -> tuple[TableKnowl
     return (table, name) if table is not None else None
 
 
+# What a stored value is shown through and stays the one it is.
+_THROUGH = (exp.Paren, exp.Cast, exp.TryCast)
+
+
+def _shown(bound: _Bound) -> list[tuple[str, tuple[TableKnowledge, str] | None]]:
+    """Each output of the statement: its name, and the catalog column it shows as it is stored."""
+    found = []
+    for output in root.expressions if (root := _root(bound)) is not None else ():
+        value = output.unalias()
+        while isinstance(value, _THROUGH):
+            value = value.this
+        plain = isinstance(value, exp.Column)
+        origin = _traced(bound, bound.levels[-1], value) if plain else None
+        found.append((output.alias_or_name, origin))
+    return found
+
+
 def _names(table: TableKnowledge) -> str:
     return table.label or table.name
 

@@ -28,16 +28,13 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Protocol
 
-from sqlglot import exp
-
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
-from core.query.entity_grain import _base, _bind, _Bound, _root, _traced
+from core.query.entity_grain import _base, _bind, _Bound
+from core.query.entity_grain import _shown as _outputs
 from core.query.spec import QuerySpec
 
 # A thing, told apart from the others: a concept, or a table and its key.
 type _Thing = tuple[str, str]
-# What an id is shown through and stays the one it is.
-_THROUGH = (exp.Paren, exp.Cast, exp.TryCast)
 
 
 class Shown(Protocol):
@@ -148,18 +145,11 @@ def _shown(snapshot: KnowledgeSnapshot, answer: Shown) -> list[ShownId]:
 
 
 def _of_sql(snapshot: KnowledgeSnapshot, bound: _Bound, columns: Sequence[str]) -> list[ShownId]:
-    root = _root(bound)
-    if root is None or len(root.expressions) != len(columns):
+    outputs = _outputs(bound)
+    if len(outputs) != len(columns):
         return []
-    found = []
-    for heading, shown in zip(columns, root.expressions, strict=True):
-        value = shown.unalias()
-        while isinstance(value, _THROUGH):
-            value = value.this
-        origin = _traced(bound, bound.levels[-1], value) if isinstance(value, exp.Column) else None
-        if origin is not None and (one := _id(snapshot, heading, *origin)) is not None:
-            found.append(one)
-    return found
+    read = [(h, origin) for h, (_, origin) in zip(columns, outputs, strict=True) if origin]
+    return [one for h, origin in read if (one := _id(snapshot, h, *origin)) is not None]
 
 
 def _id(

@@ -134,6 +134,9 @@ class PathAnswer(BaseModel):
     # after it passes the question on (answer._cascade).
     outputs: list[AskedOutput] = Field(default=[], exclude_if=lambda v: not v)
     unshown: list[str] = Field(default=[], exclude_if=lambda v: not v)
+    # What its writer says a person reads over each column, by the column's name (headings.py): of
+    # a path whose query names them for itself alone.
+    headings: dict[str, str] = Field(default={}, exclude_if=lambda v: not v)
     # The parts of the definitions in hand its writer says it applied, or not (told_parts):
     # held to its SQL where the answer is assembled (answer._cascade).
     told: list[ToldPart] = Field(default=[], exclude_if=lambda v: not v)

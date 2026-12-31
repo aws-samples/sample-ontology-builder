@@ -614,6 +614,7 @@ SAID_ANSWER = frozenset(
         "written",
         "conversation_definitions",
         "corrected_request",
+        "headings",  # the question's words for its columns, or its writer's
     }
 )
 COMPUTED_SPEC = frozenset(

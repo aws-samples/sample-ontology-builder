@@ -14889,6 +14889,14 @@
       "title": "Asked Columns",
       "default": []
      },
+     "headings": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Headings",
+      "default": {}
+     },
      "rows": {
       "items": {
        "items": {

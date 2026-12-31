@@ -72,7 +72,7 @@ NATIVE = (
 )
 
 
-def run_to_public(values, status="answered"):
+def run_to_public(values, status="answered", **said):
     now = datetime.now(UTC)
     artifacts = InMemoryArtifactStore()
     artifacts.put_json("snapshot", KNOWN.model_dump_json())
@@ -135,7 +135,7 @@ def run_to_public(values, status="answered"):
                     measures=[Measure(metric="missing.fixture_metric", label="Average")],
                 ).model_dump(mode="json")
             elif tool == "record_sparql":
-                value = {"answerable": True, "sparql": SPARQL}
+                value = {"answerable": True, "sparql": SPARQL, **said}
             else:
                 raise AssertionError(f"Unexpected model call: {tool}")
             return {
@@ -242,3 +242,17 @@ def test_a_scaled_average_of_no_row_is_passed_on_and_not_answered_as_zero():
         "empty",
     )
     assert not seen["answer"]["rows"]
+
+
+def test_what_the_writer_heads_a_column_with_is_kept_beside_the_name_the_sql_returns():
+    """To the screen, and never to what reads the column by its name (query/headings.py)."""
+    asked = [{"asked": "측정값 평균", "column": "scaled"}]
+    seen, [sql], _ = run_to_public([60000, 120000], headings=["평균 (분)"], outputs=asked)
+    assert seen["answer"]["columns"] == ["scaled"] and '"scaled"' in sql
+    assert seen["answer"]["headings"] == {"scaled": "평균 (분)"}
+    # Of another number of columns than it selects, or none: by the question's words for it.
+    for more in ({"headings": ["평균", "분"]}, {}):
+        seen, _, _ = run_to_public([60000], outputs=asked, **more)
+        assert seen["answer"]["headings"] == {"scaled": "측정값 평균"}
+    seen, _, _ = run_to_public([60000])
+    assert "headings" not in seen["answer"]
