@@ -78,6 +78,20 @@ def test_a_period_is_said_in_days_or_by_its_kind_and_the_one_written_stands():
     assert laid_over(kind, {"answerable": True, "period": MARCH}) == CALL
 
 
+def test_a_period_written_anew_is_the_inner_query_s_too():
+    """A question's rows are of one period, said by it or by its inner query."""
+    month = {"relative": "last_month"}
+    inner = {"measures": [COUNT], "period": MARCH}
+    call = {"answerable": True, "measures": [{"table": "over", "label": "most"}], "over": inner}
+    left = {name: value for name, value in inner.items() if name != "period"}
+    for said in ({"period_relative": month}, {"period": MARCH}):
+        assert laid_over(call, {"answerable": True, **said}) == call | said | {"over": left}
+    # One emptied, or said with the inner query written again, is as its writer wrote it.
+    assert laid_over(call, {"answerable": True, "period": None})["over"] == inner
+    both = {"answerable": True, "period_relative": month, "over": inner}
+    assert laid_over(call, both)["over"] == inner
+
+
 def test_what_is_no_edit_of_a_spec_is_as_it_was_written():
     template = {"$PARAMETER_NAME": "answerable"}
     assert laid_over(CALL, template) == template

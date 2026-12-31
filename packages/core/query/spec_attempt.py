@@ -59,7 +59,7 @@ from core.query.plan.held import (
 )
 from core.query.plan_only import all_kept, left_out_alone, relationship, to_its_table
 from core.query.previous_answer import previous_answer
-from core.query.relative_days import as_written, resolved
+from core.query.relative_days import as_written, resolved, said_once
 from core.query.scope_choice import every_reading, picked, picked_all_notes, scope_choice
 from core.query.service_choice import person_words
 from core.query.settle import SenseReading, by_sense, settle
@@ -547,7 +547,7 @@ def read_period(
     asks: bool = False,
 ) -> PeriodReading:
     spec, notes = resolved(snapshot, spec, today, question, chosen, edits=edits, asks=asks)
-    return PeriodReading(spec, tuple(notes))
+    return PeriodReading(said_once(spec), tuple(notes))
 
 
 @dataclass(frozen=True)

@@ -2305,7 +2305,9 @@ def _spec_path(
             state = state.mend(
                 attempt,
                 spec,
-                _RELATIVE_DAYS + (_DAYS_KEPT if carried(spec) else ""),
+                _RELATIVE_DAYS
+                + (_DAYS_INNER if spec.over is not None and spec.over.period else "")
+                + (_DAYS_KEPT if carried(spec) else ""),
                 "relative_days",
             )
             state = replace(state, readings=max(state.readings, attempt + 2))
@@ -5033,6 +5035,11 @@ _RELATIVE_DAYS = (
     "연도와 함께 말한 날짜만 적고, 그 말을 quote에 질문 그대로 적으세요. 상대로 말한 기간(어제, "
     "지난주, 최근 N일·N주·N개월, 올해)이나 연도 없는 날짜(7월, 7월 3일)는 날짜를 쓰지 말고 "
     "period_relative에 그 종류만 적으세요(period는 null)."
+)
+# Told beside it where they are an inner query's, which has no field for the kind.
+_DAYS_INNER = (
+    " 이 날짜는 안쪽 질의의 것(over.period)입니다. 종류는 바깥의 period_relative에 적으면 안쪽 "
+    "질의의 행도 그 기간으로 셉니다. over를 다시 적는다면 그 period는 null로 두세요."
 )
 # Told beside it where the days are the last answer's: right, but the words for them were lost.
 _DAYS_KEPT = (

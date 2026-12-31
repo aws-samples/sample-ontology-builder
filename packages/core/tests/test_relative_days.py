@@ -28,6 +28,7 @@ from core.query.relative_days import (
     days_not_stated,
     others_said,
     resolved,
+    said_once,
     told_lengths,
 )
 from core.query.spec import (
@@ -2117,6 +2118,130 @@ def test_a_month_beside_another_period_of_the_question_is_sent_back_as_before():
     assert as_named(SNAPSHOT, question, spec, D(2026, 7, 29)) == spec
     alone = spec.model_copy(update={"stated": listed[:1]})
     assert as_named(SNAPSHOT, question, alone, D(2026, 7, 29)) != alone
+
+
+IN_JUNE = {**ALL_JUNE, "quote": "June"}
+
+
+def named_months(first: int, last: int | None = None) -> RelativePeriod:
+    """The months of a year from the first to the last, named."""
+    if last is None:
+        return RelativePeriod(relative="named", month=first)
+    end = {"to_month": last, "to_day": 30 if last in (4, 6) else 31}
+    return RelativePeriod(relative="named_range", month=first, day=1, **end)
+
+
+Q1, Q2 = (D(2026, 1, 1), D(2026, 3, 31)), (D(2026, 4, 1), D(2026, 6, 30))
+MAY_JUNE = (D(2026, 5, 1), D(2026, 6, 30))
+
+
+def _of_months(days: tuple[date, date], quote: str | None, listed: list[str]) -> QuerySpec:
+    """The sales by country of some days, those words listed as the question's periods."""
+    stated = [Stated(kind="period", quote=words) for words in listed]
+    return by_country(period=Period(start=days[0], end=days[1], quote=quote), stated=stated)
+
+
+@pytest.mark.parametrize(
+    ("days", "quote", "listed", "question", "months"),
+    [
+        # Two of them side by side, each listed alone; one of them in the words of its period.
+        (MAY_JUNE, None, ["June", "May"], "June's sales and May's", (5, 6)),
+        (MAY_JUNE, None, ["6월", "5월"], "6월은 5월보다 얼마나 늘었어?", (5, 6)),
+        (MAY_JUNE, "5月", ["6月", "5月"], "6月は5月よりいくら多い", (5, 6)),
+        # A quarter of the year.
+        (Q1, "the first quarter", [], "In the first quarter?", (1, 3)),
+        (Q2, "Q2", ["Q2"], "Sales in Q2", (4, 6)),
+        (Q1, "1분기", [], "1분기 국가별 매출", (1, 3)),
+        (Q1, "第1四半期", [], "第1四半期の国別売上", (1, 3)),
+        # Beside a month in it, which is a figure's own to hold (period_coverage).
+        (Q2, "2분기", ["6월"], "2분기와 그 가운데 6월 매출", (4, 6)),
+    ],
+)
+def test_months_side_by_side_and_a_quarter_are_read_so_too(days, quote, listed, question, months):
+    spec = _of_months(days, quote, listed)
+    assert days_not_stated(question, spec)
+    read = as_named(SNAPSHOT, question, spec, D(2026, 7, 29))
+    assert (read.period, read.period_relative) == (None, named_months(*months))
+
+
+@pytest.mark.parametrize(
+    ("days", "quote", "listed", "question"),
+    [
+        # Months apart, with one between them no one said; one said that the days are not of.
+        (Q2, None, ["June", "April"], "June's sales and April's"),
+        (MAY_JUNE, None, ["June"], "June's sales and those before"),
+        ((D(2026, 5, 1), D(2026, 5, 31)), "May", ["June", "May"], "June's sales and May's"),
+        # Another quarter, the quarter of another year, or part of it.
+        (Q2, "1분기", [], "1분기 국가별 매출"),
+        ((D(2025, 1, 1), D(2025, 3, 31)), "1분기", [], "1분기 국가별 매출"),
+        ((D(2026, 1, 1), D(2026, 3, 30)), "1분기", [], "1분기 국가별 매출"),
+        # So many quarters back from today.
+        (Q2, "최근 1분기", [], "최근 1분기 국가별 매출"),
+        (Q1, "last quarter", [], "Sales last quarter"),
+        # From the end of a year into the next.
+        ((D(2025, 12, 1), D(2026, 1, 31)), None, ["12월", "1월"], "12월과 1월 매출"),
+    ],
+)
+def test_days_of_other_months_than_are_said_are_sent_back_as_before(days, quote, listed, question):
+    spec = _of_months(days, quote, listed)
+    assert as_named(SNAPSHOT, question, spec, D(2026, 7, 29)) == spec
+
+
+def test_a_quarter_of_a_calendar_the_data_defines_is_that_definition_s():
+    spec = _of_months(Q1, "1분기", [])
+    spec.period.calendar = "defined"
+    assert as_named(SNAPSHOT, "1분기 국가별 매출", spec, D(2026, 7, 29)) == spec
+
+
+def test_the_days_of_an_inner_query_are_read_as_the_month_they_are():
+    """Its writer's year is code's: read as the month, and nothing is asked of it again."""
+    question = "What does a country sell on average in June?"
+    named, _, _ = _asked_over(question, None, _averaged(None, period_relative=named_months(6)))
+    ran, calls, _ = _asked_over(question, None, _averaged(Period(**IN_JUNE)))
+    assert (ran, len(calls)) == (named, 1) and len(ran) == 1
+
+
+def test_its_writer_is_told_where_the_kind_of_an_inner_query_s_period_goes():
+    question, short = "What does a country sell on average in June?", D(2026, 6, 29)
+    named = _averaged(None, period_relative=named_months(6))
+    ran, calls, _ = _asked_over(
+        question, None, _averaged(Period(**{**IN_JUNE, "end": short})), named
+    )
+    assert (len(ran), len(calls)) == (1, 2)
+    told = "안쪽 질의의 것(over.period)"
+    assert told in json.dumps(calls[1]["messages"], ensure_ascii=False)
+    # Of the days of the question itself it is not.
+    days = by_country(period=Period(**{**IN_JUNE, "end": short}))
+    _, calls, _ = _asked_over("Sales by country in June", None, days, named)
+    assert told not in json.dumps(calls[1]["messages"], ensure_ascii=False)
+
+
+def test_a_period_the_inner_query_says_again_is_said_once():
+    """Told that the days are code's to find, a writer names the month and leaves its days where
+    they were: one period, where they are the same days of one date."""
+    on = {"table": "dw.sales", "column": "base_dt"}
+    own, said = Period(**ALL_JUNE), Period(**IN_JUNE, column=on)
+    once = said_once(_averaged(said, period=own))
+    assert once.over.period is None and once.period == own.model_copy(
+        update={"column": said.column}
+    )
+    # By another date, of other days, or said by one of them alone: as it is.
+    other = said.model_copy(update={"end": D(2026, 6, 29)})
+    elsewhere = own.model_copy(update={"column": said.column.model_copy(update={"column": "sold"})})
+    for spec in (
+        _averaged(said, period=elsewhere),
+        _averaged(other, period=own),
+        _averaged(said),
+        _averaged(None, period=own),
+        by_country(period=own),
+    ):
+        assert said_once(spec) == spec
+    # As it is read: the month named beside the days is the month alone.
+    question = "What does a country sell on average in June?"
+    named = _averaged(None, period_relative=named_months(6))
+    twice = _averaged(Period(**IN_JUNE), period_relative=named_months(6))
+    ran, calls, _ = _asked_over(question, None, twice)
+    assert (ran, len(calls)) == (_asked_over(question, None, named)[0], 1) and len(ran) == 1
 
 
 def test_a_month_of_several_years_of_the_data_is_the_person_s_to_say():

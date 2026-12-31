@@ -37,7 +37,7 @@ from core.query.asked_words import asked as asked_sentence
 from core.query.counted_days import day_written as _day
 from core.query.notes import Note, note
 from core.query.plan.errors import ResolveError
-from core.query.plan.periods import check_quote, clock_from, relative_days, said_in
+from core.query.plan.periods import check_quote, clock_from, month_end, relative_days, said_in
 from core.query.sentences import without
 from core.query.spec import (
     Clarification,
@@ -1021,6 +1021,26 @@ _MONTH_ALONE = re.compile(
     rf"|(?:(?:in|for|of|during)\s+)?(?P<name>{'|'.join(calendar.month_name[1:])}))",
     re.IGNORECASE,
 )
+# A quarter of the year said so: 1분기, 第1四半期, Q1, the first quarter.
+_NTH = ("first", "second", "third", "fourth")
+_QUARTER_ALONE = re.compile(
+    r"(?:(?:in|for|of|during)\s+)?(?:the\s+)?(?:[제第]?\s*(?P<number>[1-4])\s*(?:분기|四半期)"
+    rf"|Q(?P<q>[1-4])|(?P<name>{'|'.join(_NTH)})\s+quarter)",
+    re.IGNORECASE,
+)
+
+
+def _months_alone(words: str) -> set[int]:
+    """The months of a year some words are and say nothing else of: one of them, or a quarter's
+    three. None of any other words: "the first week of June" is no month."""
+    if said := _MONTH_ALONE.fullmatch(words.strip()):
+        names = [name.casefold() for name in calendar.month_name]
+        return {int(said["number"]) if said["number"] else names.index(said["name"].casefold())}
+    if said := _QUARTER_ALONE.fullmatch(words.strip()):
+        number = said["number"] or said["q"]
+        nth = int(number) if number else _NTH.index(said["name"].casefold()) + 1
+        return {3 * nth - 2, 3 * nth - 1, 3 * nth}
+    return set()
 
 
 def as_named(
@@ -1030,30 +1050,54 @@ def as_named(
     today: date,
     chosen: Sequence[str] = (),
 ) -> QuerySpec:
-    """`spec` with a month the question says without its year ("May", "5월"), written as its days,
-    read as that month where those are the very days code finds for it: its writer read the year
-    code does, and naming the month again would change nothing of the answer (2026-12-31: of the
-    turns of the open business questions, one waited 37 seconds for it). Any other is as it was,
-    and is sent back: another year, days that are not the whole month, a month whose year is the
-    person's to say, and one beside another period of the question (unheld_periods)."""
-    period = spec.period
-    if period is None or spec.period_relative is not None or unheld_periods(question, spec):
+    """`spec` with the months the question says without their year ("May", "5월", "May and June",
+    "the first quarter"), written as the days of its rows or of its inner query's, read as those
+    months where they are the very days code finds for them: its writer read the year code does, and
+    naming them again would change nothing of the answer (2026-12-31: of the turns of the open
+    business questions, one waited 37 seconds for it). Any other is as it was, and is sent back:
+    another year, days that are not whole months or are of more of them than are said, months whose
+    year is the person's to say, those beside another period of the question, and a calendar the
+    data defines (period_calendar)."""
+    asked = _asked_days(spec)
+    if len(asked) != 1 or spec.period_relative is not None or asked[0].calendar == "defined":
         return spec
-    said = _MONTH_ALONE.fullmatch((period.quote or "").strip())
-    if said is None or _quoted_at(period.quote or "", question) is None:
+    [period] = asked
+    if period.quote and _quoted_at(period.quote, question) is None:
         return spec
-    names = [name.casefold() for name in calendar.month_name]
-    month = int(said["number"]) if said["number"] else names.index(said["name"].casefold())
-    if month != period.start.month:
+    words = [*([period.quote] if period.quote else []), *unheld_periods(question, spec)]
+    said = [_months_alone(w) for w in words]
+    first, last = period.start.month, period.end.month
+    whole = period.start.day == 1 and period.end == month_end(period.end)
+    if not whole or not all(said) or set().union(*said) != {*range(first, last + 1)}:
         return spec
-    named = RelativePeriod(relative="named", month=month, column=period.column)
-    read = spec.model_copy(update={"period": None, "period_relative": named})
+    named = RelativePeriod(relative="named", month=first, column=period.column)
+    if first != last:
+        ends = {"day": 1, "to_month": last, "to_day": period.end.day}
+        named = named.model_copy(update={"relative": "named_range", **ends})
+    over = spec.over and spec.over.model_copy(update={"period": None})
+    read = spec.model_copy(update={"period": None, "period_relative": named, "over": over})
     try:
         found = resolved(snapshot, read, today, question, chosen)[0].period
     except PeriodAsked:
         return spec
     same = found is not None and (found.start, found.end) == (period.start, period.end)
     return read if same else spec
+
+
+def said_once(spec: QuerySpec) -> QuerySpec:
+    """`spec` with days both it and its inner query say, by one date or by none named, said once:
+    its own, which are those the inner rows are of (definition table over.period). Its writer, told
+    that the days are code's to find, names the period beside the days it wrote before."""
+    own, inner = spec.period, spec.over.period if spec.over is not None else None
+    if own is None or inner is None or (own.start, own.end) != (inner.start, inner.end):
+        return spec
+    if own.column is not None and inner.column is not None and own.column != inner.column:
+        return spec
+    own = own.model_copy(update={"column": own.column or inner.column})
+    assert spec.over is not None
+    return spec.model_copy(
+        update={"period": own, "over": spec.over.model_copy(update={"period": None})}
+    )
 
 
 def data_span(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[date | None, date] | None:
@@ -1076,8 +1120,6 @@ def data_span(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[date | None
 def _named_in(r: RelativePeriod, year: int) -> tuple[date, date] | None:
     """The named period (a month, a day, a range of days said without a year) in `year`;
     None when that year has no such day (29 February)."""
-    from core.query.plan.periods import month_end
-
     try:
         if r.relative == "named" and r.day is None and r.month:
             start = date(year, r.month, 1)

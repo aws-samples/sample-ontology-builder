@@ -51,7 +51,7 @@ _OF_THIS = (
 # What a call says of itself alone: why it does not answer.
 _UNANSWERED = ("clarify", "chat", "unsupported", "refused_for", "lacks", "parts")
 # The one thing two fields say, each in its own way.
-_ONE_THING = (("period", "period_relative"),)
+_PERIOD = ("period", "period_relative")
 # What an asked output names by its label.
 _LABELLED = ("measures", "dimensions")
 _FIELDS = QuerySpec.model_fields.keys() | SpecEdit.model_fields.keys()
@@ -86,10 +86,13 @@ def laid_over(before: Mapping[str, Any], again: dict[str, Any]) -> dict[str, Any
     answered = before.get("answerable") is True
     answers = now.setdefault("answerable", answered) is True
     left = {*_UNANSWERED, *(["reason"] if answers is not answered else [])}
-    for one in _ONE_THING:
-        if any(now.get(name) for name in one):
-            left.update(one)
+    if any(now.get(name) for name in _PERIOD):
+        left.update(_PERIOD)
     stands = {name: value for name, value in before.items() if name not in left | now.keys()}
+    inner = stands.get("over")
+    if isinstance(inner, dict) and any(now.get(name) for name in _PERIOD):
+        # Those of an inner query are the question's too: a period written anew is in their place.
+        stands["over"] = {name: value for name, value in inner.items() if name != "period"}
     log.info("intent.amended wrote=%d kept=%d", len(again), len(stands))
     return _by_their_labels(before, stands | now)
 
