@@ -3011,6 +3011,14 @@ def identity_example(c: Chooser, w: World | None = None) -> Example:
 SHAPES = ("bins", "first_last", "between", "window", "shift")
 
 
+def _moved(c: Chooser) -> dict[str, Any]:
+    """How the period a figure is counted over is moved from the question's (D26), and whether to
+    the day it opens with (D79)."""
+    opened = c.chance(0.3)
+    by = c.pick(["previous", "year_ago", *([None] if opened else [])])
+    return {**({"period_shift": by} if by else {}), **({"opening": True} if opened else {})}
+
+
 def shaped_example(c: Chooser, kind: str, w: World | None = None) -> Example:
     """A question of one of the other figure shapes (definition table dim.bins, agg.first_last,
     between, window, shift.period), drawn apart from `example` so that the examples it
@@ -3091,8 +3099,7 @@ def shaped_example(c: Chooser, kind: str, w: World | None = None) -> Example:
         else:
             spec["measures"] = [base, base.model_copy(update={"window": window, "label": "그중"})]
     else:
-        shift = c.pick(["previous", "year_ago"])
-        moved = base.model_copy(update={"period_shift": shift, "label": "전"})
+        moved = base.model_copy(update={**_moved(c), "label": "전"})
         spec["measures"] = [base, moved] if c.chance(0.8) else [moved]
         if c.chance(0.3):
             other = LOGINS if counted == PAY else PAY
@@ -6736,7 +6743,7 @@ def parent_date_example(c: Chooser, kind: str | None = None) -> Example:
     elif kind == "shifted":
         start, end = c.pick(PERIODS[:5])
         spec["period"] = spec["period"].model_copy(update={"start": start, "end": end})
-        moved = {"period_shift": c.pick(["previous", "year_ago"]), "label": "전"}
+        moved = {**_moved(c), "label": "전"}
         spec["measures"].append(spec["measures"][0].model_copy(update=moved))
         if c.chance(0.4):
             rate = Derived(op=c.pick(["change_rate", "difference"]), of=0, other=1)
@@ -7332,7 +7339,7 @@ def _first_step(c: Chooser, w: World, kind: str, feats: set[str]) -> FirstMade:
         inner["period"] = _in_days(c, w, [PAY], start, end)
         own = {"filters": [_own_condition(c, w)]} if c.chance(0.7) else {}
         now = measures[0].model_copy(update=own)
-        before = {"label": "전", "period_shift": c.pick(["previous", "year_ago"])}
+        before = {"label": "전", **_moved(c)}
         if own and c.chance(0.4):
             before["filters"] = [_own_condition(c, w)]
         measures = [now, now.model_copy(update=before)]
@@ -7565,7 +7572,7 @@ def _of_several(c: Chooser, w: World, kind: str, via: Sequence[str] = ()) -> dic
         start, end = c.pick(PERIODS[:5])
         spec["period"] = _in_days(c, w, tables, start, end)
         at = c.int(0, n - 1)
-        before = {"label": "전", "period_shift": c.pick(["previous", "year_ago"])}
+        before = {"label": "전", **_moved(c)}
         if c.chance(0.5):
             before["filters"] = [_own_of(c, w, tables[at])]
         measures.append(measures[at].model_copy(update=before))
@@ -10268,7 +10275,7 @@ def calculation_example(
         signup = ColumnRef(table=PLAYERS, column="signup_on")
         rows = {"window": Window(column=on, anchor=signup, start_days=0, end_days=c.pick([7, 30]))}
     elif said == "period_shift":
-        rows = {"period_shift": c.pick(["previous", "year_ago"])}
+        rows = _moved(c)
     elif said in ("again", "asked"):
         _known_values(c, w)
         beside = _by_its_own(c, own, players=kind == "apart")

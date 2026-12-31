@@ -11428,6 +11428,12 @@ export interface components {
              */
             period_shift?: ("previous" | "year_ago") | null;
             /**
+             * Opening
+             * @description 기간이 시작할 때 있던 수(월초 회원 수, 기초 재고): 기간 첫날의 바로 전날 하루의 값으로 계산. 날마다의 상태를 적는 테이블(table_role snapshot)의 측정에 쓴다. 기간 중 생긴 수를 기간이 시작할 때 있던 수로 나누는 비율의 분모가 이것이다. period가 있어야 하고 시간 단위 차원과는 함께 쓰지 않는다
+             * @default false
+             */
+            opening: boolean;
+            /**
              * Divide By
              * @description 비율일 때 분모 지표 id. 다른 테이블의 지표도 된다 (분자 지표를 분모 지표로 나눈 값)
              */

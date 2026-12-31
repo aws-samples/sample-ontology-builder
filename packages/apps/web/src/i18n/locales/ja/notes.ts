@@ -394,6 +394,9 @@ export default {
   shift: {
     previous: '直前の期間は{{start}}〜{{end}}で計算しました。',
     year_ago: '1年前は{{start}}〜{{end}}で計算しました。',
+    opening: '期間が始まる時点の値は、直前の日である{{start}}の値で計算しました。',
+    previous_opening: '直前の期間が始まる時点の値は、{{start}}の値で計算しました。',
+    year_ago_opening: '1年前の期間が始まる時点の値は、{{start}}の値で計算しました。',
   },
   top: {
     per_group: '{{dimension}}ごとに{{measure}}の上位{{n}}件だけを残しました。',

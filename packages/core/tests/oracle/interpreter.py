@@ -1005,6 +1005,12 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # Named (via), it is followed, for what it is. One under a condition to a table that names nothing
 # back (the places that are depots, a group of codes) is a reference as any other.
 
+# D79 (definition table shift.period, `opening`) What a period opens with is what stood at the close
+# of the day before its first: the members a month began with, the stock a season began with. A
+# figure moved so is counted over that one day, whatever the period's length, and meets the others
+# as any moved figure does (D26). It is of the day by the figure's own date. A day of which the
+# table has no row is read as D26 has it for a group without one.
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -2974,7 +2980,7 @@ def _state_asked(spec: QuerySpec) -> tuple[QuerySpec, date | None]:
         raise Undefined("condition.one_row_period", "a state of several days")
     others = [spec.rows_in, spec.windows, spec.during, spec.near, spec.funnel, spec.parts]
     others += [x for m in asked.measures for x in (m.rows_in, m.window, m.between, m.gap)]
-    others += [m.period_shift for m in asked.measures] + [d.rows_in for d in groups]
+    others += [m.period_shift or m.opening for m in asked.measures] + [d.rows_in for d in groups]
     if any(others):
         raise uncovered("plan.unplanned", "the period of a state read by more than it")
     return spec.model_copy(update={"period": None}), spec.period.end if spec.period else None
@@ -3394,6 +3400,7 @@ _NOT_LABELLED = (
     "expression",
     "window",
     "period_shift",
+    "opening",
     "divide_by",
     "denominator_scope",
     "ranked_by",
@@ -4028,7 +4035,8 @@ def resolve_measures(data: Data, spec: QuerySpec) -> list[Figure | DerivedFigure
             # D17: the base's own fields written again on it are the same words twice.
             base = spec.measures[m.derive.of] if 0 <= m.derive.of < len(spec.measures) else None
             fields = (
-                *("metric", "aggregation", "period_shift", "gap", "between", "expression"),
+                *("metric", "aggregation", "period_shift", "opening"),
+                *("gap", "between", "expression"),
                 "given_in",
             )
             if any(
@@ -4163,7 +4171,7 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         separator=m.separator,
         between=m.between,
         window=m.window,
-        shift=m.period_shift,
+        shift="_".join(x for x in (m.period_shift, "opening" if m.opening else None) if x) or None,
         decimal_average=bool(
             agg == "avg"
             and column
@@ -6996,13 +7004,14 @@ def _calculated(measures: list[dict[str, Any]], held: Mapping[str, Any]) -> list
 
 
 # What a reference to a calculation may say of the rows it is counted on.
-_OF_THE_ROWS = ("filters", "rows_in", "window", "period_shift")
+_OF_THE_ROWS = ("filters", "rows_in", "window", "period_shift", "opening")
 
 
 def _names_days(value: Any) -> bool:
     """D51: whether what is asked (as JSON) names a day, or days, or tells them apart."""
     if isinstance(value, dict):
-        said = {"period", "period_relative", "time_grain", "period_shift", "date"} & value.keys()
+        said = {"period", "period_relative", "time_grain", "date"} & value.keys()
+        said |= {"period_shift", "opening"} & value.keys()
         apart = {"window", "windows", "during"} & value.keys()
         return bool(said or apart) or any(map(_names_days, value.values()))
     if isinstance(value, list):
@@ -7134,7 +7143,11 @@ def _made_of_each(asked: dict[str, Any], held: Mapping[str, Any]) -> None:
     counted = [m for m in asked.get("measures", []) if "derive" not in m]
     if not any(map(of_each, counted)):
         return
-    if len(counted) > 1 or "over" in asked or counted[0].keys() & {"when_missing", "period_shift"}:
+    if (
+        len(counted) > 1
+        or "over" in asked
+        or counted[0].keys() & {"when_missing", "period_shift", "opening"}
+    ):
         raise uncovered("held.things_place", "beside another number")
     d = held[counted[0]["definition"]]
     _refuse_alike(d.over.measures)
@@ -7512,7 +7525,7 @@ def _interpret(
     _refuse_overall(spec)
     if spec.over is not None:
         return over_answer(ctx)
-    if any(m.period_shift for m in spec.measures):
+    if any(m.period_shift or m.opening for m in spec.measures):
         return _unshown(shifted_answer(ctx), asked)
     if spec.funnel is not None:
         return funnel_answer(ctx)
@@ -8257,11 +8270,17 @@ def months_later(d: date, months: int) -> date:
 
 def shifted_period(period: Range, shift: str) -> Range:
     """D26: a year before; from a month's first day, as many months before; else as many
-    days just before."""
+    days just before. D79: what the period opens with, or the one so found."""
     start, end = period.start, period.end
     assert start is not None and end is not None
     if shift == "year_ago":
         return Range(months_later(start, -12), months_later(end, -12))
+    if "opening" in shift:
+        of = shift.split("_opening")[0]
+        moved = shifted_period(period, of) if of != "opening" else period
+        assert moved.start is not None
+        eve = date.fromordinal(moved.start.toordinal() - 1)
+        return Range(eve, eve)
     if start.day == 1:
         months = (end.year - start.year) * 12 + end.month - start.month + 1
         return Range(months_later(start, -months), months_later(end, -months))
@@ -8300,7 +8319,9 @@ def shifted_answer(ctx: Context) -> Answer:
         asked = spec.model_copy(
             update={
                 "measures": [
-                    spec.measures[f.index].model_copy(update={"period_shift": None})
+                    spec.measures[f.index].model_copy(
+                        update={"period_shift": None, "opening": False}
+                    )
                     for f in figures
                 ],
                 "period": contract.Period(

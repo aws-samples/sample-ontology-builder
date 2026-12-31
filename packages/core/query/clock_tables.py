@@ -59,7 +59,7 @@ def _simple(spec: QuerySpec) -> bool:
             or m.between
             or m.expression
             or m.overall
-            or m.period_shift
+            or m.moved
             or m.ranked_by
             or m.reading
             or m.aggregation in {"first", "last", "list"}

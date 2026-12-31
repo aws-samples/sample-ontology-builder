@@ -1527,6 +1527,15 @@ class GivenIn(BaseModel):
 _Shown = Aggregation | Literal["first", "last", "list"] | None
 _SHOWN: TypeAdapter[_Shown] = TypeAdapter(_Shown)
 
+# How the period a figure is counted over is moved from the question's (definition table
+# shift.period): to the one before or a year before, and to the one day either opens with.
+Moved = Literal["previous", "year_ago", "opening", "previous_opening", "year_ago_opening"]
+_OPENED: dict[str | None, Moved] = {
+    None: "opening",
+    "previous": "previous_opening",
+    "year_ago": "year_ago_opening",
+}
+
 
 class Measure(BaseModel):
     """A published metric, an ad-hoc aggregate over one mapped column, a figure derived
@@ -1637,6 +1646,17 @@ class Measure(BaseModel):
         description="같은 측정을 직전 같은 길이의 기간(previous) 또는 1년 전(year_ago)으로 옮겨 "
         "계산. period가 있어야 하고 시간 단위 차원과는 함께 쓰지 않는다",
     )
+    # What the question's period, or the one `period_shift` moves it to, opens with: the figure of
+    # the one day before its first (definition table shift.period). A field of its own, and no
+    # value of period_shift: a release that does not know it still reads the answers that hold it.
+    opening: bool = Field(
+        default=False,
+        exclude_if=lambda value: not value,
+        description="기간이 시작할 때 있던 수(월초 회원 수, 기초 재고): 기간 첫날의 바로 전날 "
+        "하루의 값으로 계산. 날마다의 상태를 적는 테이블(table_role snapshot)의 측정에 쓴다. 기간 "
+        "중 생긴 수를 기간이 시작할 때 있던 수로 나누는 비율의 분모가 이것이다. period가 있어야 "
+        "하고 시간 단위 차원과는 함께 쓰지 않는다",
+    )
     divide_by: str | None = Field(
         default=None,
         description="비율일 때 분모 지표 id. 다른 테이블의 지표도 된다 "
@@ -1695,6 +1715,11 @@ class Measure(BaseModel):
     # Set by the code: those of the columns it reads the numbers of that are each read in the unit
     # they are given in (definition table measure.given_in).
     given_in: SkipJsonSchema[list[GivenIn]] = Field(default=[], exclude_if=_empty)
+
+    @property
+    def moved(self) -> Moved | None:
+        """How its period is moved from the question's; None where it is not."""
+        return _OPENED[self.period_shift] if self.opening else self.period_shift
 
     @field_validator("aggregation", mode="wrap")
     @classmethod

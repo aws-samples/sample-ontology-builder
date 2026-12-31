@@ -414,6 +414,9 @@ export default {
   shift: {
     previous: 'The period before is {{start}}–{{end}}.',
     year_ago: 'A year before is {{start}}–{{end}}.',
+    opening: 'What the period opens with is the value of the day before it, {{start}}.',
+    previous_opening: 'What the period before opens with is the value of {{start}}.',
+    year_ago_opening: 'What the period a year before opens with is the value of {{start}}.',
   },
   top: {
     per_group: 'Kept the top {{n}} by {{measure}} within each {{dimension}}.',

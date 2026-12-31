@@ -159,6 +159,28 @@ def test_a_bucket_starts_on_its_grain_s_first_day_and_shifts_by_whole_buckets(
         ),
         # Any other: as many days just before.
         (date(2026, 7, 10), date(2026, 7, 16), "previous", (date(2026, 7, 3), date(2026, 7, 9))),
+        # What it opens with: the one day before, however long it is.
+        (date(2026, 3, 1), date(2026, 5, 31), "opening", (date(2026, 2, 28), date(2026, 2, 28))),
+        (date(2026, 1, 1), date(2026, 1, 1), "opening", (date(2025, 12, 31), date(2025, 12, 31))),
+        # And what the one before it opens with, or the same a year before.
+        (
+            date(2026, 5, 1),
+            date(2026, 5, 31),
+            "previous_opening",
+            (date(2026, 3, 31), date(2026, 3, 31)),
+        ),
+        (
+            date(2026, 5, 8),
+            date(2026, 5, 14),
+            "previous_opening",
+            (date(2026, 4, 30), date(2026, 4, 30)),
+        ),
+        (
+            date(2026, 3, 1),
+            date(2026, 3, 31),
+            "year_ago_opening",
+            (date(2025, 2, 28), date(2025, 2, 28)),
+        ),
     ],
 )
 def test_a_shifted_period_is_the_one_just_before_or_a_year_before(start, end, shift, before):

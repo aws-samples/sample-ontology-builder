@@ -205,7 +205,8 @@ def _read_for(level: QuerySpec | InnerQuery, d: HeldDefinition) -> list[Measure]
 
 
 def _rows_of(m: Measure, d: HeldDefinition) -> Measure:
-    said = {name: getattr(m, name) for name in ("filters", "rows_in", "window", "period_shift")}
+    names = ("filters", "rows_in", "window", "period_shift", "opening")
+    said = {name: getattr(m, name) for name in names}
     return Measure(aggregation="count", table=m.table or d.table, label="n", **said)
 
 
@@ -224,7 +225,7 @@ def _all_from(level: QuerySpec | InnerQuery, since: Since, figures: Sequence[Mea
     """Whether a question's own words leave out every row from before the day: its period, or a
     condition of it, begins then or later by the very date that tells them."""
     day = day_of(str(since.rows.value))
-    if day is None or any(m.period_shift is not None for m in figures):
+    if day is None or any(m.moved is not None for m in figures):
         return False
 
     def of_that_date(x: Condition | ColumnRef) -> bool:

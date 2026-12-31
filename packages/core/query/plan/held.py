@@ -254,7 +254,9 @@ class Placed:
 # What a reference to a calculation over many rows says of the rows it is counted on, beside
 # its id: asked of every figure the definition counts, the numerator's and the denominator's
 # alike ("the rework rate of tyre repairs": both are of tyre repairs).
-_ROWS = ("filters", "rows_in", "used_terms", "excluded_terms", "window", "period_shift")
+_SAID_ROWS = ("filters", "rows_in", "used_terms", "excluded_terms", "window", "period_shift")
+# What its period opens with is told beside the field, where there is a table to read it of.
+_ROWS = (*_SAID_ROWS, "opening")
 # How the definition's number is shown, what it is where a value is missing, and the places of
 # the question's numbers in QuerySpec.stated: those pick a metric's reading, which a definition
 # has none of, so each is looked for in the spec's conditions (condition_coverage.dropped).
@@ -263,7 +265,7 @@ _OWN = frozenset({"definition", "label", "decimals", "when_missing", "stated"})
 # Where a calculation over many rows is written, told with the other two while one is held.
 _MEASURES_STAND = (
     " measures는 측정값(measures)의 자리에 그 id와 label을 쓰고, 그 계산이 셀 행을 좁힐 때만 "
-    f"{'·'.join(_ROWS)}를 함께 쓰세요."
+    f"{'·'.join(_SAID_ROWS)}를 함께 쓰세요."
 )
 # And where the classes a definition names are.
 _CLASSES_STAND = (
@@ -281,7 +283,7 @@ def _altered_said(altered: Sequence[Altered]) -> str:
         "썼습니다:\n"
         + "\n".join(said)
         + "\n그 정의의 수를 묻는 질문이면 그 필드를 빼세요. 다른 수를 묻는 질문이면 id로 가리키지 "
-        f"말고 그 계산을 쓰세요. 셀 행을 좁히는 {'·'.join(_ROWS)}는 id와 함께 써도 됩니다."
+        f"말고 그 계산을 쓰세요. 셀 행을 좁히는 {'·'.join(_SAID_ROWS)}는 id와 함께 써도 됩니다."
     )
 
 
@@ -517,7 +519,7 @@ def _counted_on(figure: Measure, said: Mapping[str, Any], at: str) -> Measure:
         own = getattr(figure, name)
         if isinstance(value, list):
             value = [*own, *(x for x in value if x not in own)]
-        elif own is not None and own != value:
+        elif own not in (None, False, value):
             raise Unsupported("plan.unplanned", field=f"{at}.{name}")
         update[name] = value
     return figure.model_copy(update=update)
@@ -631,7 +633,7 @@ def _days_said(spec: QuerySpec) -> tuple[bool, bool]:
     each = any(isinstance(m, Dimension) and m.time_grain is not None for _, m in _walk(spec))
     some = any(
         isinstance(m, Period | RelativePeriod | Window | During)
-        or (isinstance(m, Measure) and m.period_shift is not None)
+        or (isinstance(m, Measure) and m.moved is not None)
         or (isinstance(m, RowsIn) and m.date is not None)
         or (isinstance(m, Condition) and named(m))
         for _, m in _walk(spec)
@@ -824,7 +826,7 @@ def _of_each_thing(spec: QuerySpec, held: Mapping[str, HeldDefinition]) -> Query
     assert of is not None
     if other_number(m, d):
         return spec  # sent back as any other calculation's (_with_calculations)
-    own = ("when_missing", "period_shift")
+    own = ("when_missing", "period_shift", "opening")
     unsaid = [
         *(["over"] if spec.over is not None else []),
         *(f"measures[{i}]" for i, x in enumerate(spec.measures) if i != at and x.derive is None),

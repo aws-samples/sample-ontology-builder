@@ -36,7 +36,7 @@ UNUSED = "period.column_unused"
 # What of a question, of a figure and of a breakdown is read in the question's period too, or is
 # of another question's rows.
 _OF_A_QUESTION = ("over", "parts", "records_from", "funnel", "during", "windows", "near")
-_OF_A_FIGURE = ("reading", "gap", "between", "window", "period_shift")
+_OF_A_FIGURE = ("reading", "gap", "between", "window", "moved")
 _OF_A_BREAKDOWN = ("time_grain", "rows_in", "membership")
 
 

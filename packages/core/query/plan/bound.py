@@ -14,6 +14,7 @@ from core.query.spec import (
     RANK_OPS,
     DimensionOrder,
     ElapsedUnit,
+    Moved,
     RelativeKind,
     RelativePeriod,
     RoundWay,
@@ -27,7 +28,7 @@ SpecPath = str
 # read either way, as phase 1 does).
 DateForm = Literal["iso_date", "iso_time", "compact_date", "compact_time", "iso_or_compact"]
 Grain = Literal["day", "week", "month", "year"]
-Shift = Literal["previous", "year_ago"]
+Shift = Moved
 Aggregation = Literal[
     "sum",
     "count",

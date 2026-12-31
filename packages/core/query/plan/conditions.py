@@ -67,6 +67,7 @@ _NOT_LABELLED = (
     "expression",
     "window",
     "period_shift",
+    "opening",
     "divide_by",
     "denominator_scope",
     "when_missing",

@@ -28,7 +28,7 @@ from core.query.spec import (
 # What else of a question, of its inner query, of a figure and of a breakdown is read in time.
 _IN_TIME = ("parts", "funnel", "during", "windows", "rows_in", "near", "top_share")
 _INNER_IN_TIME = ("period", "windows", "rows_in")
-_FIGURE_IN_TIME = ("rows_in", "gap", "between", "window", "period_shift")
+_FIGURE_IN_TIME = ("rows_in", "gap", "between", "window", "moved")
 _GROUP_IN_TIME = ("rows_in", "membership")
 
 

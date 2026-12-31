@@ -629,6 +629,9 @@ def tool_spec(
     definitions = schema.get("$defs", {})
     if not square_root:
         definitions["Expression"]["properties"].pop("sqrt", None)
+    if snapshot is None or not any(t.role == "snapshot" for t in snapshot.tables):
+        # What a period opens with is read of a table that keeps a state of each day.
+        definitions["Measure"]["properties"].pop("opening")
     if snapshot is not None and times_in_a_row(snapshot):
         # (Whole units alone are what a DATE_DIFF written as SQL counts: written_sql.)
         definitions["ElapsedTime"]["properties"].pop("whole")

@@ -2611,7 +2611,7 @@ def overall_checked(spec: QuerySpec) -> None:
         assert m.overall is not None
         if m.derive is not None:
             raise ResolveError("overall.derived", measure=m.label)
-        if m.period_shift is not None:
+        if m.moved is not None:
             raise ResolveError("overall.shift", measure=m.label)
         within = m.overall.within
         wrong = next((w for w in within if not 0 <= w < len(spec.dimensions)), None)

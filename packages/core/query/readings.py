@@ -103,7 +103,7 @@ def _plain(measure: Measure) -> bool:
     return not any(
         (
             measure.window,
-            measure.period_shift,
+            measure.moved,
             measure.overall,
             measure.gap,
             measure.between,

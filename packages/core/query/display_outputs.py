@@ -64,7 +64,7 @@ def _ordering_column(spec: QuerySpec, columns: list[str]) -> int | None:
             m.table != measure.table
             or m.metric
             or m.window
-            or m.period_shift
+            or m.moved
             or m.divide_by
             or m.gap
             or m.between

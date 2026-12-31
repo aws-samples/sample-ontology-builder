@@ -134,6 +134,7 @@ _NOT_DERIVED = (
     "expression",
     "window",
     "period_shift",
+    "opening",
     "divide_by",
     "denominator_scope",
     "when_missing",
@@ -333,20 +334,21 @@ def _resolved(
         # outer predicate or classification. An inner result has no period to shift.
         if not spec.measures and not outer_entity_list:
             raise ResolveError("measures.none")
-        if any(m.period_shift for m in spec.measures):
+        if any(m.moved for m in spec.measures):
             raise ResolveError("shift.over_unsupported")
         return _over(snapshot, spec, today, question)
     counted_ids = _counted(snapshot, spec)
     if counted_ids:
         _named_column(snapshot, spec, counted_ids)
-    if any(m.period_shift for m in spec.measures):
+    if any(m.moved for m in spec.measures):
         # Definition table shift.period: no time bucket beside it, and a period to move. The bucket
         # first: a trend refused for its missing period came back with one and was refused
         # again; told it is a trend, the intent's retry compares with the value before.
+        of = "shift" if any(m.period_shift for m in spec.measures) else "opening"
         if any(d.time_grain for d in spec.dimensions):
-            raise ResolveError("shift.time_dimension")
+            raise ResolveError(f"{of}.time_dimension")
         if spec.period is None:
-            raise ResolveError("shift.period")
+            raise ResolveError(f"{of}.period")
     placed = _placed(snapshot, spec, counted_ids)
     if len(placed) > 1:
         if spec.top is not None and spec.top.rows:
@@ -861,14 +863,14 @@ def _placed(
             raise incomplete(snapshot, spec, m)
         key = (
             *_part_of(snapshot, spec, table, metric.time_column if metric else None, axis),
-            m.period_shift,
+            m.moved,
         )
         below_id = _denominator(snapshot, m, metric)
         if below_id is None:
             parts.setdefault(key, []).append(Placed(i, m))
             continue
         below = _metric(snapshot, below_id)
-        other = (*_part_of(snapshot, spec, below.table, below.time_column, axis), m.period_shift)
+        other = (*_part_of(snapshot, spec, below.table, below.time_column, axis), m.moved)
         if other == key:
             parts.setdefault(key, []).append(Placed(i, m))
             continue

@@ -858,7 +858,7 @@ def missing_constructs(spec: QuerySpec | None, sparql: str) -> list[str]:
         and m.derive.op in _RELATING
         and not (m.derive.op == "change_rate" and m.derive.other is not None)
     ]
-    wanted += ["period_shift"] if any(m.period_shift for m in spec.measures) else []
+    wanted += ["period_shift"] if any(m.moved for m in spec.measures) else []
     wanted += ["top_per_group"] if spec.top_per_group is not None else []
     if not wanted and not spec.dimensions:
         return []

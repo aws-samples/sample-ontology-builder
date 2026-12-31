@@ -198,7 +198,7 @@ def _days_not_stated(question: str, spec: QuerySpec, edit: SpecEdit | None) -> b
     if not spec.answerable or spec.period_relative is not None:
         return False
     unheld = {q for q in unheld_periods(question, spec) if not _numbered(q)}
-    before = {m.period_shift for m in (spec.over or spec).measures if m.period_shift is not None}
+    before = {m.moved for m in (spec.over or spec).measures if m.moved is not None}
     if len(unheld) > len(before) and not _kept(spec, edit):
         return True
     return not _days_said(question, spec)
@@ -755,7 +755,7 @@ def _relabelled(measure: Measure, weeks: dict[str | None, tuple[date, date]]) ->
     left in the label, and its column said 9/24~9/30 over 9/28~10/4's figure (eval V).
     A label writing no range, or several (a comparison's), a measure reading no week of
     them, or one keeping days of its own (the person's, _ranges_moved), is as it was."""
-    week = weeks.get(measure.period_shift)
+    week = weeks.get(measure.moved)
     if (
         week is None
         or measure.derive is not None
@@ -928,7 +928,7 @@ def _ranges_moved(
     for i, conditions in ranged.items():
         m = measures[i]
         shift = "previous" if starts[i] != latest_first[0] else m.period_shift
-        if shift is not None and m.period_shift not in (None, shift):
+        if m.opening or (shift is not None and m.period_shift not in (None, shift)):
             return None
         measures[i] = m.model_copy(
             update={

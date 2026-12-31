@@ -937,17 +937,21 @@ def _shape_refusals() -> set[str]:
         _refusal(spec(amount(), windows=[window.model_copy(update={"end_days": 0})])),
         _refusal(spec(amount(), windows=[window.model_copy(update={"anchor": ORDERED_ON})])),
         _refusal(spec(amount(), amount().model_copy(update={"period_shift": "previous"}))),
-        _refusal(
-            spec(
-                amount(),
-                amount().model_copy(update={"period_shift": "year_ago"}),
-                period=JULY.model_copy(update={"column": ORDERED_ON}),
-                dimensions=[
-                    Dimension(
-                        table="dw.orders", column="ordered_on", label="월", time_grain="month"
-                    )
-                ],
+        _refusal(spec(amount(), amount().model_copy(update={"opening": True}))),
+        *(
+            _refusal(
+                spec(
+                    amount(),
+                    amount().model_copy(update=other),
+                    period=JULY.model_copy(update={"column": ORDERED_ON}),
+                    dimensions=[
+                        Dimension(
+                            table="dw.orders", column="ordered_on", label="월", time_grain="month"
+                        )
+                    ],
+                )
             )
+            for other in ({"period_shift": "year_ago"}, {"opening": True})
         ),
         _refusal(spec(first)),
         _refusal(

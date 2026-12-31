@@ -995,8 +995,8 @@ def _times(questions: Sequence[Question]) -> set[Hashable]:
                 found.add((at, key_of(p, leave={"quote", "year_said"})))
             elif isinstance(p, Condition) and days_of(p) is not None:
                 found.add((at, canonical(p)))
-            elif isinstance(p, Measure) and p.period_shift is not None:
-                found.add((at, p.period_shift))
+            elif isinstance(p, Measure) and p.moved is not None:
+                found.add((at, p.moved))
     return found
 
 

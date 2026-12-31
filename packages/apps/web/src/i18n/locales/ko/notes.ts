@@ -405,6 +405,9 @@ export default {
   shift: {
     previous: '직전 기간은 {{start}}~{{end}}로 계산했습니다.',
     year_ago: '1년 전은 {{start}}~{{end}}로 계산했습니다.',
+    opening: '기간이 시작할 때의 값은 바로 전날인 {{start}}의 값으로 계산했습니다.',
+    previous_opening: '직전 기간이 시작할 때의 값은 {{start}}의 값으로 계산했습니다.',
+    year_ago_opening: '1년 전 기간이 시작할 때의 값은 {{start}}의 값으로 계산했습니다.',
   },
   top: {
     per_group: '{{dimension}}마다 {{measure}} 상위 {{n}}개만 남겼습니다.',

@@ -427,12 +427,12 @@ def _said_from_now(quote: str, r: RelativePeriod, days: tuple[date, date] | None
 
 def _moved(spec: QuerySpec, found: Period | None) -> dict[int, _Ends]:
     """The days of each figure counted in the period before the one that is every figure's (`found`
-    where it is said relative to now), or in the same a year before (Measure.period_shift), by its
-    place."""
+    where it is said relative to now), or in the same a year before, or on the day it opens with
+    (Measure.moved), by its place."""
     of = spec.over or spec
     if (own := of.period or spec.period or found) is None:
         return {}
-    moved = {place: m.period_shift for place, m in enumerate(of.measures) if m.derive is None}
+    moved = {place: m.moved for place, m in enumerate(of.measures) if m.derive is None}
     days = {at: shifted_period(own.start, own.end, by) for at, by in moved.items() if by}
     return {at: _Ends({first}, {last}) for at, (first, last) in days.items()}
 
@@ -1134,7 +1134,7 @@ def _in_time(spec: QuerySpec) -> bool:
     return (
         spec.time_sense in ("day_state", "to_date")
         or any(d.time_grain is not None for d in dimensions)
-        or any(m.by or m.gap or m.between or m.period_shift for m in measures)
+        or any(m.by or m.gap or m.between or m.moved for m in measures)
         or spec.newest_period_first
         or spec.funnel is not None
     )

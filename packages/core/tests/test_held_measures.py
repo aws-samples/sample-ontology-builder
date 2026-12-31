@@ -473,6 +473,7 @@ SAID = {
     "excluded_terms": ["trial run"],
     "window": DAYS,
     "period_shift": "previous",
+    "opening": True,
 }
 
 

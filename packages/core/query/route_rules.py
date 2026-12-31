@@ -312,8 +312,8 @@ class _Asked:
         if time is None:
             return known
         start, end = period.start, period.end
-        if m.period_shift is not None:
-            start, end = shifted_period(start, end, m.period_shift)
+        if m.moved is not None:
+            start, end = shifted_period(start, end, m.moved)
         if time == column and end < first:
             return None
         days = [str(start), str(end)]

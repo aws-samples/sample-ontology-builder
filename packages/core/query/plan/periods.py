@@ -283,7 +283,12 @@ def months_later(day: date, months: int) -> date:
 
 def shifted_period(start: date, end: date, shift: str) -> tuple[date, date]:
     """Definition table shift.period: a year before; a period from a month's first day, as many
-    months before; any other, as many days just before."""
+    months before; any other, as many days just before. And what a period opens with, the
+    question's or one of those: the one day before its first."""
+    if shift.endswith("opening"):
+        before = shift.removesuffix("opening").removesuffix("_")
+        first = shifted_period(start, end, before)[0] if before else start
+        return first - timedelta(days=1), first - timedelta(days=1)
     if shift == "year_ago":
         return months_later(start, -12), months_later(end, -12)
     if start.day == 1:
