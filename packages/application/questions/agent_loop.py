@@ -1853,11 +1853,18 @@ class AgentLoop:
         return self._read[1]
 
     async def _ask_shortly(
-        self, turn: AgentTurn, request: str, tool: dict[str, Any], tokens: int
+        self,
+        turn: AgentTurn,
+        request: str,
+        tool: dict[str, Any],
+        tokens: int,
+        *,
+        spare: int = 0,
     ) -> Any:
         """What the turn's model answers `request` by `tool` alone, its use counted with the
-        turn's. None when it has no call left or the call fails: never the turn's end."""
-        if turn.model_calls >= turn.limits.model_calls:
+        turn's. None when it has no call left (it may make `spare` past the turn's) or the
+        call fails: never the turn's end."""
+        if turn.model_calls >= turn.limits.model_calls + spare:
             return None
         name = tool["toolSpec"]["name"]
         messages = [{"role": "user", "content": [{"text": request}]}]
@@ -1892,7 +1899,9 @@ class AgentLoop:
             step_to(turn, "checking_answer")
             await self.checkpoint(turn)
             with span("answer.figures"):
-                return await self._ask_shortly(turn, request, tool, tokens)
+                # Asked of an answer its last call wrote too: with none left to ask by, eight
+                # right sentences in doubt were left out of one, unasked (2026-12-31).
+                return await self._ask_shortly(turn, request, tool, tokens, spare=1)
 
         await hold(turn, await self._results(turn), ask)
 

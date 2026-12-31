@@ -49,6 +49,7 @@ from core.knowledge.sql import (
     typed,
 )
 from core.query.exact_numbers import DECIMAL, NumberKinds, column_types
+from core.query.number_texts import as_numbers, in_digits, texts
 from core.sqltree import DIALECT, Names, all_of, cast, fragment, read_instead, render
 from core.sqltree import column as col
 from core.sqltree import table as table_ref
@@ -566,32 +567,30 @@ class Expanded:
 
 # Ontop's type for an xsd:decimal. Two multiplied have a scale of 36, which overflows.
 _ONTOP_DECIMAL = "DECIMAL(38, 18)"
-_ARITHMETIC = (exp.Add, exp.Sub, exp.Mul, exp.Div)
 
 
-def _as_numbers(tree: exp.Expression) -> bool:
-    """A figure Ontop computes and writes as text (its typed-literal CASE: CAST((a / b)
-    AS VARCHAR)) as the number it is. Whether anything was changed."""
-    changed = False
-    for node in reversed(list(tree.find_all(exp.Cast))):
-        inner = node.this.unnest() if isinstance(node.this, exp.Paren) else node.this
-        if node.to.is_type(exp.DataType.Type.VARCHAR) and isinstance(inner, _ARITHMETIC):
-            node.replace(exp.Paren(this=inner.copy()))
-            changed = True
-    return changed
+def _numbers_read(tree: exp.Expr, given: list[exp.Expr], snapshot: KnowledgeSnapshot) -> bool:
+    """Ontop's numbers read as the data writes them: those it gives as texts (`given`:
+    number_texts.texts) as the numbers they are, and in digits in a text that stays one
+    (query/number_texts.py), its decimals as the values they cast (_decimals_kept). Read on
+    the SQL as it runs, each relation its rows view. Whether anything changed."""
+    columns = column_types(snapshot)
+    changed, stay = as_numbers(given, NumberKinds(tree, columns)) if given else (False, [])
+    changed = _decimals_kept(tree, columns) or changed
+    return (bool(stay) and in_digits(stay, NumberKinds(tree, columns))) or changed
 
 
-def _decimals_kept(tree: exp.Expression, snapshot: KnowledgeSnapshot) -> bool:
+def _decimals_kept(tree: exp.Expr, columns: Mapping[str, Mapping[str, str]]) -> bool:
     """Ontop's decimals (DECIMAL(38, 18)) each as the value it casts is: a decimal its own
     decimal, exact through to the answer's rows (its scale, not 18, so that two multiplied
     fit); a decimal divided or averaged, or any other value (an integer, a literal, one not
-    known), a DOUBLE, as a decimal quotient keeps only its operands' scale. Read on the SQL
-    as it runs, each relation its rows view over the tables. Whether anything changed."""
+    known), a DOUBLE, as a decimal quotient keeps only its operands' scale. Whether anything
+    changed."""
     found = tree.find_all(exp.Cast)
     casts = [c for c in found if c.to.sql(dialect=DIALECT).upper() == _ONTOP_DECIMAL]
     if not casts:
         return False
-    kinds = NumberKinds(tree, column_types(snapshot))
+    kinds = NumberKinds(tree, columns)
     # Innermost first: a cast's value is read with the casts under it decided.
     for node in reversed(casts):
         value, above = node.this, node.parent
@@ -612,21 +611,20 @@ def expand(
     only the columns the query reads of it, and on the partitions the question asks
     (`asked`: query/sparql.py asked_periods; the rule for periods, `pin_for`);
     ExpandError when it names a relation of another version, or one this knowledge does
-    not map. SQL naming none is as it was. Its numbers are read as numbers (_as_numbers),
-    its decimals as the values they cast (_decimals_kept). Every join and condition it
-    wrote is in what runs, or it is no answer: a view takes one relation's place and
-    nothing else, and an SQL that lost one counts other rows without a word."""
+    not map. SQL naming none is as it was. Its numbers are read as the data writes them
+    (_numbers_read). Every join and condition it wrote is in what runs, or it is no answer:
+    a view takes one relation's place and nothing else, and an SQL that lost one counts
+    other rows without a word."""
     tree = sqlglot.parse_one(sql, dialect=DIALECT)
     written = list(tree.find_all(exp.Join, exp.Where, exp.Having))
-    numbers = _as_numbers(tree)
+    given = texts(tree)
     ours = relation_schema(snapshot).lower()
     tables = {relation_name(t).lower(): (t, False) for t in mapped_tables(snapshot)}
     tables |= {newest_relation_name(t).lower(): (t, True) for t in newest_tables(snapshot)}
     vias = {via_relation_name(j).lower(): j for j in via_joins(snapshot)}
     found = [t for t in tree.find_all(exp.Table) if t.db.lower().startswith("knoria_rows_v")]
     if not found:
-        numbers = _decimals_kept(tree, snapshot) or numbers
-        return Expanded(render(tree) if numbers else sql)
+        return Expanded(render(tree) if _numbers_read(tree, given, snapshot) else sql)
     taken = {i.name.lower() for i in tree.find_all(exp.Identifier)}
     names = _Fresh(taken)
     read_tables: dict[str, TableKnowledge] = {}
@@ -672,7 +670,7 @@ def expand(
             said[pin.covered] = None
         read_instead(view, relation)
         read_tables[table.id] = table
-    _decimals_kept(tree, snapshot)
+    _numbers_read(tree, given, snapshot)
     here = {id(node) for node in tree.walk()}
     if any(id(node) not in here for node in written):
         raise ExpandError("Ontop의 SQL에 있던 조인이나 조건이 실행할 SQL에서 빠졌습니다.")

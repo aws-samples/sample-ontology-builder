@@ -33,7 +33,7 @@ from core.query.asked_words import asked as asked_sentence
 from core.query.column_schema import unknown_schema
 from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
 from core.query.evaluate import NotReadOnly, read_only_tables
-from core.query.exact_numbers import exact_numbers
+from core.query.exact_numbers import column_types, exact_numbers
 from core.query.execution_trace import mark, span
 from core.query.grounding import check as grounding_check
 from core.query.lean import Lean
@@ -557,16 +557,18 @@ def sparql_path(
                 analysis = analyze_projection(
                     written.sparql, head, snapshot, time_axis=written.time_axis
                 )
+                types = column_types(snapshot)
                 projection_result = projected_with_schema(
                     head,
                     expanded.sql,
                     analysis.outputs if analysis.status == "supported" else None,
+                    types,
                 )
                 projection = projection_result.query
                 latest = calendar_window(projection, analysis, snapshot)
                 if latest is not None:
                     public = (
-                        calendar_window(projected(head, checked), analysis, snapshot)
+                        calendar_window(projected(head, checked, types), analysis, snapshot)
                         if checked
                         else None
                     )
@@ -581,7 +583,9 @@ def sparql_path(
                         if projection.args.get("order") is None
                         else ()
                     )
-                    public_projection = projected(head, checked) if checked is not None else None
+                    public_projection = (
+                        projected(head, checked, types) if checked is not None else None
+                    )
                     if public_projection is not None:
                         public_order = (
                             checked_ordinary_keys(public_projection, analysis, snapshot)

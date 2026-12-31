@@ -60,6 +60,7 @@ files = [
     "packages/core/query/named_relations.py",
     "packages/core/query/via_repair.py",
     "packages/core/query/ontop_head.py",
+    "packages/core/query/number_texts.py",
     "packages/core/query/ontop_order.py",
     "packages/core/query/linking.py",
     "packages/core/query/membership_authoring.py",
