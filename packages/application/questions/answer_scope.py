@@ -842,6 +842,7 @@ COMPUTED_NOTES = frozenset(
         "thing.unknown",
         "one_row.once",
         "one_row.once_per_group",
+        "one_row.graded",
         "one_row.unordered",
         "periods.day",
         "periods.week",

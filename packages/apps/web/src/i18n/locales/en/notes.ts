@@ -73,6 +73,8 @@ export default {
     once: '{{measure}}: rows with the same {{each}} were counted once.',
     once_per_group:
       '{{measure}}: rows with the same {{each}} were counted once in each group. The same one can be in several groups, so the group values can add up to more than the total.',
+    graded:
+      'Each {{each}} was counted once. The row where {{condition}} decides its group, and one with no such row was counted with the rest.',
     unordered:
       'One row of {{table}} was counted for each {{each}}. Nothing says which one, so the row with the smallest {{key}} was taken, and what comes from {{columns}} can depend on that choice.',
   },

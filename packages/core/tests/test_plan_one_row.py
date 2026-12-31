@@ -849,6 +849,103 @@ def test_a_group_s_label_is_chosen_by_no_row_kept():
     compile_plan(KEYED, named(more), today_is=T)
 
 
+def graded(grades: dict[str, list], *measures: Measure, rest=None, **more) -> QuerySpec:
+    """The loans' numbers by what they are graded by: each grade asks all of its conditions."""
+    branches = [
+        LabelBranch(when=ConditionTree(all_of=when), label=name) for name, when in grades.items()
+    ]
+    grade = Dimension(table=LOANS, label="grade", labels=Labels(branches=branches, otherwise=rest))
+    return QuerySpec(
+        answerable=True, measures=list(measures) or [NUMBERS], dimensions=[grade], **more
+    )
+
+
+NUMBERS = Measure(table=LOANS, aggregation="count_distinct", column="no", label="numbers")
+LAST_OFF = one(LOANS, "no", by="version", among=[OFF])
+OVER_THREE = Condition(table=LOANS, column="nights", op=">", value="3")
+KEPT = {"good": [LAST, OK], "bad": [OFF, LAST]}
+
+
+@pytest.mark.parametrize(
+    ("spec", "of_each"),
+    [
+        # The last of a is off and that of b ok; the last of c says neither.
+        (graded(KEPT), [("good", 1), ("bad", 1), (None, 1)]),
+        # b was last off for seven nights and a for three; c never was, and is with the rest.
+        (graded({"long": [LAST_OFF, OVER_THREE]}), [("long", 1), (None, 2)]),
+        (graded({"long": [LAST_OFF, OVER_THREE]}, rest="short"), [("long", 1), ("short", 2)]),
+        # What else is asked is asked of the row each is graded by: a's last is not ok. (A
+        # condition of the figure leaves the grades the question's rows are of, with none in them.)
+        (graded(KEPT, filters=[OK]), [("good", 1)]),
+        (
+            graded(KEPT, NUMBERS.model_copy(update={"filters": [OK]})),
+            [("good", 1), ("bad", 0), (None, 0)],
+        ),
+        # Of what has no such row any row is asked: c was ok once, and for more than ten nights.
+        (graded({"long": [LAST_OFF]}, filters=[OK]), [(None, 1)]),
+        (graded({"long": [LAST_OFF]}, rest="short", filters=[OK]), [("short", 1)]),
+        # Asked twice of the same row, it is one.
+        (graded({"good": [LAST, OK, LAST], "bad": [LAST]}), [("good", 1), ("bad", 2)]),
+    ],
+)
+def test_what_things_are_graded_by_one_row_of_each_counts_each_once(spec, of_each):
+    assert answered(spec) == of_each
+
+
+@pytest.mark.parametrize(
+    ("spec", "of_each"),
+    [
+        # The rows of each grade are rows: those that are not the one are of none, a, b and c too.
+        (
+            graded(KEPT, NUMBERS, figures(LOANS)[0]),
+            [("good", 1, 1), ("bad", 1, 1), (None, 3, 5)],
+        ),
+        # Of another value than the one that says the thing: a row's.
+        (
+            graded(KEPT, NUMBERS.model_copy(update={"column": "state"})),
+            [("good", 1), ("bad", 1), (None, 2)],
+        ),
+        # A row need not be the last one, or each grade is told by a row of its own.
+        (graded({"good": [ConditionTree(any_of=[LAST, OK])]}), [("good", 3), (None, 1)]),
+        (
+            graded({"good": [LAST, OK], "bad": [one(LOANS, "no", by="nights"), OFF]}),
+            [("good", 1), ("bad", 2), (None, 2)],
+        ),
+        # Of a number and its state: each has two last rows, one of either.
+        (
+            graded({"good": [one(LOANS, "no", "state", by="version"), OK]}),
+            [("good", 3), (None, 3)],
+        ),
+    ],
+)
+def test_what_rows_are_graded_by_leaves_the_others_as_they_are(spec, of_each):
+    assert answered(spec) == of_each
+
+
+def test_a_grade_told_by_no_row_kept_is_the_rows_own():
+    assert answered(graded({"good": [OK]})) == [("good", 3), (None, 3)]
+    # Two breakdowns each told by a row of its own: neither is the one the numbers are counted by.
+    first = graded({"early": [one(LOANS, "no", by="version", earliest=True), OK]})
+    both = graded(KEPT)
+    both = both.model_copy(update={"dimensions": [*both.dimensions, *first.dimensions]})
+    codes = [n.code for n in compile_plan(KEYED, both, today_is=T).notes]
+    assert "one_row.graded" not in codes
+
+
+def test_the_answer_says_that_each_thing_is_counted_once_and_by_which_row():
+    spec = graded({"long": [LAST_OFF, OVER_THREE]})
+    plan = compile_plan(LOAN_BOOK, spec, today_is=T)
+    [told] = [n for n in plan.notes if n.code == "one_row.graded"]
+    row = "loan book.revision = loan book.standing = off인 행의 number마다 가장 늦은"
+    assert told.params["each"] == "number"
+    assert told.params["condition"].text == f"{row} loan book의 revision"
+    assert "filter.tree" not in [n.code for n in plan.notes]
+    assert ", or any where there is none" in json.dumps(plan.explain)
+    whole = compile_plan(LOAN_BOOK, asked(LOANS, LAST_OFF), today_is=T)
+    assert "or any where there is none" not in json.dumps(whole.explain)
+    assert "one_row.graded" not in [n.code for n in whole.notes]
+
+
 def test_rows_are_told_apart_and_put_in_order_by_values_that_have_one():
     more = [column("tags", "array<string>", "other"), column("won", "boolean", "other")]
     known_loans = snapshot([table(LOANS, [*LOAN_COLUMNS, *more], **KEY)])

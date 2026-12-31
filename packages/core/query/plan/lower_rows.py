@@ -544,6 +544,10 @@ def told_apart(
         first: exp.Expr = exp.EQ(this=place, expression=number(1))
         if one is not None:
             first = exp.and_(one, first)
+        if one is not None and p.or_has_none:
+            can = exp.Case(ifs=[exp.If(this=one.copy(), true=number(1))], default=number(0))
+            some = exp.Window(this=exp.Max(this=can), partition_by=[x.copy() for x in each])
+            first = exp.or_(first, exp.EQ(this=some, expression=number(0)))
         of_none: list[exp.Expr] = [exp.Is(this=x.copy(), expression=exp.Null()) for x in each]
         marks[named(ONE_ROW)] = exp.Case(
             ifs=[

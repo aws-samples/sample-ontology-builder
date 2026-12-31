@@ -1027,6 +1027,19 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # every registered thing, rows_in, periods of their own), whose tables a default gives a scope each,
 # or of tables of dated partitions.
 
+# D81 (definition table labels.of_things) What a thing is graded by may be one row of it: each label
+# asks of a row whether it is the latest finished survey of its ship (cond.one_row, D60), and
+# what that one says. The label is then the ship's, and the ship's other rows have none. Where every
+# figure of a table's rows is how many of those things there are (count_distinct of the one column
+# that says the thing, or two such numbers divided), a thing that has the one row is counted by it
+# alone: its other rows are not counted, so that it is in the answer once, under what that row says,
+# and what else the question asks is asked of that row, as it is of any row kept (D60). A thing none
+# of whose rows can be the one (no survey of the ship is finished) is counted as it would be,
+# and no label holds its rows; a row of no thing is not. So with the one row that every label asks
+# for, in whatever it asks besides, of the rows counted themselves and in an order that is said; not
+# with a choice among several, with two such rows, nor beside a figure of another kind (the
+# surveys of a grade are rows, and stay as they are).
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -3928,6 +3941,55 @@ def said_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
     return spec.model_copy(update={"dimensions": dims, "filters": filters})
 
 
+def _counted_by(data: Data, x: contract.OneRow, row: dict) -> bool:
+    """D81: whether a row is the one its thing is graded by, or of a thing that has none."""
+    [thing] = x.each
+    if row[thing] is None:
+        return False
+    kept = _kept_of_each(data, x)
+    graded = any(kept[id(r)] for r in data.rows[x.table] if r[thing] == row[thing])
+    return bool(kept[id(row)]) if graded else True
+
+
+def _graded(spec: QuerySpec, table_id: str, figures: Sequence[Figure]) -> contract.OneRow | None:
+    """D81: the one row of each thing that every label asks for."""
+
+    def every(c: Written) -> list[Written]:
+        """What a condition asks of each row it holds on."""
+        if isinstance(c, contract.ConditionTree) and c.all_of:
+            return [x for part in c.all_of for x in every(part)]
+        return [c]
+
+    asked: dict[str, contract.OneRow] = {}
+    for d in spec.dimensions:
+        if d.labels is None:
+            continue
+        told = [
+            {
+                x.one_row.model_dump_json(): x.one_row
+                for x in every(b.when)
+                if isinstance(x, contract.ConditionTree) and x.one_row is not None
+            }
+            for b in d.labels.branches
+        ]
+        asked |= {k: x for k, x in told[0].items() if all(k in other for other in told)}
+    one = [
+        x
+        for x in asked.values()
+        if x.table == table_id and not x.via and x.by is not None and len(x.each) == 1
+    ]
+    if len(one) != 1:
+        return None
+    [thing] = one[0].each
+    counted = all(
+        f.agg == "count_distinct"
+        and f.column == thing
+        and not (f.expression or f.gap or f.between or f.window)
+        for f in figures
+    )
+    return one[0] if counted and figures else None
+
+
 def _tells_apart(c: Written, reads: Callable[[Any], bool]) -> bool:
     """D80: whether nothing a condition gives to choose from is of the counted row alone (`reads`:
     whether the row holds all a leaf reads)."""
@@ -5039,6 +5101,8 @@ class Context:
     rows_of: str | None = None
     # D80: whether one of the rows that belong to a row of it holds the conditions it does not.
     whose: Callable[[dict], bool] | None = None
+    # D81: the one row of each thing that every label of the question is told by.
+    graded: contract.OneRow | None = None
 
     def asked_of(self, table_id: str) -> QuerySpec:
         """D57: the question as it is said of a table's rows, said of them once."""
@@ -6272,6 +6336,8 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     rows = [r for r in rows if all(holds(data, f.table, r, c) for c in question)]
     if ctx.whose is not None:
         rows = [r for r in rows if ctx.whose(r)]  # D80
+    if ctx.graded is not None:
+        rows = [r for r in rows if _counted_by(data, ctx.graded, r)]  # D81
     if spec.windows:
         points = Points(ctx)
         for w in spec.windows:
@@ -9410,6 +9476,7 @@ def aggregated_answer(ctx: Context) -> Answer:
                 said=said,
                 rows_of=f.table,
                 whose=whose,
+                graded=_graded(own, f.table, [g for g in everything if g.table == f.table]),
             )
             whens = [b.when for d in own.dimensions if d.labels for b in d.labels.branches]
             for c in (*own.filters, *f.conditions, *whens):

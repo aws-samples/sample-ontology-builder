@@ -109,6 +109,7 @@ from core.query.plan.expression import (
     one_rows_in,
     sql_type_of,
 )
+from core.query.plan.graded import one_row_of_each
 from core.query.plan.last_row import one_row_each
 from core.query.plan.median import median_type
 from core.query.plan.near import bound_near
@@ -1354,6 +1355,7 @@ def _one(
         else (path, bound)
         for path, _, bound in written
     )
+    filters += one_row_of_each(dimensions, measures)
     period = _period(snapshot, spec, counted, today, question)
     presences = tuple(
         rows_in(snapshot, spec, base, r, f"rows_in[{i}]", reading)

@@ -537,7 +537,8 @@ def _condition_text(c: BoundCondition) -> str:
         among = f" of {_group_text('all_of', [_condition_text(x) for x in c.among])}"
         each = ", ".join(map(_column_label, c.each))
         which = f"any row per {each}" if c.every else f"the first row per {each} by {order}"
-        return f"{which}{among if c.among else ''}"
+        of_none = ", or any where there is none" if c.or_has_none else ""
+        return f"{which}{among if c.among else ''}{of_none}"
     if isinstance(c, BoundThingRows):
         return f"[{c.rows.source}]"  # what JoinThings reads, said there
     return _group_text(c.kind, [_condition_text(x) for x in c.items])
@@ -1318,7 +1319,10 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             if isinstance(
                 p, BoundPredicate | BoundCompared | BoundOneRow | BoundThingRows | BoundTree
             ):
-                if _in_words(p):
+                if isinstance(p, BoundOneRow) and p.or_has_none:
+                    thing, by = p.each[0].label, condition_said(p)
+                    said.add(n, note("one_row.graded", each=thing, condition=by))
+                elif _in_words(p):
                     _tree_notes(said, n, p, None)
                 elif isinstance(p, BoundPredicate):
                     _null_kept(said, n, p)

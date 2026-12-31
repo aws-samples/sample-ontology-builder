@@ -9446,6 +9446,7 @@ def own_bucket_example(c: Chooser, kind: str | None = None) -> Example:
 # the day its period ends, under a parent's number averaged (counted once of each parent, or
 # not), and under a figure of every row of the question. `once`: always of no order, so that a
 # count is of things, asked by what the rows of a thing do not share, and by what they do.
+# `graded`: in every label, so that the label is the thing's (D81), mostly under a number of things.
 ONE_ROW_KINDS = (
     "rows",
     "figure",
@@ -9463,6 +9464,7 @@ ONE_ROW_KINDS = (
     "averaged",
     "overall",
     "once",
+    "graded",
 )
 
 
@@ -9788,6 +9790,49 @@ def one_row_example(c: Chooser, kind: str | None = None) -> Example:
     elif kind == "labels":
         when = lambda: c.pick([_one_row(c), leaf, ConditionTree(all_of=[_one_row(c), leaf])])  # noqa: E731
         dims = [Dimension(table=PAY, label="구분", labels=_labels(c, when))]
+    elif kind == "graded":
+        thing = c.pick(["player_id", "player_id", "order_no", "platform"])
+        said = {} if c.chance(0.8) else {"by": None}
+        one = _one_row(c, each=[thing], **said)
+        others = _one_row(c, each=[thing]) if c.chance(0.15) else one
+        ask = c.pick(["with", "with", "alone", "choice"])
+        branches = []
+        for i, row in enumerate([one, others][: c.int(1, 2)]):
+            besides = _one_row_leaf(c, PAY)
+            when = {
+                "with": ConditionTree(all_of=[besides, row]),
+                "alone": row,
+                "choice": ConditionTree(any_of=[besides, row]),
+            }[ask]
+            branches.append(LabelBranch(when=when, label=f"L{i}"))
+        labels = Labels(branches=branches, otherwise=c.pick([None, None, "그 외"]))
+        dims = [Dimension(table=PAY, label="등급", labels=labels)]
+        if c.chance(0.4):
+            of_players = Dimension(table=PLAYERS, column="country", label="나라")
+            of_months = Dimension(table=PAY, column="paid_on", time_grain="month", label="달")
+            beside = [
+                Dimension(table=PAY, column="platform", label="플랫폼"),
+                of_players,
+                of_months,
+            ]
+            dims.append(c.pick(beside).model_copy(update={"fill": c.chance(0.4)}))
+        things = Measure(table=PAY, aggregation="count_distinct", column=thing, label="대상 수")
+        measures = [own(things, _one_row_leaf(c, PAY)) if c.chance(0.2) else things]
+        if c.chance(0.2):
+            every = MetricKnowledge(
+                id=f"{PAY}.things",
+                name="things",
+                label="모든 대상",
+                table=PAY,
+                aggregation="count_distinct",
+                target_column=thing,
+                time_column=None,
+            )
+            w.snapshot.metrics.append(every)
+            measures = [m.model_copy(update={"divide_by": every.id}) for m in measures]
+        if c.chance(0.2):
+            measures.append(c.pick([things.model_copy(update={"label": "또"}), counted, summed]))
+        filters = [leaf] if c.chance(0.3) else []
     elif kind == "case":
         amount = Expression(column=ColumnRef(table=PAY, column="amt"))
         when_one = _one_row(c)

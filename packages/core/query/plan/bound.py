@@ -405,6 +405,8 @@ class BoundOneRow:
     # Said by no order and picked last (any_row): every row that can be the one of its thing holds
     # it, and what is counted of them is counted once of each thing (BoundOnce).
     every: bool = False
+    # A row holds it too where no row of its thing can be the one (graded.py).
+    or_has_none: bool = False
 
     @property
     def table(self) -> BoundTable:
