@@ -1831,7 +1831,8 @@ def _spec_path(
         # Told of a name its data does not hold, and kept: the question names what is not there.
         told_again = (asked_of and state.why == SENT_BACK) or state.why == _NAME_UNHELD
         same_again = told_again and state.written == spec
-        state = replace(state, written=spec, call=authored.spec, edit=authored.edit)
+        call = canonical_tables(authored.spec, state.snapshot.table_aliases)
+        state = replace(state, written=spec, call=call, edit=authored.edit)
         # Kept with the answer this reading gives (a reading doubted keeps its own copy).
         result.written = spec
         # A definition the person gave in this conversation, held (core.query.held): placed

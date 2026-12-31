@@ -72,8 +72,8 @@ def how(call: Mapping[str, Any], *, looked: bool = False) -> str:
     error of it). Of an edit of the answer before, whose value a field it leaves out keeps."""
     again, edits = call.get("answerable") is not True, bool(call.get("edits_previous"))
     if looked:
-        said = f"\n\n{text('query/intent/only-changes')}"
-        return f"{said}{_OF_THIS if edits else ''}{_ASKS_AGAIN if again else ''}"
+        said = text("query/intent/only-changes")
+        return f"\n\n{said}{_OF_THIS if edits else ''}{_ASKS_AGAIN if again else ''}"
     return f"{_HOW}{_OF_THIS_KO if edits else ''}{_WHY_AGAIN if again else ''}"
 
 
