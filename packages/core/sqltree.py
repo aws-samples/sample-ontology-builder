@@ -15,6 +15,9 @@ import sqlglot
 from sqlglot import exp
 
 DIALECT = "trino"
+# What reading SQL raises where it does not read. A text in it that never ends ('O'Brien', SQL
+# cut short) is told before anything is parsed, by an error that is no ParseError.
+UNREAD = (sqlglot.errors.ParseError, sqlglot.errors.TokenError)
 
 
 def name(text: str) -> exp.Identifier:

@@ -29,6 +29,7 @@ from sqlglot import exp
 
 from core.query.ontop_depth import shallower
 from core.query.sparql import _algebra, _nodes, _variables
+from core.sqltree import UNREAD
 
 _WHOLE = frozenset({exp.DataType.Type.BIGINT, exp.DataType.Type.INT})
 # The cast of the head's 0, by the type the average has: DECIMAL(38, 18)ToBIGINT(…),
@@ -43,7 +44,7 @@ def without_filled_averages(sparql: str, sql: str, head: str | None) -> tuple[st
         tree = sqlglot.parse_one(sql, read="trino")
     except RecursionError:
         sql, tree = shallower(sql)
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return sql, head
     fills = [f for f in tree.find_all(exp.Coalesce) if _fills(f) and _averaged(f.this)]
     averages = _averages(tree)

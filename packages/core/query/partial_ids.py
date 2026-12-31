@@ -17,6 +17,7 @@ from sqlglot import exp
 from core.query.asked_words import asked
 from core.query.notes import Note, note
 from core.query.spec import Clarification, Option
+from core.sqltree import UNREAD
 
 # A word of an identifier's characters, four or more, the person cut with an ellipsis.
 _CUT = re.compile(r"(?<![\w+/=-])([A-Za-z0-9+/=_-]{4,})(?:…|\.{3})")
@@ -42,7 +43,7 @@ def prefixes_read(sql: str, cut: list[str]) -> list[str]:
         return []
     try:
         tree = sqlglot.parse_one(sql, read="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return []
     wanted = {c.lower(): c for c in cut}
     found: list[str] = []

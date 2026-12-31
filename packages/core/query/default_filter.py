@@ -65,6 +65,7 @@ from core.query.spec import (
     required,
 )
 from core.query.stated_scopes import every_of, kind_said, kind_words, left_out, stated
+from core.sqltree import UNREAD
 
 # A test of the column's nulls holds no value and names none other (F11): the default
 # neither lifted nor held by it, as SQL reading it so is read (_sql_held).
@@ -1067,7 +1068,7 @@ def _sql_held(
     its nulls, or a count of the rows that have one holds no value and reads none other)."""
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return set(), [], True  # not read: nothing said of it
     named: list[list[str]] = []
     other = False
@@ -1379,7 +1380,7 @@ def sql_without_defaults(sql: str, held: list[tuple[TermKnowledge, TermRef]]) ->
     None: not one query, or no such condition found."""
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return None
     lifted = False
     for select in list(tree.find_all(exp.Select)):

@@ -447,3 +447,15 @@ def test_a_copy_whose_metric_of_the_figure_is_named_otherwise_is_read_too(named_
     given = answer(question, known, client=model, model_id="m", run_sql=run_sql, today=DAY)
     assert given.status == "answered", (given.message, given.fallthrough)
     assert given.rows == [["doc-1", "236"]] and "named_eu" in given.sql
+
+
+def test_a_part_whose_sql_is_shown_cut_short_reads_no_value_and_ends_nothing():
+    """What an agent is shown of a long SQL stops where it is cut, here within a text: the turn
+    that had every figure ended with no answer (2026-12-31)."""
+    long = {"status": "answered", "rows": [["9"]], "sql_truncated": True}
+    parts = [
+        long | {"sql": "SELECT count(*) FROM t WHERE code = 'LIC-0017' AND kind = 'Hi"},
+        {"status": "answered", "rows": [["1"]], "sql": "SELECT 1 FROM t WHERE code = 'LIC-0042'"},
+    ]
+    assert found_values(parts) == {"LIC-0042"}
+    assert settled(parts) == parts

@@ -6,6 +6,8 @@ them out in silence. `x IS DISTINCT FROM TRUE` is the same test, and Trino's."""
 import sqlglot
 from sqlglot import exp
 
+from core.sqltree import UNREAD
+
 # What does not read as one value beside another test: a comparison or an AND needs its own
 # parentheses.
 _NOT_ONE_VALUE = (exp.Predicate, exp.Connector, exp.Not)
@@ -22,7 +24,7 @@ def truth_tests(sql: str) -> str:
     it does not parse or holds none."""
     try:
         tree = sqlglot.parse_one(sql, read="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return sql
     tests = [n for n in tree.find_all(exp.Is) if isinstance(n.expression, exp.Boolean)]
     # The inner ones first: a test of a test is written over what it tests, already written.

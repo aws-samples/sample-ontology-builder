@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 
 import sqlglot
 from sqlglot import exp
-from sqlglot.errors import ParseError
 
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
 from core.knowledge.sql import date_form
@@ -18,6 +17,7 @@ from core.query.requested_entity import current_display_words
 from core.query.shown_values import NO_VALUE
 from core.query.spec import QuerySpec
 from core.query.told_parts import in_hand
+from core.sqltree import UNREAD
 
 if TYPE_CHECKING:
     from core.query.answer import Answer
@@ -241,7 +241,7 @@ def _source_names(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> tuple[set[str
 def _format_sql(sql: str, width: int) -> exp.Select | None:
     try:
         query = sqlglot.parse_one(sql, read="trino")
-    except ParseError:
+    except UNREAD:
         return None
     if not isinstance(query, exp.Select) or not query.expressions or query.args.get("distinct"):
         return None
@@ -309,7 +309,7 @@ def stored_projection(answer: Answer) -> bool:
         return False
     try:
         query = sqlglot.parse_one(answer.sql, read="trino")
-    except ParseError:
+    except UNREAD:
         return False
     if not isinstance(query, exp.Select):
         return False

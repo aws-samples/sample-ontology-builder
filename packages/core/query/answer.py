@@ -280,6 +280,7 @@ from core.query.value_probe import (
     resolved_by_value,
 )
 from core.sources.athena_glue import SourceUnreachable
+from core.sqltree import UNREAD
 from core.stopping import Stopped, heeding, set_aside, unless_unwanted
 from core.stopping import check as check_stopped
 
@@ -5567,7 +5568,7 @@ def _columns_read(
             found.setdefault(table, set()).update(columns)
     try:
         parsed = sqlglot.parse_one(given.sql, dialect="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return found
     held = {
         t: {c.name.lower(): c.name for c in snapshot.table(t).columns}
@@ -7679,7 +7680,7 @@ def _on_counted_days(period: Period, counted: _Recount) -> Period:
 def _pretty(sql: str) -> str:
     try:
         return sqlglot.parse_one(sql, dialect="trino").sql(dialect="trino", pretty=True)
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return sql
 
 

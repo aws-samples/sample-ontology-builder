@@ -25,6 +25,7 @@ from core.query.notes import Note
 from core.query.ratios import Counted, ratios
 from core.query.sql_reads import Condition
 from core.query.text_match import said_not
+from core.sqltree import UNREAD
 
 log = logging.getLogger(__name__)
 
@@ -388,7 +389,7 @@ def read_population(
         return None
     try:
         statements = sqlglot.parse(sql, dialect="trino")
-    except sqlglot.errors.ParseError, sqlglot.errors.TokenError:
+    except UNREAD:
         return None
     if len(statements) != 1 or not isinstance(statements[0], exp.Select):
         return None

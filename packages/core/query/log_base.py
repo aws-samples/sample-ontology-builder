@@ -23,6 +23,7 @@ from core.query.plan.expression import exact
 from core.query.plan.held import _walk
 from core.query.spec import Expression
 from core.query.told_parts import Told
+from core.sqltree import UNREAD
 
 # `\log` with no base written after it, or `log(` written as a plain function.
 _UNBASED = re.compile(r"\\log(?![A-Za-z])(?!\s*_)|(?<![\\\w])log\s*\(")
@@ -51,7 +52,7 @@ def sql_bases(sql: str) -> list[str]:
     silence this module ends."""
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
-    except sqlglot.errors.ParseError:
+    except UNREAD:
         return []
     found: list[str] = []
     for f in tree.find_all(exp.Ln, exp.Log):
