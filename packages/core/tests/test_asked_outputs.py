@@ -457,6 +457,28 @@ def test_a_spec_showing_every_asked_output_is_answered_as_before():
     assert ASKED_UNSHOWN not in {n.code for n in got.notes} and not got.fallthrough
 
 
+def test_the_days_a_question_asks_of_are_no_column_it_wants_shown():
+    """Asked to show July, the figures of July are what is shown, by the period they are of."""
+    july = {"period": {"start": "2026-07-01", "end": "2026-07-31", "quote": "2026년 7월"}}
+    said = {"stated": [{"kind": "period", "quote": "2026년 7월"}]}
+    shown = [out("country", "국가"), out("revenue", "매출")]
+
+    def asked(days: str, column: str = "", **more):
+        spec = _spec(*shown, out(days, column)) | more
+        return _by_spec(FakeModel(spec), _ranked(), question="2026년 7월 국가별 매출")
+
+    got = asked("2026년  7월", **july, **said)
+    assert (got.status, got.engine, got.fallthrough) == ("answered", "queryspec", [])
+    # The month of each row is a column, by whatever name it is asked.
+    for more in (
+        asked("월", **july, **said),
+        asked("2026년 7월", column="월", **july, **said),
+        asked("2026년 7월", **july),
+    ):
+        assert more.engine == "direct"
+        assert ASKED_UNSHOWN in [f.code for f in more.fallthrough if f.engine == "queryspec"]
+
+
 def test_a_spec_output_named_but_not_in_its_result_is_sent_back_once_told_which():
     wrong = _spec(out("country", "국가"), out("total revenue", "총 매출"))
     right = _spec(out("country", "국가"), out("total revenue", "매출"))

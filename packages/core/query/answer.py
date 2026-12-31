@@ -3129,6 +3129,11 @@ _SPEC_UNSHOWN = (
 )
 
 
+def _said_flat(words: str) -> str:
+    """Words as they are compared: their spaces and case aside."""
+    return "".join(words.casefold().split())
+
+
 def _spec_unshown(
     spec: QuerySpec, compiled: _Ready, found: Answer
 ) -> tuple[Answer, Fallthrough, str] | None:
@@ -3148,8 +3153,11 @@ def _spec_unshown(
     columns (a funnel)."""
     if not spec.outputs or compiled.labels:
         return None
+    # The days a question asks of are held by its period, and are no column of theirs: "show me
+    # March, by branch" was passed on for want of a column "March" (2026-12-31).
+    days = {_said_flat(x.quote) for x in spec.stated if x.kind == "period"} if spec.period else ()
     missed = asked_outputs.unshown(
-        spec.outputs,
+        [o for o in spec.outputs if o.column.strip() or _said_flat(o.asked) not in days],
         found.columns,
         found.column_types,
         found.rows,
