@@ -460,6 +460,15 @@ _SAID: dict[str, dict[str, str]] = {
         ),
         "ja": "「{word}」列のIDは、この会話の別の結果の「{word}」とは別の対象のIDです。",
     },
+    # Two figures of two names with nothing between them (query/figure_twice.py).
+    "figure_twice": {
+        "ko": "이름이 다른 '{word}'와(과) '{own}'의 계산이 같아, 둘을 나누는 조건이 빠져 있습니다.",
+        "en": (
+            "'{word}' and '{own}' are one calculation under two names: what tells them apart "
+            "is missing."
+        ),
+        "ja": "「{word}」と「{own}」は名前が違うだけの同じ計算で、両者を分ける条件が抜けています。",
+    },
     "refused_shape": {
         "ko": "이 질문의 계산 모양은 아직 표현할 수 없어 답하지 못했습니다.",
         "en": "This question's calculation cannot be expressed yet, so it was not answered.",

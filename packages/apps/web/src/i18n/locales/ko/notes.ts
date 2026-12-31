@@ -695,6 +695,7 @@ export default {
       '첫 결과에서 더하거나 빼는 값 가운데 하나가 비어 있는 행이 계산에서 빠져 다시 해석했습니다.',
     retried_figure_blank: '첫 결과의 한 수치가 모든 행에서 비어 있어 다시 해석했습니다.',
     retried_rate_zero: '첫 결과에서 견주는 비율 가운데 하나가 모든 행에서 0이라 다시 해석했습니다.',
+    retried_figure_twice: '첫 결과에서 이름이 다른 두 수치의 계산이 같아 다시 해석했습니다.',
     retried_name_unheld:
       '첫 결과는 데이터에 없는 값으로 걸러 맞는 행이 없었기 때문에 다시 해석했습니다.',
     retried_partial:

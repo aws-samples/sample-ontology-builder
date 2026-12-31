@@ -1038,6 +1038,9 @@ KO = {
     "answer.retried_rate_zero": (
         "첫 결과에서 견주는 비율 가운데 하나가 모든 행에서 0이라 다시 해석했습니다."
     ),
+    "answer.retried_figure_twice": (
+        "첫 결과에서 이름이 다른 두 수치의 계산이 같아 다시 해석했습니다."
+    ),
     "answer.retried_name_unheld": (
         "첫 결과는 데이터에 없는 값으로 걸러 맞는 행이 없었기 때문에 다시 해석했습니다."
     ),

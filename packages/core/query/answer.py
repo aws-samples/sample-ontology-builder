@@ -35,6 +35,7 @@ from core.query import (
     blank_figures,
     codes_said,
     empty_items,
+    figure_twice,
     given_numbers,
     joined_text,
     kept_units,
@@ -3047,10 +3048,16 @@ def _spec_path(
         rendered = found.rows
         nothing = bool(rendered) and not unavailable and _all_empty(rendered, len(spec.measures))
         no_value = blank_figures.sent_back(blank), blank_figures.none_sent_back(of_none)
-        told_of = (lacking, unnamed_told, *no_value)
+        # Two figures of two names made in one way, a condition that told them apart lost.
+        twice = (
+            figure_twice.pairs(state.snapshot, spec, rows.rows)
+            if not unavailable and not authored.replayed
+            else []
+        )
+        told_of = (lacking, unnamed_told, *no_value, figure_twice.sent_back(twice))
         told_empty = [t for t in told_of if t] if may_tell and (unnamed_told or not nothing) else []
         if told_empty:
-            why = "figure_blank" if blank else "rate_zero"
+            why = "figure_blank" if blank else "rate_zero" if of_none else "figure_twice"
             why = "items_empty" if lacking else _NAME_UNHELD if unnamed_told else why
             again = replace(
                 state.mend(attempt, spec, "\n\n".join(told_empty), why),
@@ -3066,6 +3073,9 @@ def _spec_path(
                 continue
         if nothing:
             return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)
+        if twice:
+            # Told of it, or of something else in its place, it shows one number under two names.
+            return found, _one_twice(twice[0], result.sql)
         constant = constant_figure(rows.rows, spec)
         if constant is not None:
             label, value = constant
@@ -5128,6 +5138,8 @@ def _doubted(engine: str, verdict: Review, sql: str) -> Fallthrough:
 
 # A doubt that an answer shows another thing's ids than its heading says (whose_ids).
 ID_OF_ANOTHER = "answer.id_of_another"
+# And that it shows one calculation under two names (figure_twice).
+FIGURE_TWICE = "answer.figure_twice"
 
 
 def _of_another(engine: str, mixed: Mixed, sql: str) -> Fallthrough:
@@ -5144,6 +5156,21 @@ def _of_another(engine: str, mixed: Mixed, sql: str) -> Fallthrough:
         sql=sql,
         difference="figure" if mixed.apart else "other",
         stated=word,
+    )
+
+
+def _one_twice(names: tuple[str, str], sql: str) -> Fallthrough:
+    """The doubt of an answer that shows one calculation under two names (figure_twice), in the
+    reader's words: another figure than one of them says."""
+    log.info("answer.figure_twice")
+    return Fallthrough(
+        engine="queryspec",
+        kind="doubted",
+        code=FIGURE_TWICE,
+        reason=asked_sentence("figure_twice", options="", word=names[0], own=names[1]),
+        sql=sql,
+        difference="figure",
+        stated=names[1],
     )
 
 
