@@ -32,6 +32,7 @@ from core.query.plan_only import (
     choice_of,
     left_out_alone,
     relationship,
+    to_its_table,
     with_paths_of,
 )
 from core.query.refusals import SAID
@@ -530,6 +531,77 @@ def test_a_reading_again_that_changes_the_chosen_relationship_is_refused_with_wh
         "join.via",
     )
     assert "Round the result to 2 decimals." in fell.reason
+
+
+@pytest.mark.parametrize(
+    ("column", "by", "answered"),
+    [
+        ("home_cabin", ["home"], True),  # the unit's own code of the cabin already read
+        ("backup_cabin", ["home"], False),  # another key than the one the path leads on by
+        ("home_cabin", ["backup"], False),
+    ],
+)
+def test_a_row_s_own_key_read_by_the_relationship_it_leads_on_by_chooses_nothing(
+    column, by, answered
+):
+    """Mended, the cabins' code became the units' own code of the cabin, still under the
+    relationship to the cabins: read as a choice the reading before had not made, the figures
+    asked for were refused (2026-12-31)."""
+    first = counts().model_copy(
+        update={
+            "dimensions": [
+                Dimension(table=CABINS.id, column="cabin_id", via=["home"], label="Cabin"),
+                *counts().dimensions,
+            ]
+        }
+    )
+    own = Dimension(table=EQUIPMENT.id, column=column, via=by, label="Cabin")
+    again = first.model_copy(update={"dimensions": [own, *counts().dimensions]})
+    model = Model(first, again)
+    found = ask(FOLLOW_UP, model)
+    assert len(model.calls) == 2
+    if not answered:
+        assert found.status == "not_answerable" and found.refusal.code == RELATIONSHIP_UNKEPT
+        return
+    assert found.status == "answered", found.message
+    assert sorted(found.rows) == [["C1", "On", "1"], ["C2", "Off", "2"], ["C3", "Low", "1"]]
+    assert found.spec.dimensions[0].via == []
+
+
+def test_a_path_ends_at_the_table_its_column_is_of():
+    crews = table("polar.crews", [column("crew_id", "string", "identifier")], role="dimension")
+    cabins = CABINS.model_copy(
+        update={"columns": [*CABINS.columns, column("crew", "string", "identifier")]}
+    )
+    crew = join(CABINS.id, crews.id, ("crew", "crew_id")).model_copy(update={"id": "crew"})
+    nested = join(EQUIPMENT.id, EQUIPMENT.id, ("backup_cabin", "equip_id"))
+    nested = nested.model_copy(update={"id": "spare"})
+    known = snapshot([EQUIPMENT, cabins, crews], [HOME, BACKUP, crew, nested])
+
+    def ends(table_, column_, *via):
+        read = Condition(table=table_, column=column_, via=list(via), op="=", value="x")
+        return to_its_table(read, known).via
+
+    # A key of a table on the way: the path to it ends there.
+    assert ends(CABINS.id, "crew", "home", "crew") == ["home"]
+    assert ends(EQUIPMENT.id, "home_cabin", "home", "crew") == []
+    # A column of the table it leads to, by whichever way, and another row of its own table.
+    for read in (
+        (CABINS.id, "heater", "home"),
+        (crews.id, "crew_id", "home", "crew"),
+        (EQUIPMENT.id, "backup_cabin", "spare"),
+    ):
+        assert ends(*read) == list(read[2:])
+    # None that never comes by the column, and one of no such relationship, are left as named.
+    for read in (
+        (EQUIPMENT.id, "load_pct", "home"),
+        (CABINS.id, "heater", "home", "crew"),
+        (EQUIPMENT.id, "home_cabin", "home", "unknown"),
+        ("polar.stores", "crew", "home", "crew"),
+    ):
+        assert ends(*read) == list(read[2:])
+    written = counts()
+    assert to_its_table(written, known) is written
 
 
 @pytest.mark.parametrize("question", [FOLLOW_UP, FOLLOW_UP_PARAPHRASE])
